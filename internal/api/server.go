@@ -38,6 +38,7 @@ type Config struct {
 	Devnet         bool
 	Messages       *channel.Store    // channel message log; nil disables the message stream
 	Metrics        *metrics.Registry // Prometheus registry; nil disables /metrics
+	PProf          bool              // expose /debug/pprof behind the admin scope
 }
 
 // Server serves the node API.
@@ -80,6 +81,9 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.GET("/v1/openapi.json", s.openapi)
 	if cfg.Metrics != nil {
 		e.GET("/metrics", echo.WrapHandler(cfg.Metrics.Handler()))
+	}
+	if cfg.PProf {
+		s.registerPProf(e)
 	}
 	e.GET("/v1/health", s.health)
 	e.GET("/v1/version", s.version)
