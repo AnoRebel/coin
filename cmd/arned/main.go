@@ -29,6 +29,7 @@ import (
 	"github.com/anorebel/anorebelcoin/internal/compliance/access"
 	"github.com/anorebel/anorebelcoin/internal/ledger"
 	arnememo "github.com/anorebel/anorebelcoin/internal/memo"
+	"github.com/anorebel/anorebelcoin/internal/metrics"
 	"github.com/anorebel/anorebelcoin/internal/node"
 	"github.com/anorebel/anorebelcoin/internal/paymenturi"
 	"github.com/anorebel/anorebelcoin/internal/preview"
@@ -212,6 +213,11 @@ func devnetCmd() *cobra.Command {
 			apiCfg := api.Config{
 				Devnet: true, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
+				Metrics: metrics.New(metrics.Options{
+					Height:         func() uint64 { return n.Status().Height },
+					Mempool:        func() int { return n.Status().Mempool },
+					RetainedBlocks: n.RetainedBlocks,
+				}),
 			}
 			if err := apiCfg.Validate(); err != nil {
 				return err

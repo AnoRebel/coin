@@ -19,6 +19,7 @@ import (
 	"github.com/anorebel/anorebelcoin/internal/channel"
 	"github.com/anorebel/anorebelcoin/internal/compliance/access"
 	"github.com/anorebel/anorebelcoin/internal/ledger"
+	"github.com/anorebel/anorebelcoin/internal/metrics"
 	"github.com/anorebel/anorebelcoin/internal/node"
 	"github.com/anorebel/anorebelcoin/internal/protocol"
 	"github.com/anorebel/anorebelcoin/internal/smt"
@@ -35,7 +36,8 @@ type Config struct {
 	OIDC           *OIDCConfig // RS256 JWT validation; nil disables
 	AdminMTLS      bool        // a verified client certificate grants admin
 	Devnet         bool
-	Messages       *channel.Store // channel message log; nil disables the message stream
+	Messages       *channel.Store    // channel message log; nil disables the message stream
+	Metrics        *metrics.Registry // Prometheus registry; nil disables /metrics
 }
 
 // Server serves the node API.
@@ -62,6 +64,9 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 		writeError(c, err)
 	}
 	e.Use(s.securityHeaders)
+	if cfg.Metrics != nil {
+		e.Use(s.metricsMiddleware)
+	}
 	e.Use(s.authenticate)
 	e.Use(s.limitMiddleware)
 	e.Use(s.corsMiddleware)
@@ -73,6 +78,9 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	})
 
 	e.GET("/v1/openapi.json", s.openapi)
+	if cfg.Metrics != nil {
+		e.GET("/metrics", echo.WrapHandler(cfg.Metrics.Handler()))
+	}
 	e.GET("/v1/health", s.health)
 	e.GET("/v1/version", s.version)
 	e.GET("/v1/status", s.status)
@@ -140,6 +148,36 @@ func (s *Server) corsMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 			return c.NoContent(http.StatusNoContent)
 		}
 		return next(c)
+	}
+}
+
+// metricsMiddleware records the outcome of every request. Status comes from
+// the returned error when the handler has not written a response yet.
+func (s *Server) metricsMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		start := time.Now()
+		err := next(c)
+		status := 0
+		if res, ok := c.Response().(*echo.Response); ok {
+			status = res.Status
+		}
+		var ae *apiError
+		var le *ledger.Error
+		switch {
+		case errors.As(err, &ae):
+			status = ae.status
+		case errors.As(err, &le):
+			status = statusFor(le.Code)
+		case err != nil:
+			status = echo.StatusCode(err)
+			if status == 0 {
+				status = http.StatusInternalServerError
+			}
+		case status == 0:
+			status = http.StatusOK
+		}
+		s.cfg.Metrics.ObserveRequest(c.Request().Method, c.Path(), status, time.Since(start))
+		return err
 	}
 }
 
@@ -854,6 +892,13 @@ func writeError(c *echo.Context, err error) {
 	var le *ledger.Error
 	if errors.As(err, &le) {
 		_ = c.JSON(statusFor(le.Code), map[string]any{"error": map[string]string{"code": string(le.Code), "message": le.Message}})
+		return
+	}
+	if status := echo.StatusCode(err); status != 0 {
+		_ = c.JSON(status, map[string]any{"error": map[string]string{
+			"code":    strings.ToUpper(strings.ReplaceAll(http.StatusText(status), " ", "_")),
+			"message": http.StatusText(status),
+		}})
 		return
 	}
 	_ = c.JSON(http.StatusInternalServerError, map[string]any{"error": map[string]string{"code": "INTERNAL", "message": err.Error()}})

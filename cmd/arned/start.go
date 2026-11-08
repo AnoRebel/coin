@@ -25,6 +25,7 @@ import (
 	"github.com/anorebel/anorebelcoin/internal/api"
 	"github.com/anorebel/anorebelcoin/internal/consensus"
 	"github.com/anorebel/anorebelcoin/internal/ledger"
+	"github.com/anorebel/anorebelcoin/internal/metrics"
 	"github.com/anorebel/anorebelcoin/internal/node"
 	"github.com/anorebel/anorebelcoin/internal/p2p"
 	"github.com/anorebel/anorebelcoin/internal/protocol"
@@ -222,6 +223,12 @@ func startCmd() *cobra.Command {
 			apiCfg := api.Config{
 				Devnet: devnet, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
+				Metrics: metrics.New(metrics.Options{
+					Height:         func() uint64 { return n.Status().Height },
+					Mempool:        func() int { return n.Status().Mempool },
+					Peers:          func() int { return cmtNode.Switch().Peers().Size() },
+					RetainedBlocks: n.RetainedBlocks,
+				}),
 			}
 			if err := apiCfg.Validate(); err != nil {
 				return err
