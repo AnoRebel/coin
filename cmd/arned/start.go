@@ -57,6 +57,7 @@ func startCmd() *cobra.Command {
 		p2pOutboundOnly bool
 		p2pRelay        []string
 		p2pAnchor       []string
+		pprof           bool
 		auth            authOptions
 	)
 	cmd := &cobra.Command{
@@ -223,6 +224,7 @@ func startCmd() *cobra.Command {
 			apiCfg := api.Config{
 				Devnet: devnet, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
+				PProf: pprof,
 				Metrics: metrics.New(metrics.Options{
 					Height:         func() uint64 { return n.Status().Height },
 					Mempool:        func() int { return n.Status().Mempool },
@@ -276,6 +278,7 @@ func startCmd() *cobra.Command {
 	cmd.Flags().StringVar(&indexerURL, "indexer-url", "", "Postgres URL for the optional read-model indexer")
 	cmd.Flags().StringVar(&workspacePath, "workspace", "", "workspace roles file (enables role enforcement)")
 	cmd.Flags().StringVar(&auditGrantsPath, "audit-grants", "", "auditor grants file (requires --workspace)")
+	cmd.Flags().BoolVar(&pprof, "pprof", false, "Expose /debug/pprof behind the admin scope")
 	auth.register(cmd)
 	return cmd
 }

@@ -247,6 +247,10 @@ The Python node does the same on open and exposes `arne migrate --data-dir DIR
   duplicate scopes. Errors name the setting, never the secret.
 - Outside devnet, admin routes refuse all requests with `401 AUTH_REQUIRED`
   until API keys, OIDC, or client certificates are configured.
+- Profiling is off by default. `--pprof` exposes `/debug/pprof/*` behind the
+  admin scope; outside devnet that also means authentication must be
+  configured. Heap and goroutine dumps can contain secrets, so keep it off in
+  production and enable it only while diagnosing.
 - A verified client certificate grants admin only when `--tls-client-ca` is set.
   It never grants `write`, so integrations still need an API key or JWT.
 - Reads are open by design. Plaintext memos are public; opt-in sealed memos hide
