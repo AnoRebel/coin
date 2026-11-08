@@ -209,10 +209,14 @@ func devnetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			srv := api.New(n, api.Config{
+			apiCfg := api.Config{
 				Devnet: true, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
-			})
+			}
+			if err := apiCfg.Validate(); err != nil {
+				return err
+			}
+			srv := api.New(n, apiCfg)
 			go func() {
 				if err := auth.serve(srv, addr); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					fmt.Fprintln(os.Stderr, "api:", err)

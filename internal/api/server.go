@@ -156,6 +156,9 @@ func (s *Server) require(scope string) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			if !s.auth.enabled() {
+				if scope == "admin" && !s.cfg.Devnet {
+					return apiErr(http.StatusUnauthorized, "AUTH_REQUIRED", "authentication required for admin routes")
+				}
 				return next(c)
 			}
 			cred := credentialFrom(c)

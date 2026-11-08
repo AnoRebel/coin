@@ -89,7 +89,7 @@ func TestFailedWriteIsNotCached(t *testing.T) {
 
 func TestIdempotencyKeyValidation(t *testing.T) {
 	n, _ := newTestNode(t, 0)
-	e := New(n, Config{})
+	e := New(n, Config{Devnet: true})
 
 	for name, header := range map[string][]string{
 		"space":    {"has space"},

@@ -189,7 +189,7 @@
 - [ ] 16.6 Protect debug/profiling endpoints; verify production default and authorized access
 - [ ] 16.7 Implement telemetry minimization, consortium opt-out, and aggregation thresholds; verify no memo or re-identification leakage
 - [ ] 16.8 Maintain the threat model with mitigations and release reviews; verify a new component requires an update
-- [ ] 16.9 Enforce secure defaults and reject default credentials or wildcard credentialed CORS; verify startup failures
+- [x] 16.9 Enforce secure defaults and reject default credentials or wildcard credentialed CORS; verify startup failures
 - [ ] 16.10 Implement signed reproducible releases, SBOM, checksums, and verification docs; verify signature, rebuild, and SBOM completeness
 - [ ] 16.11 Add continuous fuzzing, property tests, and differential fuzzing; verify no panic and no divergence
 - [ ] 16.12 Complete independent audits, bug bounty, disclosure policy, and incident-response runbooks; verify critical findings block launch

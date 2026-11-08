@@ -240,6 +240,13 @@ The Python node does the same on open and exposes `arne migrate --data-dir DIR
   file readable only by the node.
 - Scopes are `read`, `write`, and `admin`. Reads stay public; only wrapped
   operations check scopes. Use `admin` sparingly: it can produce blocks.
+- Startup validation rejects insecure settings instead of serving them:
+  wildcard or path-bearing CORS origins, plaintext HTTP origins other than
+  loopback, API keys or workspace principals shorter than 8 bytes or matching
+  common defaults (`admin`, `changeme`, `secret`, `password`, …), and unknown or
+  duplicate scopes. Errors name the setting, never the secret.
+- Outside devnet, admin routes refuse all requests with `401 AUTH_REQUIRED`
+  until API keys, OIDC, or client certificates are configured.
 - A verified client certificate grants admin only when `--tls-client-ca` is set.
   It never grants `write`, so integrations still need an API key or JWT.
 - Reads are open by design. Plaintext memos are public; opt-in sealed memos hide
