@@ -101,6 +101,7 @@ a component requires a threat-model update in the same change.
 | `internal/logging` | Secret leakage, correlation gaps, unbounded retention | JSON records, `X-Request-ID`, runtime level control, credential-key redaction | Retention is delegated to the log collector; error-message scrubbing is key-based |
 | `internal/backup` | Backup theft, tampering, partial restore | scrypt-derived key, AES-256-GCM chunks, authenticated end marker, path-safe atomic restore | Backup media must be stored offline; no HSM |
 | `internal/snapshot` | Forged or partial snapshots, wrong fork | Gzipped `arne-snapshot/1`, digest over all fields, state root and `tx_root` verification, atomic restore | Snapshots are unencrypted; stop the node first |
+| `internal/sbom` | Incomplete or forged dependency inventory | SPDX 2.3 document generated from the Go module graph, deterministic timestamp, checksummed with release artifacts | Covers Go modules only, not OS packages; release signing itself depends on GitHub OIDC |
 | `internal/multinode` | Split brain, peer isolation | Shared genesis, mutual peers, CometBFT consensus | Fixed validator homes; no dynamic membership |
 | `internal/webhook` | Delivery replay, forged events, queue loss | Ed25519 over timestamp and body, delivery IDs, skew window, bounded queue and retries | Receiver must verify and deduplicate; queue is in memory |
 
@@ -122,8 +123,9 @@ a component requires a threat-model update in the same change.
 - Key compromise: no HSM/KMS, remote signer, or automated rotation. Social
   recovery and passkeys are libraries, not account protections.
 - Side channels in the Python implementation are not audited for constant time.
-- Host, hypervisor, and supply-chain compromise are out of scope; reproducible
-  releases and SBOMs are not published yet.
+- Host, hypervisor, and supply-chain compromise are out of scope; signed
+  release tooling exists, but no release has been published and externally
+  verified yet.
 
 ## Privacy
 
@@ -202,7 +204,8 @@ cryptographic suite must:
 4. record residual risk and any new operator checklist item;
 5. re-run the full Go and Python suites, conformance vectors, and pre-commit.
 
-An external audit and a published SBOM remain release blockers for mainnet.
+An external audit, a published signed release, and an incident-response
+exercise remain release blockers for mainnet.
 
 ## Disclosure
 
