@@ -60,6 +60,7 @@ func startCmd() *cobra.Command {
 		p2pAnchor       []string
 		pprof           bool
 		logLevel        string
+		telemetry       string
 		auth            authOptions
 	)
 	cmd := &cobra.Command{
@@ -231,12 +232,18 @@ func startCmd() *cobra.Command {
 				Devnet: devnet, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
 				PProf: pprof, Log: appLog,
-				Metrics: metrics.New(metrics.Options{
+			}
+			enabled, err := telemetryEnabled(class, telemetry)
+			if err != nil {
+				return err
+			}
+			if enabled {
+				apiCfg.Metrics = metrics.New(metrics.Options{
 					Height:         func() uint64 { return n.Status().Height },
 					Mempool:        func() int { return n.Status().Mempool },
 					Peers:          func() int { return cmtNode.Switch().Peers().Size() },
 					RetainedBlocks: n.RetainedBlocks,
-				}),
+				})
 			}
 			if err := apiCfg.Validate(); err != nil {
 				return err
@@ -286,6 +293,7 @@ func startCmd() *cobra.Command {
 	cmd.Flags().StringVar(&auditGrantsPath, "audit-grants", "", "auditor grants file (requires --workspace)")
 	cmd.Flags().BoolVar(&pprof, "pprof", false, "Expose /debug/pprof behind the admin scope")
 	cmd.Flags().StringVar(&logLevel, "log-level", "info", "Structured log level: debug, info, warn, or error")
+	cmd.Flags().StringVar(&telemetry, "telemetry", "auto", "Metrics exposure: auto (off for consortium), on, or off")
 	auth.register(cmd)
 	return cmd
 }
@@ -342,6 +350,20 @@ func loadOrCreateGenesis(cfg *cmtcfg.Config, network, mnemonic string) (*cmttype
 		return nil, false, "", err
 	}
 	return doc, true, mnemonic, nil
+}
+
+// telemetryEnabled decides whether /metrics is served. Consortium networks
+// default to off because members share infrastructure; --telemetry on opts in.
+func telemetryEnabled(class, mode string) (bool, error) {
+	switch mode {
+	case "", "auto":
+		return class != protocol.ClassConsortium, nil
+	case "on":
+		return true, nil
+	case "off":
+		return false, nil
+	}
+	return false, fmt.Errorf("--telemetry must be auto, on, or off")
 }
 
 func ledgerGenesis(doc *cmttypes.GenesisDoc) (ledger.Genesis, error) {

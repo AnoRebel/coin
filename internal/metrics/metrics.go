@@ -90,6 +90,11 @@ func (r *Registry) ObserveRequest(method, route string, status int, elapsed time
 	if route == "" {
 		route = "unmatched"
 	}
+	switch method {
+	case "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS":
+	default:
+		method = "OTHER"
+	}
 	r.requests.WithLabelValues(method, route, strconv.Itoa(status)).Inc()
 	r.duration.WithLabelValues(method, route).Observe(elapsed.Seconds())
 }
