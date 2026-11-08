@@ -21,6 +21,11 @@ func TestMetricsEndpointUsesRouteTemplates(t *testing.T) {
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("account lookup: %d %s", recorder.Code, recorder.Body)
 	}
+	recorder = httptest.NewRecorder()
+	e.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/status?memo=private-memo", nil))
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status: %d %s", recorder.Code, recorder.Body)
+	}
 
 	recorder = httptest.NewRecorder()
 	e.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -33,6 +38,9 @@ func TestMetricsEndpointUsesRouteTemplates(t *testing.T) {
 	}
 	if strings.Contains(body, address) {
 		t.Fatal("raw path leaked into labels")
+	}
+	if strings.Contains(body, "private-memo") {
+		t.Fatal("query string leaked into metrics")
 	}
 }
 

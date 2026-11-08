@@ -340,6 +340,12 @@ volume while the node is stopped.
 - `--log-level debug|info|warn|error` sets the startup level. Change it while
   running with `PUT /v1/admin/log-level` and `{"level":"debug"}` (admin scope,
   `401 AUTH_REQUIRED` outside devnet until authentication is configured).
+- `--telemetry auto|on|off` controls `/metrics`. `auto` serves it on public and
+  devnet networks and disables it for `arne:consortium/*`; `on` opts a
+  consortium deployment in. Metric labels are bounded to method, route
+  template, and status: no addresses, query strings, memos, or participant
+  identifiers, so aggregation thresholds are unnecessary until per-validator
+  series exist.
 - Retention belongs to the log collector: ship stderr to journald, Vector, or
   your platform's log service and set retention there.
 - Alert on:
