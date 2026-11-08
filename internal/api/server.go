@@ -2,6 +2,7 @@
 package api
 
 import (
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -19,6 +20,7 @@ import (
 	"github.com/anorebel/anorebelcoin/internal/channel"
 	"github.com/anorebel/anorebelcoin/internal/compliance/access"
 	"github.com/anorebel/anorebelcoin/internal/ledger"
+	"github.com/anorebel/anorebelcoin/internal/logging"
 	"github.com/anorebel/anorebelcoin/internal/metrics"
 	"github.com/anorebel/anorebelcoin/internal/node"
 	"github.com/anorebel/anorebelcoin/internal/protocol"
@@ -39,6 +41,7 @@ type Config struct {
 	Messages       *channel.Store    // channel message log; nil disables the message stream
 	Metrics        *metrics.Registry // Prometheus registry; nil disables /metrics
 	PProf          bool              // expose /debug/pprof behind the admin scope
+	Log            *logging.Logger   // structured request log; nil disables logging
 }
 
 // Server serves the node API.
@@ -65,6 +68,9 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 		writeError(c, err)
 	}
 	e.Use(s.securityHeaders)
+	if cfg.Log != nil {
+		e.Use(s.logMiddleware)
+	}
 	if cfg.Metrics != nil {
 		e.Use(s.metricsMiddleware)
 	}
@@ -110,6 +116,7 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.POST("/v1/transactions/simulate", s.simulateTx, s.workspaceAction(workspace.ActionPaymentRead))
 	e.POST("/v1/blocks/produce", s.produceBlock, s.require("admin"), s.idempotent)
 	e.POST("/v1/faucet", s.faucet, s.require("write"), s.idempotent)
+	e.PUT("/v1/admin/log-level", s.setLogLevel, s.require("admin"))
 	e.GET("/v1/workspace", s.getWorkspace)
 	e.GET("/v1/workspace/members", s.listWorkspaceMembers, s.workspaceAction(workspace.ActionMemberRead))
 	e.PUT("/v1/workspace/members/:id", s.setWorkspaceMember, s.workspaceAction(workspace.ActionMemberManage), s.idempotent)
@@ -143,7 +150,8 @@ func (s *Server) corsMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 					w.Header().Set("Access-Control-Allow-Origin", origin)
 					w.Header().Set("Vary", "Origin")
 					w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-					w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key")
+					w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Request-ID")
+					w.Header().Set("Access-Control-Expose-Headers", "X-Request-ID")
 					break
 				}
 			}
@@ -155,32 +163,103 @@ func (s *Server) corsMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
+// logMiddleware correlates one request with its response log record. Only the
+// matched route is logged, never the raw path or query string.
+func (s *Server) logMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		start := time.Now()
+		id := requestID(c.Request().Header.Get("X-Request-ID"))
+		c.Response().Header().Set("X-Request-ID", id)
+		err := next(c)
+		s.cfg.Log.Info("api_request",
+			"component", "api",
+			"request_id", id,
+			"method", c.Request().Method,
+			"route", routePath(c),
+			"status", requestStatus(c, err),
+			"duration_ms", time.Since(start).Milliseconds(),
+		)
+		return err
+	}
+}
+
+// requestID keeps a well-formed client ID or generates a new one.
+func requestID(raw string) string {
+	if len(raw) >= 1 && len(raw) <= 64 {
+		valid := true
+		for _, r := range raw {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+				r == '.' || r == '_' || r == '-') {
+				valid = false
+				break
+			}
+		}
+		if valid {
+			return raw
+		}
+	}
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 16)
+	}
+	return hex.EncodeToString(buf[:])
+}
+
+func routePath(c *echo.Context) string {
+	if path := c.Path(); path != "" {
+		return path
+	}
+	return "unmatched"
+}
+
+// requestStatus resolves the status a handler produced or returned as an error.
+func requestStatus(c *echo.Context, err error) int {
+	status := 0
+	if res, ok := c.Response().(*echo.Response); ok {
+		status = res.Status
+	}
+	var ae *apiError
+	var le *ledger.Error
+	switch {
+	case errors.As(err, &ae):
+		return ae.status
+	case errors.As(err, &le):
+		return statusFor(le.Code)
+	case err != nil:
+		if code := echo.StatusCode(err); code != 0 {
+			return code
+		}
+		return http.StatusInternalServerError
+	case status == 0:
+		return http.StatusOK
+	}
+	return status
+}
+
+func (s *Server) setLogLevel(c *echo.Context) error {
+	body, err := readBody(c)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Level string `json:"level"`
+	}
+	if err := json.Unmarshal(body, &in); err != nil {
+		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "body must be {\"level\":\"debug|info|warn|error\"}")
+	}
+	if err := s.cfg.Log.SetLevel(in.Level); err != nil {
+		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", err.Error())
+	}
+	return c.JSON(http.StatusOK, map[string]string{"level": s.cfg.Log.Level()})
+}
+
 // metricsMiddleware records the outcome of every request. Status comes from
 // the returned error when the handler has not written a response yet.
 func (s *Server) metricsMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		start := time.Now()
 		err := next(c)
-		status := 0
-		if res, ok := c.Response().(*echo.Response); ok {
-			status = res.Status
-		}
-		var ae *apiError
-		var le *ledger.Error
-		switch {
-		case errors.As(err, &ae):
-			status = ae.status
-		case errors.As(err, &le):
-			status = statusFor(le.Code)
-		case err != nil:
-			status = echo.StatusCode(err)
-			if status == 0 {
-				status = http.StatusInternalServerError
-			}
-		case status == 0:
-			status = http.StatusOK
-		}
-		s.cfg.Metrics.ObserveRequest(c.Request().Method, c.Path(), status, time.Since(start))
+		s.cfg.Metrics.ObserveRequest(c.Request().Method, routePath(c), requestStatus(c, err), time.Since(start))
 		return err
 	}
 }

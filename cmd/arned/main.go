@@ -28,6 +28,7 @@ import (
 	"github.com/anorebel/anorebelcoin/internal/backup"
 	"github.com/anorebel/anorebelcoin/internal/compliance/access"
 	"github.com/anorebel/anorebelcoin/internal/ledger"
+	"github.com/anorebel/anorebelcoin/internal/logging"
 	arnememo "github.com/anorebel/anorebelcoin/internal/memo"
 	"github.com/anorebel/anorebelcoin/internal/metrics"
 	"github.com/anorebel/anorebelcoin/internal/node"
@@ -124,6 +125,7 @@ func devnetCmd() *cobra.Command {
 		indexerURL      string
 		workspacePath   string
 		auditGrantsPath string
+		logLevel        string
 		auth            authOptions
 	)
 	cmd := &cobra.Command{
@@ -210,9 +212,14 @@ func devnetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			logger, err := logging.New(os.Stderr, logLevel)
+			if err != nil {
+				return err
+			}
 			apiCfg := api.Config{
 				Devnet: true, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
+				Log: logger,
 				Metrics: metrics.New(metrics.Options{
 					Height:         func() uint64 { return n.Status().Height },
 					Mempool:        func() int { return n.Status().Mempool },
@@ -273,6 +280,7 @@ func devnetCmd() *cobra.Command {
 	cmd.Flags().StringVar(&indexerURL, "indexer-url", "", "Postgres URL for the optional read-model indexer")
 	cmd.Flags().StringVar(&workspacePath, "workspace", "", "workspace roles file (enables role enforcement)")
 	cmd.Flags().StringVar(&auditGrantsPath, "audit-grants", "", "auditor grants file (requires --workspace)")
+	cmd.Flags().StringVar(&logLevel, "log-level", "info", "Structured log level: debug, info, warn, or error")
 	auth.register(cmd)
 	return cmd
 }

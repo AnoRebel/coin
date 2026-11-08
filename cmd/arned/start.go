@@ -25,6 +25,7 @@ import (
 	"github.com/anorebel/anorebelcoin/internal/api"
 	"github.com/anorebel/anorebelcoin/internal/consensus"
 	"github.com/anorebel/anorebelcoin/internal/ledger"
+	"github.com/anorebel/anorebelcoin/internal/logging"
 	"github.com/anorebel/anorebelcoin/internal/metrics"
 	"github.com/anorebel/anorebelcoin/internal/node"
 	"github.com/anorebel/anorebelcoin/internal/p2p"
@@ -58,6 +59,7 @@ func startCmd() *cobra.Command {
 		p2pRelay        []string
 		p2pAnchor       []string
 		pprof           bool
+		logLevel        string
 		auth            authOptions
 	)
 	cmd := &cobra.Command{
@@ -221,10 +223,14 @@ func startCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			appLog, err := logging.New(os.Stderr, logLevel)
+			if err != nil {
+				return err
+			}
 			apiCfg := api.Config{
 				Devnet: devnet, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
-				PProf: pprof,
+				PProf: pprof, Log: appLog,
 				Metrics: metrics.New(metrics.Options{
 					Height:         func() uint64 { return n.Status().Height },
 					Mempool:        func() int { return n.Status().Mempool },
@@ -279,6 +285,7 @@ func startCmd() *cobra.Command {
 	cmd.Flags().StringVar(&workspacePath, "workspace", "", "workspace roles file (enables role enforcement)")
 	cmd.Flags().StringVar(&auditGrantsPath, "audit-grants", "", "auditor grants file (requires --workspace)")
 	cmd.Flags().BoolVar(&pprof, "pprof", false, "Expose /debug/pprof behind the admin scope")
+	cmd.Flags().StringVar(&logLevel, "log-level", "info", "Structured log level: debug, info, warn, or error")
 	auth.register(cmd)
 	return cmd
 }
