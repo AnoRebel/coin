@@ -489,6 +489,37 @@ The key is printed at startup and served by the API, so receivers do not need
 out-of-band distribution. Keep the seed secret: anyone holding it can forge
 deliveries.
 
+## Release artifacts and verification
+
+Tagged releases are built by `.github/workflows/release.yml`:
+
+```sh
+scripts/release.sh v1.2.3 dist          # local build of the same artifacts
+scripts/release.sh v1.2.3 dist --check  # rebuild and compare checksums
+```
+
+Each release contains `arne-<version>-<os>-<arch>.tar.gz` for linux/darwin
+amd64/arm64, `checksums.txt`, and `sbom.spdx.json` (SPDX 2.3, all Go modules).
+Builds use `-trimpath`, no VCS stamping, sorted archive entries, and fixed
+mtimes, so the same Go toolchain reproduces the same checksums.
+
+Verify a download:
+
+```sh
+cosign verify-blob \
+  --bundle checksums.txt.bundle \
+  --certificate-identity-regexp 'https://github.com/AnoRebel/coin/.github/workflows/release.yml@refs/tags/v.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  checksums.txt
+sha256sum -c checksums.txt
+scripts/release.sh "$VERSION" rebuild --check   # compare with your own build
+jq -r '.packages[].name' sbom.spdx.json | sort > /tmp/sbom.txt
+go list -m all | awk '{print $1}' | sort | diff /tmp/sbom.txt -   # SBOM completeness
+```
+
+`arned version` reports the release version and protocol version. Keys are
+signed keylessly with the workflow identity; no long-lived signing key exists.
+
 ## Upgrades
 
 - Code upgrades are stop, replace binary, start. Opening the store runs any
