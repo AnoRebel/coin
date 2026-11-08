@@ -181,7 +181,7 @@
 
 ## 16. Observability, security, deployment, and operations
 
-- [ ] 16.1 Implement metrics for consensus, mempool, peers, storage, API, connectors, and resources; verify scrape output and stable labels
+- [ ] 16.1 Implement metrics for consensus, mempool, peers, storage, API, connectors, and resources; verify scrape output and stable labels (node, consensus, mempool, peer, storage, API, and process metrics are live; connector metrics wait for a runtime adapter registry)
 - [ ] 16.2 Implement W3C Trace Context propagation and privacy-safe spans; verify end-to-end trace and secret redaction
 - [ ] 16.3 Implement structured correlated logs with runtime level changes and redaction; verify correlation and redaction
 - [x] 16.4 Implement append-only hash-chained audit logs with export; verify tamper detection

@@ -227,6 +227,13 @@ type Status struct {
 	Protocol  string `json:"protocol_version"`
 }
 
+// RetainedBlocks returns how many blocks are held in storage.
+func (n *Node) RetainedBlocks() int {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return len(n.blocks)
+}
+
 // Status returns a snapshot of node state.
 func (n *Node) Status() Status {
 	n.mu.RLock()

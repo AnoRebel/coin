@@ -317,11 +317,21 @@ volume while the node is stopped.
 
 - `GET /v1/health` → `200 ok` or `503 halted`.
 - `GET /v1/status` → height, state root, mempool, halt reason.
-- Logs are plain text on stderr; there are no metrics, traces, or structured
-  logs yet. Scrape `/v1/status` and alert on:
-  - height not increasing,
-  - `mempool` growing without blocks,
-  - `halted` non-empty,
+- `GET /metrics` → Prometheus text exposition. It is enabled by the node
+  process and disabled in tests or embedders that pass no registry. Metrics:
+  - `arne_consensus_height`, `arne_mempool_transactions`,
+    `arne_storage_retained_blocks`, `arne_p2p_peers`;
+  - `arne_api_requests_total{method,route,status}` and
+    `arne_api_request_duration_seconds{method,route}` using route templates
+    (`/v1/accounts/:address`), never raw addresses;
+  - Go runtime and process collectors (`go_goroutines`, heap, GC, RSS, CPU).
+  Connector metrics appear once adapters run inside the node; until then the
+  connector is a CLI handshake only.
+- Logs are plain text on stderr; there are no traces or structured logs yet.
+  Alert on:
+  - `arne_consensus_height` not increasing,
+  - `arne_mempool_transactions` growing without blocks,
+  - `get /v1/health` returning `halted`,
   - state root changing unexpectedly between restarts.
 
 ## Snapshots
@@ -560,7 +570,7 @@ Do not describe this node as production-ready until these exist:
 
 - multi-node consensus networking, validator admission, staking and slashing;
 - secrets management and automatic OIDC key rotation;
-- metrics, tracing, structured logs, dashboards, alerts;
+- tracing, structured logs, dashboards, alerts, and connector metrics;
 - online snapshots, CometBFT blockstore pruning, and migrations;
 - validator key separation, HSM/KMS support, slashing and staking;
 - audits and a bug-bounty program.
