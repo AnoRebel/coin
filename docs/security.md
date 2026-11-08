@@ -2,112 +2,168 @@
 
 ## Status
 
-This is an unaudited reference implementation. The ledger, signatures, and
-encoding have tests and cross-language vectors, but no external audit. Do not
-use it to custody real value.
+This is an unaudited reference implementation. The ledger, signatures, encoding,
+storage, and API have tests and cross-language vectors, but no external audit.
+Do not use it to custody real value.
+
+Several controls are implemented as libraries with tests but are not yet wired
+into `arned`: staking, slashing, light-client verification, validator admission,
+governance, treasury, emergency controls, compliance policy, auditor grants,
+connectors, social recovery, session keys, passkey verification, and hardware
+signer transport. Treat them as reviewed building blocks, not as protections in
+today's binary. The operator guide lists the same gaps.
 
 ## Assets and trust boundaries
 
 | Asset | Protection |
 | --- | --- |
-| User funds | Ed25519 signatures; exact nonce; network/chain binding; expiry |
-| Mnemonics/keys | Never sent to the node; held by the client |
-| API writes | Optional bearer keys with `write`/`admin` scopes |
-| Node data | SHA-256 checksummed records; atomic block+state commit |
-| Devnet faucet | Devnet-only; holds a key by design |
-| Consensus | **Not implemented**; the devnet has one producer |
+| User funds | Ed25519 signatures over a domain-separated envelope; exact nonce; network/chain binding; expiry; conservation check |
+| Mnemonics and account keys | Never sent to the node; held by the client |
+| Validator keys | CometBFT `priv_validator_key.json` and `node_key.json` under the node home; file permissions are the only boundary |
+| API writes | Bearer keys with `read`/`write`/`admin` scopes, OIDC RS256 JWTs, or client certificates for admin; workspace roles |
+| Node data | SHA-256 checksummed records; one synced Pebble batch for block and state; versioned schema |
+| Mempool and block space | Per-block transaction and byte caps; 2 MiB request bodies; rate limits |
+| Audit evidence | Hash-chained audit records and scoped auditor grants |
+| Backups and snapshots | AES-256-GCM under an scrypt key; snapshot digest and state-root verification |
+| Consensus | CometBFT BFT with a static validator set; single producer on devnet |
+| Telemetry | Opt-in Prometheus metrics with bounded labels; consortium defaults off |
 
-Trust boundaries: the client signs; the node executes deterministically; storage
-is trusted to be intact (checksums catch corruption, not an attacker with write
-access). A host compromise owns the node's key and data.
+Trust boundaries:
+
+- The client signs; the node verifies deterministically.
+- Storage is trusted to be intact. Checksums catch corruption, not an attacker
+  with write access; a host compromise owns the node key and data.
+- Validator key files are trusted. There is no HSM or remote signer transport.
+- The indexer and connectors are outside consensus. Losing them loses a read
+  model or a bridge session, not the ledger.
+- Telemetry leaves the process only through `/metrics` when enabled and through
+  logs written to stderr.
 
 ## Cryptography
 
-- Signatures: Ed25519 (`ed25519-v1`). BLS12-381 aggregation and hybrid ML-DSA are
-  specified for validator/account migration, not implemented.
-- Hashes: SHA-256 for addresses, transaction hashes, state tree, and storage
-  checksums. BLAKE3 is not used yet.
+- Account signatures: Ed25519 (`ed25519-v1`), deterministic.
+- Validator aggregation: BLS12-381 with proof of possession (`blst`), used by
+  the staking and light-client libraries. Not wired into a live validator set.
+- Post-quantum accounts: hybrid Ed25519 + ML-DSA-65 with both components
+  required. Implemented as a library; the node does not create hybrid accounts.
+- Hashes: SHA-256 for addresses, transaction hashes, state tree, audit chain,
+  snapshot digest, and storage checksums. BLAKE3 is not used.
 - Encoding: canonical deterministic CBOR with strict decoding (no floats, tags,
   indefinite lengths, duplicate keys, or non-shortest forms).
 - Domain separation: signatures cover `dom`, network, chain, suite, purpose, and
   expiry, so a signature cannot be replayed across networks or purposes.
+- Sealed memos: X25519, HKDF-SHA-256, and ChaCha20-Poly1305. The ledger validates
+  shape and size and cannot decrypt them.
 - Randomness: keys use the OS CSPRNG. The ledger itself uses no randomness.
+- Constant-time comparison and zeroization are not comprehensively audited.
+  Go and Python `cryptography` primitives are the vetted implementations used.
 
-Constant-time comparison and zeroization are not comprehensively audited; Go and
-`cryptography` primitives are the vetted implementations used.
+## Threat model by component
 
-## Threats addressed
+Each row names the package that owns the control. `tests/threatmodel_test.go`
+fails when a new top-level package under `internal/` is not named here, so adding
+a component requires a threat-model update in the same change.
 
-- Replay across networks/chains: `WRONG_NETWORK`, chain-bound signatures.
-- Replay of a transaction: exact nonce.
-- Tampered envelopes: signature verification before execution.
-- Integer/float confusion: integer-only ledger amounts and canonical CBOR.
-- Non-atomic transfers: journaled rollback; batches are all-or-nothing.
-- Refund fraud/over-refund: refunds are signed by the original recipient,
-  return the original asset to the original payer, and are capped by the
-  cumulative on-chain `refunded` total; refund-of-refund is rejected.
-- Unauthorized recurring charges: only the payer can create or cancel, only the
-  named payee can charge, per-period and total caps are enforced on chain, and
-  expiry is checked before every charge.
-- Supply inflation: conservation check after every transaction and block; a
-  violation halts the node.
-- Storage corruption: checksum on every record.
+| Component | Threats | Mitigation | Residual risk |
+| --- | --- | --- | --- |
+| `internal/ledger` | Double spend, inflation, replay, refund fraud, partial application | Nonce and expiry checks, journaled atomic apply, conservation after every transaction and block, refund caps and no refund-of-refund, `LIMIT_EXCEEDED` before balances move | Failed transactions are free; no shielded pool; on-chain data is public |
+| `internal/protocol` | Envelope malleability, cross-network replay, parser confusion | Closed envelope maps, deterministic CBOR, strict unknown-field rejection, domain separation | Wire-format changes need coordinated releases |
+| `internal/crypto` | Signature forgery, suite downgrade, partial hybrid signatures, secret leakage | Ed25519, BLS proof of possession, suite status, hybrid `ErrPartial`, `redact.Secret` with constant-time equality | Unaudited; the shared Rust core is not wired |
+| `internal/smt` | Forged inclusion proofs, root mismatch | SHA-256 sparse Merkle proofs verified against the committed root | Leaf padding costs O(256 − depth); no pruning proof |
+| `internal/storage` | Corruption, torn commits, schema downgrade | Checksums, one synced batch for block and state, schema version refusal | Data at rest is not encrypted by the node |
+| `internal/node` | Mempool flooding, halt, invalid block application | Caps, duplicate rejection, signature and replay checks, halt on conservation failure, optional pruning | No fee-on-failure; in-memory receipt and block maps |
+| `internal/consensus` | Equivocation, censorship, stalled chain, app divergence | CometBFT BFT finality above two-thirds power; ABCI 2.0 deterministic execution | Static validator set; devnet is a single producer |
+| `internal/p2p` | Eclipse, sybil, flooding, MITM, address poisoning | Handshake and network binding, consortium allowlist with PEX disabled, peer scoring and bans, connectivity reporting | No dialer, NAT traversal, or relay circuits; scores and bans are in memory |
+| `internal/staking` | Stake grinding, power concentration, unbonding slash evasion | Proof of possession, epoch-boundary power, `max_power_bps`, unbonding remains slashable | Library only; validator set is still static |
+| `internal/slashing` | Forged or stale double-sign evidence, under-reporting | Window and duplicate checks, signed evidence, jail height, reporter share | Library only; no live evidence feed |
+| `internal/lightclient` | Forged certificates, long-range attacks, outdated sets | BLS certificate above two-thirds trusted power, next-set height linkage, SMT validator set | Library only; no live proof service |
+| `internal/admission` | Unauthorized validators, consortium capture | Public admission always allowed; consortium approval threshold; feeds `staking.SetAdmission` | Library only; static genesis set |
+| `internal/statesync` | Forged snapshots, truncated state | Chunk verification, state root and ordering checks, digest | Verify-only; no serving path |
+| `internal/api` | Authz bypass, CORS abuse, brute force, body exhaustion, replay | Scopes, OIDC RS256, admin mTLS, secure-default validation, per-credential rate limits, 2 MiB cap, idempotency, templated metric labels | Reads are public by design; some caches are process-local |
+| `internal/workspace` | Privilege escalation, membership tampering | Roles, owner-only membership changes, atomic saves, audit records | Audit file is process-written; no external append-only store |
+| `internal/audit` | Tampering, reordering, truncation | Hash chain over sequence, predecessor, time, actor, action, target, result, and detail; `Open` verifies | Unsigned; truncation is detectable only against a published head |
+| `internal/compliance` | Sanctions evasion, policy bypass, privacy leakage, over-retention | Fail-closed provider errors, holds instead of freezes, jurisdiction versions by height, scoped disclosure, retention classes and legal holds | Libraries only; no policy wiring into settlement |
+| `internal/connector` | Bridge replay, asset mismatch, limit bypass, settlement divergence | Capability handshake, asset maps, per-asset limits, reconciliation, relayer never holds keys | No live ISO 20022, ILP, or EVM settlement |
+| `internal/memo` | Memo disclosure, recipient confusion | Opt-in X25519 sealed memos, 256-byte cap, `memo`/`memo_enc` exclusivity | Metadata stays public; recipients must protect their memo keys |
+| `internal/channel` | Message replay, ordering confusion, oversized payloads | Stable message IDs, per-channel sequence, conflict detection, 64 KiB ciphertext cap | In-memory; hints only; no MLS end-to-end encryption |
+| `internal/paymenturi` | Phishing, lookalike links, overflow | Strict field parsing, markup rejected or rendered inert, preview before `--yes` | Wallet-layer conflict checks are the caller's job |
+| `internal/preview` | Silent amount or recipient changes | Human-readable preview, lookalike detection, explicit confirmation | Terminal output may be spoofed by a compromised host |
+| `internal/recovery` | Guardian collusion, premature recovery, replay | Two guardians minimum, threshold, delay, unique keys, domain-separated approvals, cancellable requests | In memory; not wired to account keys |
+| `internal/session` | Stolen session key, scope escape, overspending | Purpose scopes, asset allowlists, cumulative limits, expiry, watch-only accounts | In memory; not wired to the ledger |
+| `internal/passkey` | Phishing, replay, cloned authenticators, wrong origin | WebAuthn challenge binding, origin and RPID checks, UV policy, counter advance, Ed25519/ES256 | No attestation/COSE parsing; no browser bridge |
+| `internal/signer` | Malicious signing payloads, suite confusion, blind signing | Display-safe details, canonical payload prefix, suite check, signature verification, hardware confirmation | No hardware transport; software signer holds a seed |
+| `internal/economics` | Inflation, unbacked tail emission, early vesting unlock | Supply cap, tail rate and purpose checks, linear vesting after cliff, completion event | Library only; no live parameter governance |
+| `internal/governance` | Proposal capture, double voting, invariant override | Proposal kinds and lifecycle, attributed voting, voter cap, constitutional changes, timelocks | Library only; no live chain governance |
+| `internal/treasury` | Budget abuse, overspend, misreporting | Category limits, balance checks, purpose and recipient, reconciling reports | Library only; treasury spends are not live |
+| `internal/emergency` | Unilateral pause, veto abuse, stale emergency state | Two signers minimum, threshold, distinct signers, auto-expiry, ratify or revoke audit trail | Library only; no operator UI |
+| `internal/indexer` | Reorg divergence, database exposure | Reorg-safe schema keyed by height and hash, optional service only | Stores headers and transaction positions, not full state |
+| `internal/metrics` | Re-identification, cardinality abuse, memo leakage | Bounded method/route/status labels, route templates only, no query strings, consortium opt-out | Connector metrics are not emitted yet |
+| `internal/logging` | Secret leakage, correlation gaps, unbounded retention | JSON records, `X-Request-ID`, runtime level control, credential-key redaction | Retention is delegated to the log collector; error-message scrubbing is key-based |
+| `internal/backup` | Backup theft, tampering, partial restore | scrypt-derived key, AES-256-GCM chunks, authenticated end marker, path-safe atomic restore | Backup media must be stored offline; no HSM |
+| `internal/snapshot` | Forged or partial snapshots, wrong fork | Gzipped `arne-snapshot/1`, digest over all fields, state root and `tx_root` verification, atomic restore | Snapshots are unencrypted; stop the node first |
+| `internal/multinode` | Split brain, peer isolation | Shared genesis, mutual peers, CometBFT consensus | Fixed validator homes; no dynamic membership |
+| `internal/webhook` | Delivery replay, forged events, queue loss | Ed25519 over timestamp and body, delivery IDs, skew window, bounded queue and retries | Receiver must verify and deduplicate; queue is in memory |
 
 ## Threats not addressed (yet)
 
-- Eclipse/partition and long-range attacks: no P2P consensus or fork choice.
-- Double-sign/slashing: no validator set.
-- MEV/ordering manipulation: single producer; deterministic ordering exists but
-  no fair ordering or encrypted mempool.
-- DoS: rate limits and a 2 MiB body cap exist; there is no peer scoring, proof of
-  work, or fee-on-failure. Failed transactions are free.
-- Key compromise: no social recovery, passkeys, or hardware signer integration.
-- Metadata privacy: transfers and amounts are public. Plaintext memos are
-  public; opt-in `memo_enc` hides memo text only. Shielded transfers are
-  specified, not implemented.
-- Side channels in the Python implementation: not audited for constant time.
+- No external audit, bug bounty, or incident-response exercise has been
+  completed.
+- No MLS (RFC 9420) messaging. Do not describe messaging as end-to-end
+  encrypted; sealed memos hide memo text only.
+- No shielded pool, WASM contracts, or confidential amounts.
+- No live ISO 20022, ILP/Open Payments, or EVM settlement; connectors are a
+  handshake and limit library.
+- Validator membership is static; dynamic staking, slashing, and light-client
+  proofs are not wired.
+- MEV and ordering manipulation are unaddressed: deterministic ordering exists,
+  but there is no fair ordering or encrypted mempool.
+- DoS at internet scale: rate limits, body caps, and peer scoring exist, but
+  there is no proof of work, fee-on-failure, or scrubbing tier.
+- Key compromise: no HSM/KMS, remote signer, or automated rotation. Social
+  recovery and passkeys are libraries, not account protections.
+- Side channels in the Python implementation are not audited for constant time.
+- Host, hypervisor, and supply-chain compromise are out of scope; reproducible
+  releases and SBOMs are not published yet.
 
 ## Privacy
 
 - On-chain data is public and permanent: addresses, amounts, asset IDs, memos,
   escrow parties, and timestamps.
-- Plaintext memos are public and permanent. Opt-in `memo_enc` encrypts memo
-  text to a recipient memo key, but sender, recipient, asset, amount, and time
-  stay visible. Sealed memos use X25519 + HKDF-SHA-256 + ChaCha20-Poly1305 and
-  are validated for shape and size by the ledger, which cannot decrypt them.
-  There is no MLS messaging runtime yet.
+- Plaintext memos are public. `memo_enc` encrypts memo text to a recipient memo
+  key, but sender, recipient, asset, amount, and time stay visible.
 - Payment URIs are untrusted input. They are parsed strictly, displayed before
-  signing, and memos are rendered as inert text with a warning on markup. A URI
-  never overrides an explicit amount, recipient, or network; conflicts are
-  refused.
+  signing, and rendered inert with a warning on markup. A URI never overrides an
+  explicit amount, recipient, or network; conflicts are refused.
 - Intent links are resolved against the API's declared network before signing;
   recipient, asset, and amount must match the stored intent. The ledger repeats
-  those checks and atomically marks a request paid, independently of the HTTP
-  retry cache. Intent references, memos, and payment metadata are public.
-- Transaction-submit idempotency uses a credential/network/signer/key scope
-  and hashes the exact signed bytes. Authorization precedes lookup, rejected
-  submissions do not reserve keys, and cache capacity is bounded. The cache is
-  process-local with 24-hour retention: retain signed bytes and receipts in
-  your integration, and reconcile after restart or expiry before re-signing.
+  those checks atomically.
+- Transaction-submit idempotency hashes the exact signed bytes and scopes the
+  key by credential, network, and signer. The cache is process-local with
+  24-hour retention; reconcile after restart or expiry before re-signing.
 - Webhook deliveries are signed with Ed25519 over the timestamp and body.
   Receivers must verify `X-Arne-Signature`, reject timestamps outside five
-  minutes, and deduplicate `X-Arne-Delivery`; otherwise a captured delivery can
-  be replayed. The signing seed is a secret: anyone holding it can forge events.
-- The node does not require KYC and stores no PII. If you build a compliance
-  layer, keep PII off-chain and store only commitments or verifiable credentials.
-- Telemetry: none is collected by the node. Reverse proxies and hosting providers
-  may log IPs; configure retention accordingly.
+  minutes, and deduplicate `X-Arne-Delivery`.
+- The node does not require KYC and stores no PII. Keep PII off-chain; store only
+  commitments or verifiable credentials.
+- Telemetry: `/metrics` is opt-in and off by default for consortium networks.
+  Labels are method, route template, and status; no addresses, memos, query
+  strings, or participant identifiers. Logs are JSON on stderr and redact
+  credential keys; retention belongs to the log collector.
+- Reverse proxies and hosting providers may log IPs. Configure retention and
+  access accordingly.
 
 ## Compliance
 
-The design targets FATF Travel Rule/IVMS101, EU MiCA, and ISO 20022 profiles, and
-the API has stable references (transaction hash, asset ID, network ID) that map
-cleanly to those flows. **None of the compliance features are implemented**:
+The design targets FATF Travel Rule/IVMS101, EU MiCA, and ISO 20022 profiles.
+The policy, profile, sanctions, retention, travel-rule, verifiable-credential,
+disclosure, and auditor-grant libraries exist and are tested, but they are not
+wired into settlement:
 
-- no jurisdiction policy engine, sanctions screening, or Travel Rule exchange;
-- no verifiable-credential/KYB verification;
-- no auditor access grants, retention/legal hold, or monitoring cases;
-- no ISO 20022/ILP/EVM connector runtime.
+- jurisdiction policies activate by height but are not consulted by `arned`;
+- sanctions providers are provider-agnostic and fail closed, with no provider
+  configured;
+- auditor grants and disclosure records exist, with no HTTP workflow in `arned`;
+- no live ISO 20022, ILP, or EVM connector runtime.
 
 Nothing here is legal advice. Operators are responsible for licensing, KYC/AML,
 sanctions, tax, and consumer-protection obligations in their jurisdiction.
@@ -123,12 +179,30 @@ sanctions, tax, and consumer-protection obligations in their jurisdiction.
 - [ ] `--tls-client-ca` points at the intended CA, not a broad public bundle;
       mTLS grants admin to every certificate that CA issues.
 - [ ] Rate limits are per credential (`--rate-limit`), not only per address.
-- [ ] `--allow-origin` restricted; no wildcard credentialed CORS.
+- [ ] `--allow-origin` restricted; wildcard and non-loopback HTTP origins fail
+      startup.
 - [ ] Data directory permissions restricted to the node user.
-- [ ] Backups encrypted; restore tested.
-- [ ] Logs do not contain mnemonics, API keys, or raw transactions with memos.
+- [ ] Backups encrypted; restore tested; validator keys backed up separately.
+- [ ] Logs do not contain mnemonics, API keys, or raw transactions with memos;
+      ship stderr to a collector with retention.
+- [ ] `/metrics` disabled on consortium networks unless the members agreed.
+- [ ] `/debug/pprof` off outside an active diagnosis; it is admin-only when on.
 - [ ] Devnet faucet disabled on any non-devnet network.
-- [ ] Monitoring alerts on halt, stalled height, and mempool growth.
+- [ ] Monitoring alerts on halt, stalled height, mempool growth, and 5xx rate.
+
+## Release review
+
+Every release that changes a trust boundary, adds a component, or changes a
+cryptographic suite must:
+
+1. update this threat model and the affected rows;
+2. add the new top-level package under `internal/` here — the
+   `tests/threatmodel_test.go` check fails otherwise;
+3. state whether the control is wired into `arned` or remains a library;
+4. record residual risk and any new operator checklist item;
+5. re-run the full Go and Python suites, conformance vectors, and pre-commit.
+
+An external audit and a published SBOM remain release blockers for mainnet.
 
 ## Disclosure
 

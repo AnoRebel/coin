@@ -188,7 +188,7 @@
 - [ ] 16.5 Ship dashboards, alert rules, runbook links, and SLO reports; verify finality, liveness, and expiry alerts
 - [x] 16.6 Protect debug/profiling endpoints; verify production default and authorized access
 - [x] 16.7 Implement telemetry minimization, consortium opt-out, and aggregation thresholds; verify no memo or re-identification leakage
-- [ ] 16.8 Maintain the threat model with mitigations and release reviews; verify a new component requires an update
+- [x] 16.8 Maintain the threat model with mitigations and release reviews; verify a new component requires an update
 - [x] 16.9 Enforce secure defaults and reject default credentials or wildcard credentialed CORS; verify startup failures
 - [ ] 16.10 Implement signed reproducible releases, SBOM, checksums, and verification docs; verify signature, rebuild, and SBOM completeness
 - [ ] 16.11 Add continuous fuzzing, property tests, and differential fuzzing; verify no panic and no divergence
