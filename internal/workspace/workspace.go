@@ -203,6 +203,18 @@ func (w *Workspace) Actor(key string) (string, bool) {
 }
 
 // RoleOf returns a member's role.
+// Principals lists the API keys mapped to members, sorted.
+func (w *Workspace) Principals() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	keys := make([]string, 0, len(w.principals))
+	for key := range w.principals {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
 func (w *Workspace) RoleOf(id string) (Role, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

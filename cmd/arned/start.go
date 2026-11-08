@@ -219,10 +219,14 @@ func startCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			srv := api.New(n, api.Config{
+			apiCfg := api.Config{
 				Devnet: devnet, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
-			})
+			}
+			if err := apiCfg.Validate(); err != nil {
+				return err
+			}
+			srv := api.New(n, apiCfg)
 			go func() {
 				if err := auth.serve(srv, apiAddr); err != nil && !errors.Is(err, io.EOF) {
 					fmt.Fprintln(os.Stderr, "api:", err)
