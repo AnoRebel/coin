@@ -331,8 +331,18 @@ volume while the node is stopped.
   - Go runtime and process collectors (`go_goroutines`, heap, GC, RSS, CPU).
   Connector metrics appear once adapters run inside the node; until then the
   connector is a CLI handshake only.
-- Logs are plain text on stderr; there are no traces or structured logs yet.
-  Alert on:
+- Logs are JSON on stderr with `time`, `level`, `msg`, `component`,
+  `request_id`, `method`, `route`, `status`, and `duration_ms`. Requests accept
+  a well-formed `X-Request-ID` or receive a generated one, and the response
+  echoes it, so proxy and application logs share one correlation ID. Secret
+  attributes (`authorization`, `api_key`, `secret`, `seed`, `mnemonic`,
+  `password`, `token`, …) are replaced with `[REDACTED]`.
+- `--log-level debug|info|warn|error` sets the startup level. Change it while
+  running with `PUT /v1/admin/log-level` and `{"level":"debug"}` (admin scope,
+  `401 AUTH_REQUIRED` outside devnet until authentication is configured).
+- Retention belongs to the log collector: ship stderr to journald, Vector, or
+  your platform's log service and set retention there.
+- Alert on:
   - `arne_consensus_height` not increasing,
   - `arne_mempool_transactions` growing without blocks,
   - `get /v1/health` returning `halted`,
@@ -574,7 +584,7 @@ Do not describe this node as production-ready until these exist:
 
 - multi-node consensus networking, validator admission, staking and slashing;
 - secrets management and automatic OIDC key rotation;
-- tracing, structured logs, dashboards, alerts, and connector metrics;
+- tracing, dashboards, alerts, and connector metrics;
 - online snapshots, CometBFT blockstore pruning, and migrations;
 - validator key separation, HSM/KMS support, slashing and staking;
 - audits and a bug-bounty program.
