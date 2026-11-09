@@ -559,6 +559,36 @@ signed keylessly with the workflow identity; no long-lived signing key exists.
 - Keep the previous binary and a data backup until the new version has produced
   and served blocks.
 
+### Rollback rehearsal
+
+The documented rollback is: stop, back up the home, attempt the schema rollback,
+and if that is refused or the node does not rejoin cleanly, restore the backup
+into a fresh home and restart. Rehearse it before every mainnet activation:
+
+```sh
+make rehearse-rollback
+```
+
+The harness starts a real devnet, produces blocks, stops it, takes an encrypted
+backup, advances the schema, runs the "new" binary, restores the backup into a
+fresh home, and verifies the restored node resumes at the backed-up height and
+keeps producing. CI runs it on every push.
+
+For a production-like rehearsal, run the same sequence against a staging home:
+`arned backup`, replace the binary, start, stop, `arned restore` into a new
+home, start, and compare `/v1/status` height and `state_root` before and after.
+Never delete the old home until the restored node has produced blocks.
+
+### Irreversible migrations
+
+A migration without a `Down` step makes `--to 0` fail with
+`storage: migration has no rollback`. For those releases the rollback plan is a
+verified restore, not a downgrade, and that must be stated in the release notes
+before activation. The same is true when the new binary has already written
+data the old binary cannot read. Take the encrypted backup while the node is
+stopped, verify the restore on staging, and keep the previous binary until the
+new one has produced and served blocks.
+
 ## Incident response
 
 - **Halted node**: a conservation/invariant check failed, or the last persisted

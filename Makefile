@@ -59,6 +59,10 @@ check-generated:
 	$(GO) run ./cmd/genvectors -check
 	$(GO) test ./internal/api -run TestServedDocumentMatchesSpec -count=1
 
+# Rehearse the documented rollback on a real devnet; CI runs this.
+rehearse-rollback:
+	./scripts/rehearse-rollback.sh
+
 clean:
 	rm -rf bin tmp .arne-devnet .pytest_cache crypto/core/target
 	find . -name __pycache__ -type d -prune -exec rm -rf {} +
