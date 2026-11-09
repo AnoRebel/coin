@@ -68,6 +68,7 @@ make test
 | `internal/storage` | Pebble and in-memory stores |
 | `internal/node` | Mempool, block production, events, faucet |
 | `internal/p2p` | Peer policy: network identity, discovery mode, allowlists, handshake versions |
+| `internal/profile` | Network profiles: identity, genesis pin, seed peers, release channel |
 | `internal/statesync` | Snapshot trust: digest, chained blocks, commit certificate, quorum |
 | `internal/api` | Echo REST `/v1`, JSON-RPC, SSE, auth, rate limit |
 | `python/arne` | Full parity node (same module split) |
@@ -550,6 +551,86 @@ chunks, persists the accepted snapshot, or applies it to a store; wiring the
 verified offer into `snapshot.Restore` and block sync is left to the node. The
 trusted set must come from genesis or a previously verified certificate, never
 from the peer offering the snapshot.
+
+## Network profiles and coordinated activation
+
+A network profile is operator-supplied JSON. It is not a second source of
+truth: `internal/profile` checks every identity field against `protocol`, then
+ties the running genesis file to the profile before the node starts.
+
+```json
+{
+  "name": "testnet",
+  "network": "arne:testnet",
+  "class": "testnet",
+  "chain": "arne-testnet-1",
+  "genesis_hash": "…64 lowercase hex…",
+  "params": {"max_memo_bytes": "4096"},
+  "seeds": ["bbbb…@seed.testnet.arne:26656"],
+  "release": "rc"
+}
+```
+
+```go
+p, err := profile.Load("testnet.json")
+if err != nil {
+    return err // ErrInvalid: bad identity, release, hash, or seed
+}
+if err := p.Check(genesisHash, appGenesis.Network, appGenesis.Chain); err != nil {
+    return err // ErrMismatch: wrong network, chain, or genesis
+}
+```
+
+- `name` is the short network (`testnet`, `consortium/acme`), `class` is the
+  network class, and `chain` is the CometBFT chain ID. All three must agree with
+  `network`, so a profile cannot point one network at another's chain.
+- `genesis_hash` pins the genesis file. Leave it empty for an unpinned profile,
+  such as a devnet whose genesis is generated on first start; identity is still
+  checked.
+- `seeds` are `<node-id>@<host>:<port>`. Each profile carries only its own
+  network's seeds; `arned start --profile` installs them into the peer policy.
+  A malformed or duplicate seed is rejected before startup.
+- `release` is `stable`, `rc`, or `dev`. It names the release channel the
+  network follows; it does not change the binary.
+- `params` documents the network's parameter set. It is informational today:
+  the ledger's genesis parameters remain authoritative.
+
+`arned start --profile <file>` loads the profile, rejects a conflicting
+`--network`, verifies the genesis file, and uses the profile's seeds. The same
+checks are available to tooling without starting a node.
+
+### Coordinated upgrade activation
+
+`governance.Activate` answers one question at a declared activation height: has
+enough voting power installed the approved artifact?
+
+```go
+a := governance.Adoption{
+    Power:   map[string]uint64{"val-a": 300, "val-b": 200, "val-c": 100},
+    Running: map[string]bool{"val-a": true, "val-b": true},
+}
+result := governance.Activate(proposal.ActivationHeight, a, 0, 0)
+if result.Due {
+    // apply the new rules from this height
+} else if result.Postponed {
+    // move the proposal to result.Height and alert operators
+}
+```
+
+- The default threshold is `SuperMajorityBps = 6667`, strictly more than two
+  thirds of voting power. Two of three equal validators is 6666 bps and is not
+  enough; the extra basis point matters at the boundary.
+- When adoption is short, `Postponed` is set, `Height` moves to
+  `declared + DefaultActivationRetry`, and `AdoptionBps` reports what the
+  network actually has. Calling `Activate` again at the next declared height
+  decides again.
+- Validators that are not listed in `Running` count as unready; IDs in
+  `Running` that are not in `Power` are ignored.
+
+`shortcut:` activation is a decision helper, not a scheduler. The node does not
+poll governance proposals or move their activation height on its own, and there
+is no automatic operator alert yet; the caller must persist the new height and
+publish it. Non-consensus services can still roll or canary independently.
 
 ## Adding a transaction type
 

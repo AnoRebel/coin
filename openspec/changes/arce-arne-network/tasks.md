@@ -197,7 +197,7 @@
 - [ ] 16.14 Implement Docker Compose with node, CometBFT, indexer, console, and connectors; verify healthy startup, persistence, and health gating
 - [ ] 16.15 Implement Helm with TLS, limits, network policies, PDBs, and separated workloads; verify production install and rolling restart
 - [ ] 16.16 Implement Terraform modules with least privilege and no embedded secrets; verify plan, apply, and destroy
-- [ ] 16.17 Implement network profiles and upgrade activation at a coordinated height; verify profile mismatch and insufficient adoption
+- [x] 16.17 Implement network profiles and upgrade activation at a coordinated height; verify profile mismatch and insufficient adoption
 - [ ] 16.18 Implement rehearsed rollback and state-safe restore; verify production-like rollback and irreversible-migration disclosure
 - [ ] 16.19 Implement validator key separation, encrypted backup, rotation, and clock-skew monitoring; verify separation, restore, rotation, and drift alerts
 
