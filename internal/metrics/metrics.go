@@ -19,6 +19,7 @@ import (
 // Options supplies live gauges. A nil callback leaves that gauge unregistered.
 type Options struct {
 	Height         func() uint64
+	LastBlockTime  func() uint64
 	Mempool        func() int
 	Peers          func() int
 	RetainedBlocks func() int
@@ -57,6 +58,12 @@ func New(opts Options) *Registry {
 			Name: "arne_consensus_height",
 			Help: "Committed chain height.",
 		}, func() float64 { return float64(opts.Height()) }))
+	}
+	if opts.LastBlockTime != nil {
+		reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "arne_consensus_last_block_time_seconds",
+			Help: "Unix time of the last committed block, for finality lag.",
+		}, func() float64 { return float64(opts.LastBlockTime()) }))
 	}
 	if opts.Mempool != nil {
 		reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{

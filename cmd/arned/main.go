@@ -226,6 +226,7 @@ func devnetCmd() *cobra.Command {
 				Log: logger,
 				Metrics: metrics.New(metrics.Options{
 					Height:         func() uint64 { return n.Status().Height },
+					LastBlockTime:  func() uint64 { return n.Status().Time },
 					Mempool:        func() int { return n.Status().Mempool },
 					RetainedBlocks: n.RetainedBlocks,
 				}),
