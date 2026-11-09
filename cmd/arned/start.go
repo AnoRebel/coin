@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,6 +31,7 @@ import (
 	"github.com/anorebel/coin/internal/metrics"
 	"github.com/anorebel/coin/internal/node"
 	"github.com/anorebel/coin/internal/p2p"
+	"github.com/anorebel/coin/internal/profile"
 	"github.com/anorebel/coin/internal/protocol"
 	"github.com/anorebel/coin/internal/storage"
 )
@@ -37,6 +40,7 @@ func startCmd() *cobra.Command {
 	var (
 		home            string
 		network         string
+		profilePath     string
 		mnemonic        string
 		apiAddr         string
 		rpcAddr         string
@@ -78,6 +82,18 @@ func startCmd() *cobra.Command {
 				defer os.RemoveAll(dir)
 				home = dir
 			}
+			var prof *profile.Profile
+			if profilePath != "" {
+				p, err := profile.Load(profilePath)
+				if err != nil {
+					return err
+				}
+				if cmd.Flags().Changed("network") && network != p.Network {
+					return fmt.Errorf("--network %s does not match profile %s (%s)", network, p.Name, p.Network)
+				}
+				network = p.Network
+				prof = &p
+			}
 			cfg := cmtcfg.DefaultConfig()
 			cfg.SetRoot(home)
 			cmtcfg.EnsureRoot(home)
@@ -94,6 +110,16 @@ func startCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if prof != nil {
+				raw, err := os.ReadFile(cfg.GenesisFile())
+				if err != nil {
+					return err
+				}
+				sum := sha256.Sum256(raw)
+				if err := prof.Check(hex.EncodeToString(sum[:]), appGenesis.Network, appGenesis.Chain); err != nil {
+					return err
+				}
+			}
 
 			policy, err := p2p.Default(network)
 			if err != nil {
@@ -105,6 +131,9 @@ func startCmd() *cobra.Command {
 			policy.OutboundOnly = p2pOutboundOnly
 			policy.RelayPeers = p2pRelay
 			policy.AnchorPeers = p2pAnchor
+			if prof != nil && len(prof.Seeds) > 0 {
+				policy.Seeds = prof.Seeds
+			}
 			if genDoc.ChainID != policy.Chain {
 				return fmt.Errorf("genesis chain %q does not match %s (%s)", genDoc.ChainID, network, policy.Chain)
 			}
@@ -271,6 +300,7 @@ func startCmd() *cobra.Command {
 	}
 	cmd.Flags().StringVar(&home, "home", ".arne", "node home (config, data, keys)")
 	cmd.Flags().StringVar(&network, "network", "arne:devnet", "network id used when creating genesis")
+	cmd.Flags().StringVar(&profilePath, "profile", "", "network profile JSON (identity, genesis pin, seeds, release channel)")
 	cmd.Flags().StringVar(&mnemonic, "mnemonic", "", "devnet mnemonic for genesis allocations and faucet")
 	cmd.Flags().StringVar(&apiAddr, "listen", "127.0.0.1:8080", "API listen address")
 	cmd.Flags().StringVar(&rpcAddr, "rpc", "tcp://127.0.0.1:26657", "CometBFT RPC listen address")

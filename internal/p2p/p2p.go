@@ -250,6 +250,10 @@ func negotiate(versions []uint16) (uint16, bool) {
 	return best, found
 }
 
+// ValidateSeeds checks <node-id>@<host>:<port> seed addresses without
+// requiring a full peer policy.
+func ValidateSeeds(seeds []string) error { return validatePeers("seeds", seeds) }
+
 func validatePeers(field string, peers []string) error {
 	seen := make(map[string]bool, len(peers))
 	for _, raw := range peers {

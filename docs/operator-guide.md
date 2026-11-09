@@ -89,6 +89,7 @@ Flags beyond the `devnet` set:
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `--home` | `.arne` | CometBFT home: `config/`, `data/`, keys |
+| `--profile` | none | Network profile JSON: identity, genesis pin, seeds, release channel |
 | `--rpc` | `tcp://127.0.0.1:26657` | CometBFT RPC listen address |
 | `--p2p` | `tcp://0.0.0.0:26656` | CometBFT P2P listen address |
 | `--block-interval` | `1s` | Consensus `timeout_commit` |
@@ -544,8 +545,17 @@ signed keylessly with the workflow identity; no long-lived signing key exists.
   pending schema migration automatically; a store written by a newer binary is
   refused. Use `arned migrate --status` to inspect and `--to 0` to roll back
   after taking an encrypted backup. Read release notes before jumping versions.
-- Genesis or consensus-parameter changes mean a new network. There is no
-  coordinated activation height yet.
+- A network profile (`arned start --profile <file>`) pins the network identity,
+  genesis hash, seed peers, and release channel. A node whose genesis does not
+  match the profile refuses to start, so a testnet config cannot silently join
+  mainnet. Keep one profile file per network and pass it on every start.
+- Consensus upgrades declare an activation height. Before that height, check
+  that more than two thirds of voting power has installed the approved binary.
+  `governance.Activate` makes that decision and returns the next height when
+  adoption is short; it does not move the proposal or page anyone by itself, so
+  the operator must publish a postponed height and alert the validator set.
+- Genesis or consensus-parameter changes still mean a new network unless they
+  ship as an upgrade with a declared activation height and approved binary.
 - Keep the previous binary and a data backup until the new version has produced
   and served blocks.
 
