@@ -9,7 +9,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/anorebel/anorebelcoin/internal/memo"
+	"github.com/anorebel/coin/internal/memo"
 )
 
 func seed(n byte) []byte { return bytes.Repeat([]byte{n}, 32) }

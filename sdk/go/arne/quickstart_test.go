@@ -6,12 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/api"
-	"github.com/anorebel/anorebelcoin/internal/ledger"
-	"github.com/anorebel/anorebelcoin/internal/node"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
-	"github.com/anorebel/anorebelcoin/internal/storage"
-	arne "github.com/anorebel/anorebelcoin/sdk/go/arne"
+	"github.com/anorebel/coin/internal/api"
+	"github.com/anorebel/coin/internal/ledger"
+	"github.com/anorebel/coin/internal/node"
+	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/storage"
+	arne "github.com/anorebel/coin/sdk/go/arne"
 )
 
 const testNetwork = "arne:devnet"

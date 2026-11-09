@@ -9,7 +9,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
-	"github.com/anorebel/anorebelcoin/internal/ledger"
+	"github.com/anorebel/coin/internal/ledger"
 )
 
 type rpcRequest struct {

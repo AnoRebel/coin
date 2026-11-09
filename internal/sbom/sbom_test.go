@@ -10,7 +10,7 @@ import (
 
 func TestBuildIsDeterministicAndComplete(t *testing.T) {
 	modules := []Module{
-		{Path: "github.com/anorebel/anorebelcoin", Version: "(devel)", Main: true},
+		{Path: "github.com/anorebel/coin", Version: "(devel)", Main: true},
 		{Path: "github.com/foo/bar", Version: "v1.2.3", Sum: "h1:x"},
 		{Path: "github.com/aaa/first", Version: "v0.1.0"},
 	}

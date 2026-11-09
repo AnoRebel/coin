@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anorebel/anorebelcoin/internal/workspace"
+	"github.com/anorebel/coin/internal/workspace"
 )
 
 func TestValidateAcceptsSecureConfig(t *testing.T) {

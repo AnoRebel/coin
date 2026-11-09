@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/sbom"
+	"github.com/anorebel/coin/internal/sbom"
 )
 
 func main() {

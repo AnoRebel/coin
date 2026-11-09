@@ -9,7 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/anorebel/anorebelcoin/internal/ledger"
+	"github.com/anorebel/coin/internal/ledger"
 )
 
 const schemaVersion = 1

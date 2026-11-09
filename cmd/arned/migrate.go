@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/anorebel/anorebelcoin/internal/storage"
+	"github.com/anorebel/coin/internal/storage"
 )
 
 func migrateCmd() *cobra.Command {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	arne "github.com/anorebel/anorebelcoin/sdk/go/arne"
+	arne "github.com/anorebel/coin/sdk/go/arne"
 )
 
 func server(t *testing.T) *httptest.Server {

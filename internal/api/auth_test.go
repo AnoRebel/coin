@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/workspace"
+	"github.com/anorebel/coin/internal/workspace"
 )
 
 func signJWT(t *testing.T, key *rsa.PrivateKey, kid string, claims map[string]any) string {

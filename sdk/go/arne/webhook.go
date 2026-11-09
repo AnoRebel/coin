@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/webhook"
+	"github.com/anorebel/coin/internal/webhook"
 )
 
 // WebhookEvent is the signed body delivered to webhook endpoints.

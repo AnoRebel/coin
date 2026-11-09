@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/ledger"
+	"github.com/anorebel/coin/internal/ledger"
 )
 
 // Async keeps the index up to date without blocking block production.

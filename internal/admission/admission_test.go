@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/anorebel/anorebelcoin/internal/staking"
+	"github.com/anorebel/coin/internal/staking"
 )
 
 type vectorFile struct {

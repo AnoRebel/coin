@@ -16,8 +16,8 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 	"github.com/spf13/cobra"
 
-	"github.com/anorebel/anorebelcoin/internal/paymenturi"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	"github.com/anorebel/coin/internal/paymenturi"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 func fetchIntent(network, id string) (protocol.Intent, error) {

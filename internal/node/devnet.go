@@ -1,8 +1,8 @@
 package node
 
 import (
-	"github.com/anorebel/anorebelcoin/internal/ledger"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	"github.com/anorebel/coin/internal/ledger"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 // DevnetGenesis builds a funded, self-contained devnet: a funder account, a

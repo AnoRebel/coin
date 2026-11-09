@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/anorebel/anorebelcoin/internal/ledger"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
-	"github.com/anorebel/anorebelcoin/internal/storage"
+	"github.com/anorebel/coin/internal/ledger"
+	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/storage"
 )
 
 func seedSnapshotStore(t *testing.T, dir string, blocks int) *ledger.State {

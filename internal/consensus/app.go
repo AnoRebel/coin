@@ -11,7 +11,7 @@ import (
 
 	abci "github.com/cometbft/cometbft/abci/types"
 
-	"github.com/anorebel/anorebelcoin/internal/node"
+	"github.com/anorebel/coin/internal/node"
 )
 
 // App is the ABCI application. It is safe for concurrent use; the node holds

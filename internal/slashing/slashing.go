@@ -13,8 +13,8 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/anorebel/anorebelcoin/internal/crypto/bls"
-	"github.com/anorebel/anorebelcoin/internal/staking"
+	"github.com/anorebel/coin/internal/crypto/bls"
+	"github.com/anorebel/coin/internal/staking"
 )
 
 var (

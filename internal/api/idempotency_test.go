@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 func keyedTx(t *testing.T, signer *protocol.KeyPair, nonce uint64) []byte {

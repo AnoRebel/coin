@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/ledger"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
-	"github.com/anorebel/anorebelcoin/internal/storage"
+	"github.com/anorebel/coin/internal/ledger"
+	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/storage"
 )
 
 func TestPruneDropsBlocksAndReceipts(t *testing.T) {

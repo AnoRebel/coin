@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/anorebel/anorebelcoin/internal/connector"
+	"github.com/anorebel/coin/internal/connector"
 )
 
 // staticAdapter is the capability set a connector describes in a handshake

@@ -7,8 +7,8 @@ import (
 	"os"
 	"testing"
 
-	"github.com/anorebel/anorebelcoin/internal/crypto/bls"
-	"github.com/anorebel/anorebelcoin/internal/smt"
+	"github.com/anorebel/coin/internal/crypto/bls"
+	"github.com/anorebel/coin/internal/smt"
 )
 
 type blsVector struct {

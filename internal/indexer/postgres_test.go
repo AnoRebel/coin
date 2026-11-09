@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/anorebel/anorebelcoin/internal/ledger"
+	"github.com/anorebel/coin/internal/ledger"
 )
 
 func TestPostgresCatchUpIdempotentAndReorg(t *testing.T) {

@@ -17,7 +17,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
-	"github.com/anorebel/anorebelcoin/internal/workspace"
+	"github.com/anorebel/coin/internal/workspace"
 )
 
 // credential is the authenticated caller. Exactly one source wins: an API key

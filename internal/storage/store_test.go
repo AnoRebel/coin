@@ -3,7 +3,7 @@ package storage
 import (
 	"testing"
 
-	"github.com/anorebel/anorebelcoin/internal/ledger"
+	"github.com/anorebel/coin/internal/ledger"
 )
 
 func roundTrip(t *testing.T, s Store) {

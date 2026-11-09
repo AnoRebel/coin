@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anorebel/anorebelcoin/internal/crypto/bls"
-	"github.com/anorebel/anorebelcoin/internal/ledger"
-	"github.com/anorebel/anorebelcoin/internal/lightclient"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
-	"github.com/anorebel/anorebelcoin/internal/snapshot"
-	"github.com/anorebel/anorebelcoin/internal/storage"
+	"github.com/anorebel/coin/internal/crypto/bls"
+	"github.com/anorebel/coin/internal/ledger"
+	"github.com/anorebel/coin/internal/lightclient"
+	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/snapshot"
+	"github.com/anorebel/coin/internal/storage"
 )
 
 const (

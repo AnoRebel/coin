@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/compliance/access"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
-	"github.com/anorebel/anorebelcoin/internal/workspace"
+	"github.com/anorebel/coin/internal/compliance/access"
+	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/workspace"
 )
 
 func newWorkspace(t *testing.T) *workspace.Workspace {

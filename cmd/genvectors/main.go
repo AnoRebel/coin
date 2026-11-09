@@ -11,10 +11,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/anorebel/anorebelcoin/internal/ledger"
-	arnememo "github.com/anorebel/anorebelcoin/internal/memo"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
-	"github.com/anorebel/anorebelcoin/internal/smt"
+	"github.com/anorebel/coin/internal/ledger"
+	arnememo "github.com/anorebel/coin/internal/memo"
+	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/smt"
 )
 
 const mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about"
