@@ -190,6 +190,19 @@ For Dokploy, use `apps/docs/Dockerfile` with the repository root as the build
 context; the image serves on port 3000. `llms.txt`, `llms-full.txt`, and
 per-page Markdown (`/user-guide.md`) are generated for agents.
 
+Analytics is optional and off unless a site ID is set. Docus prerenders the
+pages, so the IDs are baked in at build time: in Dokploy define
+`NUXT_UMAMI_SITE_ID` and `NUXT_RYBBIT_SITE_ID` as **build-time arguments** (not
+only as runtime environment variables), or pass them with `--build-arg`:
+
+| Variable | Default host | Purpose |
+| --- | --- | --- |
+| `NUXT_UMAMI_SITE_ID` | `https://umami.anorebel.net` | Umami website ID |
+| `NUXT_RYBBIT_SITE_ID` | `https://rybbit.anorebel.net` | Rybbit site ID |
+
+Leave either ID empty to omit that integration. Umami events are proxied through
+`/api/savory`; the Rybbit script loads from `rybbit.anorebel.net`.
+
 ## Data and persistence
 
 - Go: Pebble at `--data-dir`. Blocks are keyed `b<height>`, plus `meta/last` and

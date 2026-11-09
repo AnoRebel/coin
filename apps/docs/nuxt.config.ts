@@ -1,6 +1,31 @@
 export default defineNuxtConfig({
   extends: ["docus"],
 
+  modules: ["nuxt-umami"],
+
+  // Analytics is build-time because Docus prerenders the pages. Unset IDs omit
+  // the scripts entirely; see docs/operator-guide.md for the Docker build args.
+  app: {
+    head: {
+      script: process.env.NUXT_RYBBIT_SITE_ID
+        ? [
+            {
+              src: "https://rybbit.anorebel.net/api/script.js",
+              defer: true,
+              "data-site-id": process.env.NUXT_RYBBIT_SITE_ID,
+            },
+          ]
+        : [],
+    },
+  },
+
+  umami: {
+    id: process.env.NUXT_UMAMI_SITE_ID || "",
+    host: "https://umami.anorebel.net",
+    autoTrack: true,
+    proxy: "cloak",
+  },
+
   compatibilityDate: "2026-10-01",
 
   // Nuxt 5 behaviour on Nuxt 4. Docus and @nuxt/content support it.
