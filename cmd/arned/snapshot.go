@@ -5,9 +5,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/anorebel/anorebelcoin/internal/protocol"
-	"github.com/anorebel/anorebelcoin/internal/snapshot"
-	"github.com/anorebel/anorebelcoin/internal/storage"
+	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/snapshot"
+	"github.com/anorebel/coin/internal/storage"
 )
 
 func snapshotCmd() *cobra.Command {

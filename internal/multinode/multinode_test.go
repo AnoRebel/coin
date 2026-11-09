@@ -10,10 +10,10 @@ import (
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtnode "github.com/cometbft/cometbft/node"
 
-	"github.com/anorebel/anorebelcoin/internal/consensus"
-	"github.com/anorebel/anorebelcoin/internal/multinode"
-	"github.com/anorebel/anorebelcoin/internal/node"
-	"github.com/anorebel/anorebelcoin/internal/storage"
+	"github.com/anorebel/coin/internal/consensus"
+	"github.com/anorebel/coin/internal/multinode"
+	"github.com/anorebel/coin/internal/node"
+	"github.com/anorebel/coin/internal/storage"
 )
 
 const testNetwork = "arne:devnet"

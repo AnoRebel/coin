@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 // Wallet is a signing identity bound to one network. Build fills sensible

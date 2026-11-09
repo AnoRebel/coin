@@ -11,7 +11,7 @@ HTTP; the node owns state and persistence.
 arned devnet --listen 127.0.0.1:8080 --data-dir /var/lib/arne
 ```
 
-Go client (`github.com/anorebel/anorebelcoin/sdk/go/arne`):
+Go client (`github.com/anorebel/coin/sdk/go/arne`):
 
 ```go
 package main
@@ -22,7 +22,7 @@ import (
 	"log"
 	"time"
 
-	arne "github.com/anorebel/anorebelcoin/sdk/go/arne"
+	arne "github.com/anorebel/coin/sdk/go/arne"
 )
 
 func main() {
@@ -106,8 +106,8 @@ no message or governance endpoints, so the SDK does not pretend otherwise.
 Install from another module:
 
 ```
-require github.com/anorebel/anorebelcoin v0.0.0
-replace github.com/anorebel/anorebelcoin => ../anorebelcoin
+require github.com/anorebel/coin v0.0.0
+replace github.com/anorebel/coin => ../coin
 ```
 
 (A published tag replaces the `replace` line once releases exist.)

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/ledger"
+	"github.com/anorebel/coin/internal/ledger"
 )
 
 type record struct {

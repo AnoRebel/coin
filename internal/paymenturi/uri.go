@@ -13,7 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 var (

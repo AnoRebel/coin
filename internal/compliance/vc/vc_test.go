@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 type vectorFile struct {

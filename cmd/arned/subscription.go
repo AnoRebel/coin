@@ -10,7 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 func fetchSubscription(network, id string) (protocol.Subscription, error) {

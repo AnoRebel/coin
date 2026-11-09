@@ -13,10 +13,10 @@ import (
 	cmtlog "github.com/cometbft/cometbft/libs/log"
 	"github.com/spf13/cobra"
 
-	"github.com/anorebel/anorebelcoin/internal/consensus"
-	"github.com/anorebel/anorebelcoin/internal/multinode"
-	"github.com/anorebel/anorebelcoin/internal/node"
-	"github.com/anorebel/anorebelcoin/internal/storage"
+	"github.com/anorebel/coin/internal/consensus"
+	"github.com/anorebel/coin/internal/multinode"
+	"github.com/anorebel/coin/internal/node"
+	"github.com/anorebel/coin/internal/storage"
 )
 
 func multiDevnetCmd() *cobra.Command {

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 // ErrFull is returned when a peer would exceed the connection cap.

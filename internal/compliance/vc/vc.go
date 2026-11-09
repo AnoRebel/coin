@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 // headerJSON is fixed so Go and Python sign identical bytes.

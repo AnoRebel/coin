@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/anorebel/anorebelcoin/internal/ledger"
+	"github.com/anorebel/coin/internal/ledger"
 )
 
 // Source reads canonical blocks from the node store.

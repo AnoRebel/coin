@@ -13,7 +13,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/anorebel/anorebelcoin/internal/crypto/bls"
+	"github.com/anorebel/coin/internal/crypto/bls"
 )
 
 // Status is the validator lifecycle state.

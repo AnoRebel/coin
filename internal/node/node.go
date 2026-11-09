@@ -9,11 +9,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/ledger"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
-	"github.com/anorebel/anorebelcoin/internal/smt"
-	"github.com/anorebel/anorebelcoin/internal/storage"
-	"github.com/anorebel/anorebelcoin/internal/webhook"
+	"github.com/anorebel/coin/internal/ledger"
+	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/smt"
+	"github.com/anorebel/coin/internal/storage"
+	"github.com/anorebel/coin/internal/webhook"
 )
 
 // Config configures a node.

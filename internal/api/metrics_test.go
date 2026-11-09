@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anorebel/anorebelcoin/internal/metrics"
+	"github.com/anorebel/coin/internal/metrics"
 )
 
 func TestMetricsEndpointUsesRouteTemplates(t *testing.T) {

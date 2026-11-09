@@ -11,7 +11,7 @@ import (
 	"github.com/labstack/echo/v5"
 	"github.com/spf13/cobra"
 
-	"github.com/anorebel/anorebelcoin/internal/api"
+	"github.com/anorebel/coin/internal/api"
 )
 
 // authOptions carries the credential and transport settings shared by the

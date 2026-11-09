@@ -17,15 +17,15 @@ import (
 
 	"github.com/labstack/echo/v5"
 
-	"github.com/anorebel/anorebelcoin/internal/channel"
-	"github.com/anorebel/anorebelcoin/internal/compliance/access"
-	"github.com/anorebel/anorebelcoin/internal/ledger"
-	"github.com/anorebel/anorebelcoin/internal/logging"
-	"github.com/anorebel/anorebelcoin/internal/metrics"
-	"github.com/anorebel/anorebelcoin/internal/node"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
-	"github.com/anorebel/anorebelcoin/internal/smt"
-	"github.com/anorebel/anorebelcoin/internal/workspace"
+	"github.com/anorebel/coin/internal/channel"
+	"github.com/anorebel/coin/internal/compliance/access"
+	"github.com/anorebel/coin/internal/ledger"
+	"github.com/anorebel/coin/internal/logging"
+	"github.com/anorebel/coin/internal/metrics"
+	"github.com/anorebel/coin/internal/node"
+	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/smt"
+	"github.com/anorebel/coin/internal/workspace"
 )
 
 // Config configures the HTTP surface.

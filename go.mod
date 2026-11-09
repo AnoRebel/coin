@@ -1,4 +1,4 @@
-module github.com/anorebel/anorebelcoin
+module github.com/anorebel/coin
 
 go 1.27.3
 

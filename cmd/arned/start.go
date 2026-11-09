@@ -22,15 +22,15 @@ import (
 	cmttypes "github.com/cometbft/cometbft/types"
 	"github.com/spf13/cobra"
 
-	"github.com/anorebel/anorebelcoin/internal/api"
-	"github.com/anorebel/anorebelcoin/internal/consensus"
-	"github.com/anorebel/anorebelcoin/internal/ledger"
-	"github.com/anorebel/anorebelcoin/internal/logging"
-	"github.com/anorebel/anorebelcoin/internal/metrics"
-	"github.com/anorebel/anorebelcoin/internal/node"
-	"github.com/anorebel/anorebelcoin/internal/p2p"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
-	"github.com/anorebel/anorebelcoin/internal/storage"
+	"github.com/anorebel/coin/internal/api"
+	"github.com/anorebel/coin/internal/consensus"
+	"github.com/anorebel/coin/internal/ledger"
+	"github.com/anorebel/coin/internal/logging"
+	"github.com/anorebel/coin/internal/metrics"
+	"github.com/anorebel/coin/internal/node"
+	"github.com/anorebel/coin/internal/p2p"
+	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/storage"
 )
 
 func startCmd() *cobra.Command {

@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/anorebel/anorebelcoin/internal/protocol"
-	"github.com/anorebel/anorebelcoin/internal/smt"
+	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/smt"
 )
 
 // State is the consensus state. All reads are deterministic; all writes go

@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/memo"
+	"github.com/anorebel/coin/internal/memo"
 )
 
 // Kind distinguishes a user disclosure from a governance-approved one.

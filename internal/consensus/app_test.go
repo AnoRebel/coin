@@ -10,9 +10,9 @@ import (
 
 	abci "github.com/cometbft/cometbft/abci/types"
 
-	"github.com/anorebel/anorebelcoin/internal/node"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
-	"github.com/anorebel/anorebelcoin/internal/storage"
+	"github.com/anorebel/coin/internal/node"
+	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/storage"
 )
 
 const testNet = "arne:devnet"

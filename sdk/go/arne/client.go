@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/ledger"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	"github.com/anorebel/coin/internal/ledger"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 // Consensus types, re-exported for callers that build transactions locally.

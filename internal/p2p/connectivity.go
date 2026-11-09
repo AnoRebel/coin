@@ -5,7 +5,7 @@ import (
 	"net"
 	"strings"
 
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 // Connectivity is what the node can tell an operator about its reachability.

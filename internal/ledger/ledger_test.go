@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	arnememo "github.com/anorebel/anorebelcoin/internal/memo"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	arnememo "github.com/anorebel/coin/internal/memo"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 const testNet = "arne:devnet"

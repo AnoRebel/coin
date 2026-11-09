@@ -11,8 +11,8 @@ import (
 
 	"github.com/labstack/echo/v5"
 
-	"github.com/anorebel/anorebelcoin/internal/channel"
-	"github.com/anorebel/anorebelcoin/internal/node"
+	"github.com/anorebel/coin/internal/channel"
+	"github.com/anorebel/coin/internal/node"
 )
 
 // eventCursor identifies the last event a client saw. Block streams use the

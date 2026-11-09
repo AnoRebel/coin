@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 // Allocation credits an account at genesis.

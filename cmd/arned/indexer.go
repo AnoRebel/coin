@@ -5,9 +5,9 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/anorebel/anorebelcoin/internal/indexer"
-	"github.com/anorebel/anorebelcoin/internal/ledger"
-	"github.com/anorebel/anorebelcoin/internal/node"
+	"github.com/anorebel/coin/internal/indexer"
+	"github.com/anorebel/coin/internal/ledger"
+	"github.com/anorebel/coin/internal/node"
 )
 
 // nodeSource adapts the node to the indexer's Source interface.

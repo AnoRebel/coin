@@ -23,9 +23,9 @@ import (
 	cmtproxy "github.com/cometbft/cometbft/proxy"
 	cmttypes "github.com/cometbft/cometbft/types"
 
-	"github.com/anorebel/anorebelcoin/internal/ledger"
-	"github.com/anorebel/anorebelcoin/internal/node"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	"github.com/anorebel/coin/internal/ledger"
+	"github.com/anorebel/coin/internal/node"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 // Node is one initialized devnet home.

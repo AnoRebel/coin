@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/channel"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	"github.com/anorebel/coin/internal/channel"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 // replaySSE calls the stream with an already-cancelled request context, so the

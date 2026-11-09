@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anorebel/anorebelcoin/internal/protocol"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 func TestPaymentURIKeepsIntent(t *testing.T) {

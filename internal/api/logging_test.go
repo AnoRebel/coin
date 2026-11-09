@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anorebel/anorebelcoin/internal/logging"
+	"github.com/anorebel/coin/internal/logging"
 )
 
 func TestRequestLogIsCorrelatedAndRedacted(t *testing.T) {

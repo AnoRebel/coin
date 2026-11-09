@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/anorebel/anorebelcoin/internal/connector"
+	"github.com/anorebel/coin/internal/connector"
 )
 
 func handshakeFile(t *testing.T, body string) string {

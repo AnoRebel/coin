@@ -11,9 +11,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/anorebel/anorebelcoin/internal/lightclient"
-	"github.com/anorebel/anorebelcoin/internal/protocol"
-	"github.com/anorebel/anorebelcoin/internal/snapshot"
+	"github.com/anorebel/coin/internal/lightclient"
+	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/snapshot"
 )
 
 var (
