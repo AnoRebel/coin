@@ -8,6 +8,13 @@
 
 FROM node:26-slim AS build
 
+# Analytics IDs are baked in because Docus prerenders the pages. Dokploy must
+# define these as build-time arguments, not only as runtime environment.
+ARG NUXT_UMAMI_SITE_ID=""
+ARG NUXT_RYBBIT_SITE_ID=""
+ENV NUXT_UMAMI_SITE_ID=$NUXT_UMAMI_SITE_ID \
+    NUXT_RYBBIT_SITE_ID=$NUXT_RYBBIT_SITE_ID
+
 COPY --from=oven/bun:1 /usr/local/bin/bun /usr/local/bin/bun
 
 WORKDIR /src/apps/docs
