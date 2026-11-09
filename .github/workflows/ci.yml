@@ -68,3 +68,13 @@ jobs:
           /tmp/arned devnet --ephemeral --listen 127.0.0.1:18080 &
           for _ in $(seq 1 30); do curl -sf http://127.0.0.1:18080/v1/health && break; sleep 1; done
           curl -sf http://127.0.0.1:18080/v1/status
+
+  rollback-rehearsal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: make rehearse-rollback
