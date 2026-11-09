@@ -1,0 +1,109 @@
+groups:
+  - name: arne-node
+    rules:
+      - alert: ArneNodeDown
+        expr: up{job="arne"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: ARNE node cannot be scraped
+          description: Prometheus has failed to scrape {{ $labels.instance }} for 2 minutes.
+          runbook_url: https://coin.anorebel.net/operator-guide#health-and-monitoring
+
+      - alert: ArneChainStalled
+        expr: increase(arne_consensus_height{job="arne"}[5m]) == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: ARNE chain is not advancing
+          description: Height has not increased for 5 minutes on {{ $labels.instance }}.
+          runbook_url: https://coin.anorebel.net/operator-guide#incident-response
+
+      - alert: ArneFinalityLag
+        expr: time() - arne_consensus_last_block_time_seconds{job="arne"} > 60
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: ARNE finality is lagging
+          description: The last committed block is more than 60 seconds old on {{ $labels.instance }}.
+          runbook_url: https://coin.anorebel.net/operator-guide#incident-response
+
+      - alert: ArneNoPeers
+        expr: arne_p2p_peers{job="arne"} == 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: ARNE node has no peers
+          description: '{{ $labels.instance }} has reported zero peers for 10 minutes.'
+          runbook_url: https://coin.anorebel.net/operator-guide#health-and-monitoring
+
+      - alert: ArneMempoolBacklog
+        expr: arne_mempool_transactions{job="arne"} > 1000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: ARNE mempool backlog
+          description: More than 1000 transactions have waited in the mempool for 10 minutes.
+          runbook_url: https://coin.anorebel.net/operator-guide#health-and-monitoring
+
+      - alert: ArneAPIErrorRate
+        expr: |
+          sum(rate(arne_api_requests_total{job="arne",status=~"5.."}[5m]))
+            /
+          clamp_min(sum(rate(arne_api_requests_total{job="arne"}[5m])), 0.001)
+            > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: ARNE API 5xx rate above 5 percent
+          description: More than 5 percent of API requests failed with 5xx for 10 minutes.
+          runbook_url: https://coin.anorebel.net/operator-guide#health-and-monitoring
+
+      - alert: ArneAPILatency
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(arne_api_request_duration_seconds_bucket{job="arne"}[5m])) by (le)
+          ) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: ARNE API p95 latency above 500 ms
+          description: The p95 API latency has exceeded 500 ms for 10 minutes.
+          runbook_url: https://coin.anorebel.net/operator-guide#health-and-monitoring
+
+      - alert: ArneHealthProbeFailing
+        expr: probe_success{job="arne-health"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: ARNE health endpoint is failing
+          description: The /v1/health probe has failed for 2 minutes.
+          runbook_url: https://coin.anorebel.net/operator-guide#incident-response
+
+      - alert: ArneTLSCertExpiringSoon
+        expr: probe_ssl_earliest_cert_expiry{job="arne-health"} - time() < 14 * 24 * 3600
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: ARNE TLS certificate expires within 14 days
+          description: The certificate for {{ $labels.instance }} expires on {{ $value | humanizeTimestamp }}.
+          runbook_url: https://coin.anorebel.net/operator-guide#health-and-monitoring
+
+      - alert: ArneTLSCertExpired
+        expr: probe_ssl_earliest_cert_expiry{job="arne-health"} - time() <= 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: ARNE TLS certificate has expired
+          description: The certificate for {{ $labels.instance }} has expired.
+          runbook_url: https://coin.anorebel.net/operator-guide#incident-response

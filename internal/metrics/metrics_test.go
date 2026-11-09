@@ -20,6 +20,7 @@ func scrape(t *testing.T, r *Registry) string {
 func TestScrapeReportsGaugesAndStableRouteLabels(t *testing.T) {
 	r := New(Options{
 		Height:         func() uint64 { return 7 },
+		LastBlockTime:  func() uint64 { return 1700000000 },
 		Mempool:        func() int { return 2 },
 		Peers:          func() int { return 1 },
 		RetainedBlocks: func() int { return 5 },
@@ -30,6 +31,7 @@ func TestScrapeReportsGaugesAndStableRouteLabels(t *testing.T) {
 	body := scrape(t, r)
 	for _, want := range []string{
 		"arne_consensus_height 7",
+		"arne_consensus_last_block_time_seconds 1.7e+09",
 		"arne_mempool_transactions 2",
 		"arne_p2p_peers 1",
 		"arne_storage_retained_blocks 5",
@@ -47,7 +49,7 @@ func TestScrapeReportsGaugesAndStableRouteLabels(t *testing.T) {
 
 func TestNilGaugesAreNotRegistered(t *testing.T) {
 	body := scrape(t, New(Options{}))
-	for _, absent := range []string{"arne_consensus_height", "arne_mempool_transactions", "arne_p2p_peers", "arne_storage_retained_blocks"} {
+	for _, absent := range []string{"arne_consensus_height", "arne_consensus_last_block_time_seconds", "arne_mempool_transactions", "arne_p2p_peers", "arne_storage_retained_blocks"} {
 		if strings.Contains(body, absent) {
 			t.Fatalf("unexpected metric %q", absent)
 		}

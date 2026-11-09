@@ -240,6 +240,7 @@ func startCmd() *cobra.Command {
 			if enabled {
 				apiCfg.Metrics = metrics.New(metrics.Options{
 					Height:         func() uint64 { return n.Status().Height },
+					LastBlockTime:  func() uint64 { return n.Status().Time },
 					Mempool:        func() int { return n.Status().Mempool },
 					Peers:          func() int { return cmtNode.Switch().Peers().Size() },
 					RetainedBlocks: n.RetainedBlocks,

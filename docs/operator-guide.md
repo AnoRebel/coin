@@ -336,8 +336,9 @@ volume while the node is stopped.
 - `GET /v1/status` → height, state root, mempool, halt reason.
 - `GET /metrics` → Prometheus text exposition. It is enabled by the node
   process and disabled in tests or embedders that pass no registry. Metrics:
-  - `arne_consensus_height`, `arne_mempool_transactions`,
-    `arne_storage_retained_blocks`, `arne_p2p_peers`;
+  - `arne_consensus_height`, `arne_consensus_last_block_time_seconds`,
+    `arne_mempool_transactions`, `arne_storage_retained_blocks`,
+    `arne_p2p_peers`;
   - `arne_api_requests_total{method,route,status}` and
     `arne_api_request_duration_seconds{method,route}` using route templates
     (`/v1/accounts/:address`), never raw addresses;
@@ -361,11 +362,15 @@ volume while the node is stopped.
   series exist.
 - Retention belongs to the log collector: ship stderr to journald, Vector, or
   your platform's log service and set retention there.
-- Alert on:
-  - `arne_consensus_height` not increasing,
-  - `arne_mempool_transactions` growing without blocks,
-  - `get /v1/health` returning `halted`,
-  - state root changing unexpectedly between restarts.
+- Ready-made Prometheus rules, a Grafana dashboard, and SLO definitions live
+  in `deploy/monitoring/`. The rules cover scrape failure, stalled height,
+  finality lag, peer loss, mempool backlog, API errors and latency, the health
+  probe, and TLS certificate expiry. Each alert has a severity and a runbook
+  link; `tests/monitoring_test.go` keeps the metric names and links honest.
+  Also alert on a state root change between restarts.
+- Finality lag is `time() - arne_consensus_last_block_time_seconds`. A node
+  with no blocks after genesis reports the genesis time, so alert after the
+  first block in production.
 
 ## Snapshots
 

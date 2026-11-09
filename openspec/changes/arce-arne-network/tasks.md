@@ -185,7 +185,7 @@
 - [ ] 16.2 Implement W3C Trace Context propagation and privacy-safe spans; verify end-to-end trace and secret redaction
 - [x] 16.3 Implement structured correlated logs with runtime level changes and redaction; verify correlation and redaction
 - [x] 16.4 Implement append-only hash-chained audit logs with export; verify tamper detection
-- [ ] 16.5 Ship dashboards, alert rules, runbook links, and SLO reports; verify finality, liveness, and expiry alerts
+- [x] 16.5 Ship dashboards, alert rules, runbook links, and SLO reports; verify finality, liveness, and expiry alerts
 - [x] 16.6 Protect debug/profiling endpoints; verify production default and authorized access
 - [x] 16.7 Implement telemetry minimization, consortium opt-out, and aggregation thresholds; verify no memo or re-identification leakage
 - [x] 16.8 Maintain the threat model with mitigations and release reviews; verify a new component requires an update
