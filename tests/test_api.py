@@ -415,6 +415,21 @@ def test_event_stream_replay_and_validation(client: TestClient, setup) -> None:
     assert client.get("/v1/events?from=abc").status_code == 400
 
 
+def test_event_stream_delivers_live_blocks(client: TestClient, setup) -> None:
+    node, _ = setup
+    with client.stream("GET", "/v1/events?from=1") as response:
+        lines: list[str] = []
+        produced = False
+        for line in response.iter_lines():
+            lines.append(line)
+            if line == "" and "event: block" in lines and not produced:
+                node.produce_block(int(time.time()) + 1)
+                produced = True
+            if line == "" and "id: 2" in lines:
+                break
+    assert "id: 2" in "\n".join(lines)
+
+
 def test_idempotent_writes(setup) -> None:
     node, _ = setup
     app = create_app(node, ApiConfig(api_keys={"operator-key": ["admin"]}, devnet=True))

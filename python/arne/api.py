@@ -6,6 +6,7 @@ node implementation.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -13,8 +14,9 @@ import json
 import re
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from queue import Empty
 from typing import Any
 
 from fastapi import FastAPI, Header, Query, Request
@@ -577,7 +579,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
                 return f"{event_height}-{event_index}"
             return str(event_height)
 
-        def generate() -> Iterator[str]:
+        async def generate() -> AsyncIterator[str]:
             from_height, from_index = height, index
             if replay:
                 blocks = node.blocks_page(1000, 0)
@@ -624,11 +626,11 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             queue = node.subscribe()
             try:
                 while True:
-                    if request.is_disconnected():
+                    if await request.is_disconnected():
                         return
                     try:
-                        event = queue.get(timeout=1.0)
-                    except Exception:
+                        event = await asyncio.to_thread(queue.get, True, 1.0)
+                    except Empty:
                         continue
                     if event.stream != name:
                         continue
