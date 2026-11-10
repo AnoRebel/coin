@@ -59,6 +59,10 @@ check-generated:
 	$(GO) run ./cmd/genvectors -check
 	$(GO) test ./internal/api -run TestServedDocumentMatchesSpec -count=1
 
+# Python performance floors. Run on deployment-class hardware, not shared CI.
+bench-python:
+	uv run python -m arne.bench
+
 # Rehearse the documented rollback on a real devnet; CI runs this.
 rehearse-rollback:
 	./scripts/rehearse-rollback.sh
