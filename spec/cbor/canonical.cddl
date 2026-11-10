@@ -1,0 +1,140 @@
+; Canonical CBOR schemas for AnoRebelNetwork wire and state maps.
+;
+; Encoding rules (RFC 8949 §4.2.1, deterministic):
+;   - shortest integer/length forms, definite lengths only
+;   - map keys sorted by encoded length, then bytewise
+;   - no floats, tags, indefinite lengths, or duplicate keys
+;   - text is UTF-8; bytes are bstr
+; Every top-level map is closed unless it has a trailing open payload map.
+; Integers are unsigned unless marked int. See README.md.
+
+arne-transaction = {
+  "v": 1,
+  "network": tstr,          ; arce:mainnet, arne:devnet, ...
+  "chain": tstr,            ; derived from network
+  "type": tstr,             ; transfer, batch, register_asset, ...
+  "signer": tstr,
+  "nonce": uint,
+  "created_at": uint,
+  "expires_at": uint,       ; 0 = no expiry
+  "fee_asset": tstr,
+  "max_fee": uint,
+  "priority_fee": uint,
+  "payload": { * tstr => any },
+  "signatures": [ + arne-signature ],
+}
+
+arne-signature = {
+  "suite": tstr,            ; ed25519-v1, hybrid-ed25519-mldsa65-v1, ...
+  "pubkey": bstr,
+  "sig": bstr,
+}
+
+arne-asset = {
+  "id": tstr,               ; namespace:reference, e.g. usd:mainnet
+  "class": tstr,            ; native, fiat, crypto, stablecoin, commodity,
+                            ; security, point, other
+  "symbol": tstr,
+  "name": tstr,
+  "decimals": uint,         ; 0..18
+  "policy": tstr,           ; capped, elastic, ...
+  "max_supply": uint,       ; 0 when uncapped
+  "issuer": tstr,           ; empty for native
+  "meta": { * tstr => tstr },
+  "registered": uint,       ; block time, 0 for genesis
+}
+
+arne-account = {
+  "address": tstr,
+  "exists": bool,
+  "nonce": uint,
+  "auth": tstr,             ; key or script identifier
+  "balances": { * tstr => uint },
+}
+
+arne-fee = {
+  "asset": tstr,
+  "max_fee": uint,
+  "priority_fee": uint,
+}
+
+arne-escrow = {
+  "id": tstr,
+  "payer": tstr,
+  "beneficiary": tstr,
+  "arbiter": tstr,          ; empty when there is no arbiter
+  "asset": tstr,
+  "amount": uint,
+  "timeout": uint,
+  "status": tstr,           ; open, released, refunded
+  "created_at": uint,
+}
+
+arne-allowance = {
+  "owner": tstr,
+  "spender": tstr,
+  "asset": tstr,
+  "amount": uint,           ; remaining allowance
+  "expires_at": uint,       ; 0 = no expiry
+}
+
+arne-proposal = {
+  "id": tstr,
+  "network": tstr,
+  "kind": tstr,             ; parameter, code_upgrade, treasury, ...
+  "proposer": tstr,
+  "nonce": uint,
+  "title": tstr,
+  "actions": [ * arne-action ],
+  "deposit": uint,
+  "status": tstr,
+  "created_at": uint,
+  "voting_start": uint,
+  "voting_end": uint,
+  "timelock_end": uint,
+  "activation_height": uint,
+  "total_power": uint,
+  "yes": uint,
+  "no": uint,
+  "abstain": uint,
+  "votes": { * tstr => arne-vote },
+  ? "attributed": { * tstr => tstr },
+  "refunded": bool,
+  ? "execution_error": tstr,
+}
+
+arne-action = {
+  "type": tstr,
+  ? "params": { * tstr => any },
+}
+
+arne-vote = {
+  "option": tstr,           ; yes, no, abstain
+  "weight": uint,
+  "at": uint,
+  ? "role": tstr,
+  ? "delegators": { * tstr => uint },
+}
+
+arne-message = {
+  ? "id": tstr,
+  "channel": tstr,
+  "sender": tstr,
+  "client_id": tstr,
+  ? "seq": uint,
+  ? "time": uint,
+  ? "kind": tstr,           ; text, payment, notice, file
+  ? "text": tstr,
+  ? "payment": tstr,
+  ? "notice": tstr,
+  ? "file": arne-file,
+  ? "system": bool,
+  ? "ciphertext": bstr,     ; at most 64 KiB; excludes plaintext fields
+}
+
+arne-file = {
+  "hash": tstr,             ; 64 lowercase hex
+  "pointer": tstr,
+  "size": uint,
+  "name": tstr,
+}
