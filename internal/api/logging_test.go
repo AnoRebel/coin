@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/anorebel/coin/internal/logging"
+	"github.com/anorebel/coin/internal/trace"
 )
 
 func TestRequestLogIsCorrelatedAndRedacted(t *testing.T) {
@@ -89,5 +90,61 @@ func TestLogLevelRouteIsAdminOnly(t *testing.T) {
 	}
 	if recorder := set("operator-key", `{"level":"verbose"}`); recorder.Code != http.StatusBadRequest {
 		t.Fatalf("unknown level: %d", recorder.Code)
+	}
+}
+
+func TestRequestLogCarriesTraceContext(t *testing.T) {
+	n, _ := newTestNode(t, 0)
+	var buf bytes.Buffer
+	log, err := logging.New(&buf, "info")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const parent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/status", nil)
+	request.Header.Set("traceparent", parent)
+	recorder := httptest.NewRecorder()
+	New(n, Config{Log: log}).ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status: %d", recorder.Code)
+	}
+
+	inbound, ok := trace.Parse(parent)
+	if !ok {
+		t.Fatal("test parent invalid")
+	}
+	span, ok := trace.Parse(recorder.Header().Get("traceparent"))
+	if !ok {
+		t.Fatalf("response traceparent = %q", recorder.Header().Get("traceparent"))
+	}
+	if span.TraceID != inbound.TraceID || span.SpanID == inbound.SpanID {
+		t.Fatalf("response span = %+v, inbound = %+v", span, inbound)
+	}
+	out := buf.String()
+	for _, want := range []string{`"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736"`, `"span_id":"` + span.SpanID + `"`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("log missing %q: %s", want, out)
+		}
+	}
+}
+
+func TestInvalidTraceparentIsReplacedAndNotLogged(t *testing.T) {
+	n, _ := newTestNode(t, 0)
+	var buf bytes.Buffer
+	log, _ := logging.New(&buf, "info")
+	const hostile = "not-a-trace\\r\\nX-Evil: secret"
+
+	request := httptest.NewRequest(http.MethodGet, "/v1/status", nil)
+	request.Header.Set("traceparent", hostile)
+	recorder := httptest.NewRecorder()
+	New(n, Config{Log: log}).ServeHTTP(recorder, request)
+
+	span, ok := trace.Parse(recorder.Header().Get("traceparent"))
+	if !ok || len(span.TraceID) != 32 {
+		t.Fatalf("response traceparent = %q", recorder.Header().Get("traceparent"))
+	}
+	if strings.Contains(buf.String(), "secret") || strings.Contains(buf.String(), "X-Evil") {
+		t.Fatalf("log echoed the invalid header: %s", buf.String())
 	}
 }

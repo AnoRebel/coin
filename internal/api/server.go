@@ -25,6 +25,7 @@ import (
 	"github.com/anorebel/coin/internal/node"
 	"github.com/anorebel/coin/internal/protocol"
 	"github.com/anorebel/coin/internal/smt"
+	"github.com/anorebel/coin/internal/trace"
 	"github.com/anorebel/coin/internal/workspace"
 )
 
@@ -150,8 +151,8 @@ func (s *Server) corsMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 					w.Header().Set("Access-Control-Allow-Origin", origin)
 					w.Header().Set("Vary", "Origin")
 					w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-					w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Request-ID")
-					w.Header().Set("Access-Control-Expose-Headers", "X-Request-ID")
+					w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Request-ID, traceparent")
+					w.Header().Set("Access-Control-Expose-Headers", "X-Request-ID, traceparent")
 					break
 				}
 			}
@@ -170,10 +171,17 @@ func (s *Server) logMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 		start := time.Now()
 		id := requestID(c.Request().Header.Get("X-Request-ID"))
 		c.Response().Header().Set("X-Request-ID", id)
+		// Continue an inbound trace or start one. The response carries the
+		// server span so a caller can correlate without reading logs.
+		parent, _ := trace.Parse(c.Request().Header.Get("traceparent"))
+		span := parent.Child()
+		c.Response().Header().Set("traceparent", span.String())
 		err := next(c)
 		s.cfg.Log.Info("api_request",
 			"component", "api",
 			"request_id", id,
+			"trace_id", span.TraceID,
+			"span_id", span.SpanID,
 			"method", c.Request().Method,
 			"route", routePath(c),
 			"status", requestStatus(c, err),
