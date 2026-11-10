@@ -73,7 +73,7 @@ the Python node and the OpenAPI schema at `/openapi.json`.
 
 ## Quickstart (Python node)
 
-Requires Python 3.11+ and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.14+ and [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv sync --extra dev

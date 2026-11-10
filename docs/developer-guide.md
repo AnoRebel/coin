@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Go 1.27+ (`go.mod`)
-- Python 3.11+ and [uv](https://docs.astral.sh/uv/)
+- Python 3.14+ and [uv](https://docs.astral.sh/uv/)
 - Node 26 and [Bun](https://bun.sh/) for `apps/docs` (only to build the docs site)
 - `pre-commit` (optional but recommended)
 
