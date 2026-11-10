@@ -570,9 +570,13 @@ scripts/release.sh v1.2.3 dist --check  # rebuild and compare checksums
 ```
 
 Each release contains `arne-<version>-<os>-<arch>.tar.gz` for linux/darwin
-amd64/arm64, `checksums.txt`, and `sbom.spdx.json` (SPDX 2.3, all Go modules).
-Builds use `-trimpath`, no VCS stamping, sorted archive entries, and fixed
-mtimes, so the same Go toolchain reproduces the same checksums.
+amd64/arm64, a Python wheel and sdist under `python/`, `checksums.txt`, and
+`sbom.spdx.json` (SPDX 2.3, all Go modules). The tag, without a leading `v`,
+must equal the `pyproject.toml` version; the release workflow first runs
+`make compat` so the Go and Python protocol, transaction, and schema versions
+match. Builds use `-trimpath`, no VCS stamping, sorted archive entries, fixed
+mtimes, and `SOURCE_DATE_EPOCH=0`, so the same toolchains reproduce the same
+checksums. Building locally needs `uv`.
 
 Verify a download:
 
@@ -583,6 +587,7 @@ cosign verify-blob \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   checksums.txt
 sha256sum -c checksums.txt
+uv pip install "python/arne-${VERSION#v}-py3-none-any.whl"
 scripts/release.sh "$VERSION" rebuild --check   # compare with your own build
 jq -r '.packages[].name' sbom.spdx.json | sort > /tmp/sbom.txt
 go list -m all | awk '{print $1}' | sort | diff /tmp/sbom.txt -   # SBOM completeness

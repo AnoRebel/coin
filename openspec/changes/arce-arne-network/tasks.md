@@ -209,7 +209,7 @@
 - [ ] 17.4 Automate branch synchronization of shared schemas and vectors; verify drift detection and same-tag release
 - [x] 17.5 Define and benchmark Python performance floors; verify block, API, and sync floors (`python -m arne.bench` / `make bench-python` checks block and import throughput at 200 tx/s and in-process API at 50 req/s)
 - [ ] 17.6 Publish the compatibility matrix per release with smoke tests; verify every listed combination (`docs/compatibility.md` lists the current protocol, transaction, and schema identifiers, `arned version --json` and `arne version --json` report them, and `make compat` fails on drift; release-to-release combinations await tagged releases in 17.7)
-- [ ] 17.7 Tag synchronized Go and Python releases with matching protocol versions; verify artifacts and SBOMs
+- [ ] 17.7 Tag synchronized Go and Python releases with matching protocol versions; verify artifacts and SBOMs (release artifacts now include the Python wheel and sdist, the tag must match `pyproject.toml`, and the workflow runs `make compat` first; no tag has been pushed yet)
 
 ## 18. Documentation
 
