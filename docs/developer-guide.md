@@ -673,8 +673,14 @@ must fail. Do not commit the corruption.
 valid and malformed-free transaction envelopes plus nested canonical CBOR
 values, writes them to a temporary corpus, and asks `python -m arne.diffcheck`
 to decode and re-encode each one. Both encoders must produce identical bytes
-and the same transaction hash. The test skips when `uv` is absent; CI's
-conformance job runs it after `uv sync`.
+and the same transaction hash.
+
+The same check also replays a shared state snapshot through both ledgers: a
+sequence of signed transfers, approvals, `transfer_from`, batches, intents,
+and subscriptions, including underfunded, stale-nonce, unknown-asset, and
+expired transactions. After every transaction it compares the state root and
+the success flag, error code, and fee. A divergence fails the build. The test
+skips when `uv` is absent; CI's conformance job runs it after `uv sync`.
 
 ## Storage
 
