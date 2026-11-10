@@ -199,7 +199,7 @@
 - [ ] 16.16 Implement Terraform modules with least privilege and no embedded secrets; verify plan, apply, and destroy
 - [x] 16.17 Implement network profiles and upgrade activation at a coordinated height; verify profile mismatch and insufficient adoption
 - [x] 16.18 Implement rehearsed rollback and state-safe restore; verify production-like rollback and irreversible-migration disclosure
-- [ ] 16.19 Implement validator key separation, encrypted backup, rotation, and clock-skew monitoring; verify separation, restore, rotation, and drift alerts
+- [ ] 16.19 Implement validator key separation, encrypted backup, rotation, and clock-skew monitoring; verify separation, restore, rotation, and drift alerts (encrypted backup restore and clock-skew warning/signing halt are live; consensus/account key separation, HSM/KMS, and key rotation stay open while signing runs in-process against a static validator set)
 
 ## 17. Cross-language parity and release
 

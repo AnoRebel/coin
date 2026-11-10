@@ -31,6 +31,36 @@ groups:
           description: The last committed block is more than 60 seconds old on {{ $labels.instance }}.
           runbook_url: https://coin.anorebel.net/operator-guide#incident-response
 
+      - alert: ArneClockSkew
+        expr: abs(arne_clock_skew_seconds{job="arne"}) > arne_clock_warn_seconds{job="arne"}
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: ARNE node clock skew is above the warning threshold
+          description: '{{ $labels.instance }} is {{ $value | humanizeDuration }} from its time source.'
+          runbook_url: https://coin.anorebel.net/operator-guide#time-synchronization
+
+      - alert: ArneClockUnsafe
+        expr: abs(arne_clock_skew_seconds{job="arne"}) > arne_clock_unsafe_seconds{job="arne"}
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: ARNE validator stopped signing on unsafe clock skew
+          description: '{{ $labels.instance }} exceeds the safe skew threshold; fix NTP before it can sign again.'
+          runbook_url: https://coin.anorebel.net/operator-guide#time-synchronization
+
+      - alert: ArneClockSyncDegraded
+        expr: arne_clock_sync_degraded{job="arne"} == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: ARNE time source is unavailable
+          description: '{{ $labels.instance }} cannot reach or synchronise with its time source.'
+          runbook_url: https://coin.anorebel.net/operator-guide#time-synchronization
+
       - alert: ArneNoPeers
         expr: arne_p2p_peers{job="arne"} == 0
         for: 10m

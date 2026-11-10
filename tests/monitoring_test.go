@@ -21,6 +21,10 @@ var knownArneMetrics = map[string]bool{
 	"arne_api_requests_total":                  true,
 	"arne_api_request_duration_seconds":        true,
 	"arne_api_request_duration_seconds_bucket": true,
+	"arne_clock_skew_seconds":                  true,
+	"arne_clock_sync_degraded":                 true,
+	"arne_clock_warn_seconds":                  true,
+	"arne_clock_unsafe_seconds":                true,
 }
 
 var arneMetric = regexp.MustCompile(`arne_[a-z0-9_]+`)
