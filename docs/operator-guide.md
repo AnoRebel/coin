@@ -403,6 +403,14 @@ of assuming it:
   header starts a fresh trace; the rejected value is never logged. Only the
   `traceparent` field is propagated, not `tracestate`, and spans carry route
   templates rather than raw paths or query strings.
+- `--otlp-endpoint http://collector:4318` exports those spans over OTLP/HTTP.
+  Without the flag spans stay in-process: correlation still works and nothing
+  leaves the node. Every root span is sampled and a caller's sampling decision
+  is honoured. Span attributes are the HTTP method, the route template, and the
+  response status, plus the service name and version as resource attributes.
+  Point the collector at an authenticated, TLS-terminated endpoint; the node
+  sends no credentials of its own. `--otlp-endpoint` applies to the API
+  server only; consensus and storage spans are not exported yet.
 - `--log-level debug|info|warn|error` sets the startup level. Change it while
   running with `PUT /v1/admin/log-level` and `{"level":"debug"}` (admin scope,
   `401 AUTH_REQUIRED` outside devnet until authentication is configured).

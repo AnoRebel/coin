@@ -16,6 +16,10 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v5"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/propagation"
+	oteltrace "go.opentelemetry.io/otel/trace"
 
 	"github.com/anorebel/coin/internal/channel"
 	"github.com/anorebel/coin/internal/compliance/access"
@@ -25,7 +29,7 @@ import (
 	"github.com/anorebel/coin/internal/node"
 	"github.com/anorebel/coin/internal/protocol"
 	"github.com/anorebel/coin/internal/smt"
-	"github.com/anorebel/coin/internal/trace"
+	"github.com/anorebel/coin/internal/telemetry"
 	"github.com/anorebel/coin/internal/workspace"
 )
 
@@ -39,10 +43,11 @@ type Config struct {
 	OIDC           *OIDCConfig // RS256 JWT validation; nil disables
 	AdminMTLS      bool        // a verified client certificate grants admin
 	Devnet         bool
-	Messages       *channel.Store    // channel message log; nil disables the message stream
-	Metrics        *metrics.Registry // Prometheus registry; nil disables /metrics
-	PProf          bool              // expose /debug/pprof behind the admin scope
-	Log            *logging.Logger   // structured request log; nil disables logging
+	Messages       *channel.Store      // channel message log; nil disables the message stream
+	Metrics        *metrics.Registry   // Prometheus registry; nil disables /metrics
+	PProf          bool                // expose /debug/pprof behind the admin scope
+	Log            *logging.Logger     // structured request log; nil disables logging
+	Tracing        *telemetry.Provider // request spans; nil records in-process
 }
 
 // Server serves the node API.
@@ -57,6 +62,9 @@ type Server struct {
 
 // New builds an Echo server.
 func New(n *node.Node, cfg Config) *echo.Echo {
+	if cfg.Tracing == nil {
+		cfg.Tracing = telemetry.Default()
+	}
 	if cfg.Workspace != nil && cfg.AuditGrants == nil {
 		cfg.AuditGrants = access.New("")
 	}
@@ -175,22 +183,48 @@ func (s *Server) logMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 		c.Response().Header().Set("X-Request-ID", id)
 		// Continue an inbound trace or start one. The response carries the
 		// server span so a caller can correlate without reading logs.
-		parent, _ := trace.Parse(c.Request().Header.Get("traceparent"))
-		span := parent.Child()
-		c.Response().Header().Set("traceparent", span.String())
+		route := routePath(c)
+		ctx := s.cfg.Tracing.Propagator().Extract(
+			c.Request().Context(), propagation.HeaderCarrier(c.Request().Header))
+		ctx, span := s.cfg.Tracing.Tracer("arne/api").Start(ctx,
+			c.Request().Method+" "+route, oteltrace.WithSpanKind(oteltrace.SpanKindServer))
+		c.SetRequest(c.Request().WithContext(ctx))
+		sc := span.SpanContext()
+		if tp := traceparent(sc); tp != "" {
+			c.Response().Header().Set("traceparent", tp)
+		}
 		err := next(c)
+		status := requestStatus(c, err)
+		span.SetAttributes(
+			attribute.String("http.request.method", c.Request().Method),
+			attribute.String("http.route", route),
+			attribute.Int("http.response.status_code", status),
+		)
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, err.Error())
+		}
+		span.End()
 		s.cfg.Log.Info("api_request",
 			"component", "api",
 			"request_id", id,
-			"trace_id", span.TraceID,
-			"span_id", span.SpanID,
+			"trace_id", sc.TraceID().String(),
+			"span_id", sc.SpanID().String(),
 			"method", c.Request().Method,
-			"route", routePath(c),
-			"status", requestStatus(c, err),
+			"route", route,
+			"status", status,
 			"duration_ms", time.Since(start).Milliseconds(),
 		)
 		return err
 	}
+}
+
+// traceparent renders a span context as a version 00 traceparent value.
+func traceparent(sc oteltrace.SpanContext) string {
+	if !sc.IsValid() {
+		return ""
+	}
+	return fmt.Sprintf("00-%s-%s-%02x", sc.TraceID(), sc.SpanID(), byte(sc.TraceFlags()))
 }
 
 // requestID keeps a well-formed client ID or generates a new one.

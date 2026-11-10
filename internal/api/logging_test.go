@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -11,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/anorebel/coin/internal/logging"
-	"github.com/anorebel/coin/internal/trace"
 )
 
 func TestRequestLogIsCorrelatedAndRedacted(t *testing.T) {
@@ -110,19 +110,13 @@ func TestRequestLogCarriesTraceContext(t *testing.T) {
 		t.Fatalf("status: %d", recorder.Code)
 	}
 
-	inbound, ok := trace.Parse(parent)
-	if !ok {
-		t.Fatal("test parent invalid")
-	}
-	span, ok := trace.Parse(recorder.Header().Get("traceparent"))
-	if !ok {
-		t.Fatalf("response traceparent = %q", recorder.Header().Get("traceparent"))
-	}
-	if span.TraceID != inbound.TraceID || span.SpanID == inbound.SpanID {
-		t.Fatalf("response span = %+v, inbound = %+v", span, inbound)
+	const parentTrace, parentSpan = "4bf92f3577b34da6a3ce929d0e0e4736", "00f067aa0ba902b7"
+	traceID, spanID := parseTraceparent(t, recorder.Header().Get("traceparent"))
+	if traceID != parentTrace || spanID == parentSpan {
+		t.Fatalf("response traceparent = %s-%s", traceID, spanID)
 	}
 	out := buf.String()
-	for _, want := range []string{`"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736"`, `"span_id":"` + span.SpanID + `"`} {
+	for _, want := range []string{`"trace_id":"` + parentTrace + `"`, `"span_id":"` + spanID + `"`} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("log missing %q: %s", want, out)
 		}
@@ -140,11 +134,23 @@ func TestInvalidTraceparentIsReplacedAndNotLogged(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	New(n, Config{Log: log}).ServeHTTP(recorder, request)
 
-	span, ok := trace.Parse(recorder.Header().Get("traceparent"))
-	if !ok || len(span.TraceID) != 32 {
-		t.Fatalf("response traceparent = %q", recorder.Header().Get("traceparent"))
-	}
+	parseTraceparent(t, recorder.Header().Get("traceparent"))
 	if strings.Contains(buf.String(), "secret") || strings.Contains(buf.String(), "X-Evil") {
 		t.Fatalf("log echoed the invalid header: %s", buf.String())
 	}
+}
+
+// parseTraceparent asserts a version 00 traceparent and returns its IDs.
+func parseTraceparent(t *testing.T, header string) (traceID, spanID string) {
+	t.Helper()
+	parts := strings.Split(header, "-")
+	if len(parts) != 4 || parts[0] != "00" || len(parts[1]) != 32 || len(parts[2]) != 16 || len(parts[3]) != 2 {
+		t.Fatalf("response traceparent = %q", header)
+	}
+	for _, field := range parts[1:] {
+		if _, err := hex.DecodeString(field); err != nil {
+			t.Fatalf("response traceparent = %q", header)
+		}
+	}
+	return parts[1], parts[2]
 }

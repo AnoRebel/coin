@@ -3,7 +3,7 @@
 ## 1. Repository foundation and dependency modernization
 
 - [x] 1.1 Replace the legacy tree with the target layout (`cmd/`, `internal/`, `spec/`, `python/`, `sdk/`, `web/`, `connectors/`, `deploy/`, `docs/`, `tests/`) and verify `find` shows every directory (`web/` and `connectors/` hold design notes until the browser clients and connector runtime land)
-- [ ] 1.2 Initialize the Go module `github.com/anorebel/coin` with Go 1.27, Echo v5, CometBFT, Pebble, and OpenTelemetry; verify `go build ./...` succeeds
+- [x] 1.2 Initialize the Go module `github.com/anorebel/coin` with Go 1.27, Echo v5, CometBFT, Pebble, and OpenTelemetry; verify `go build ./...` succeeds (Go 1.27.3, Echo v5, CometBFT v1.0.1, Pebble, and OpenTelemetry v1.47.0; `internal/telemetry` builds a tracer provider and exports over OTLP/HTTP when `--otlp-endpoint` is set)
 - [x] 1.3 Initialize the Python project with `uv`, Python 3.14, FastAPI, Pydantic 2, cbor2, and pytest; verify `uv sync --extra dev && uv run pytest` succeeds (coincurve is not used; Ed25519 and secp256k1 work goes through `cryptography`)
 - [x] 1.4 Add `air` and `uv` development workflows plus `Makefile` targets (`dev`, `test`, `lint`, `generate`, `devnet`); verify each target runs from a clean checkout
 - [x] 1.5 Remove `console-logging`, `pkg-resources`, Flask 1.x, and other unmaintained pins; verify no legacy import remains with `rg`
@@ -182,7 +182,7 @@
 ## 16. Observability, security, deployment, and operations
 
 - [ ] 16.1 Implement metrics for consensus, mempool, peers, storage, API, connectors, and resources; verify scrape output and stable labels (node, consensus, mempool, rejection, storage-latency, API, and process metrics are live; connector, validator-participation, and gossip metrics wait for runtime adapters)
-- [ ] 16.2 Implement W3C Trace Context propagation and privacy-safe spans; verify end-to-end trace and secret redaction (API admission spans, `traceparent` extraction/return, and log correlation with route templates are live; consensus, storage, peer, connector spans, span status, and sampling policy remain)
+- [ ] 16.2 Implement W3C Trace Context propagation and privacy-safe spans; verify end-to-end trace and secret redaction (API admission spans now use the OpenTelemetry SDK with `traceparent` extraction/return, parent-based sampling, error status, optional OTLP/HTTP export via `--otlp-endpoint`, and log correlation with route templates; consensus, storage, peer, and connector spans remain)
 - [x] 16.3 Implement structured correlated logs with runtime level changes and redaction; verify correlation and redaction
 - [x] 16.4 Implement append-only hash-chained audit logs with export; verify tamper detection
 - [x] 16.5 Ship dashboards, alert rules, runbook links, and SLO reports; verify finality, liveness, and expiry alerts
