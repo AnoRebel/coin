@@ -23,6 +23,11 @@ type Options struct {
 	Mempool        func() int
 	Peers          func() int
 	RetainedBlocks func() int
+	// ClockSkewSeconds reports the measured clock skew and whether a sample
+	// exists. ClockDegraded reports an unreachable or unsynchronised source.
+	ClockSkewSeconds func() (float64, bool)
+	ClockDegraded    func() bool
+	ClockThresholds  func() (warn, unsafe float64)
 }
 
 // Registry owns the metrics for one node process.
@@ -82,6 +87,45 @@ func New(opts Options) *Registry {
 			Name: "arne_storage_retained_blocks",
 			Help: "Blocks retained in node storage before pruning.",
 		}, func() float64 { return float64(opts.RetainedBlocks()) }))
+	}
+	if opts.ClockSkewSeconds != nil {
+		reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "arne_clock_skew_seconds",
+			Help: "Measured clock skew against the configured time source; 0 until a sample succeeds.",
+		}, func() float64 {
+			seconds, ok := opts.ClockSkewSeconds()
+			if !ok {
+				return 0
+			}
+			return seconds
+		}))
+	}
+	if opts.ClockDegraded != nil {
+		reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "arne_clock_sync_degraded",
+			Help: "1 when the time source is unreachable or unsynchronised, 0 otherwise.",
+		}, func() float64 {
+			if opts.ClockDegraded() {
+				return 1
+			}
+			return 0
+		}))
+	}
+	if opts.ClockThresholds != nil {
+		reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "arne_clock_warn_seconds",
+			Help: "Configured clock skew that logs a warning.",
+		}, func() float64 {
+			warn, _ := opts.ClockThresholds()
+			return warn
+		}))
+		reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "arne_clock_unsafe_seconds",
+			Help: "Configured clock skew that stops validator signing.",
+		}, func() float64 {
+			_, unsafe := opts.ClockThresholds()
+			return unsafe
+		}))
 	}
 	return r
 }

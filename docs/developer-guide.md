@@ -69,6 +69,7 @@ make test
 | `internal/node` | Mempool, block production, events, faucet |
 | `internal/p2p` | Peer policy: network identity, discovery mode, allowlists, handshake versions |
 | `internal/profile` | Network profiles: identity, genesis pin, seed peers, release channel |
+| `internal/timesync` | SNTP clock-skew measurement and the validator signing gate |
 | `internal/statesync` | Snapshot trust: digest, chained blocks, commit certificate, quorum |
 | `internal/api` | Echo REST `/v1`, JSON-RPC, SSE, auth, rate limit |
 | `python/arne` | Full parity node (same module split) |

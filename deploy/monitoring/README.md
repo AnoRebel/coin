@@ -44,5 +44,8 @@ scrape_configs:
 Every alert carries `severity` and a `runbook_url` pointing at the operator
 guide. The rules are checked by `tests/monitoring_test.go`.
 
-The connector, validator-participation, and key-rotation series are absent
-until those runtime adapters exist; do not add alerts that depend on them.
+Clock-skew series (`arne_clock_skew_seconds`, `arne_clock_sync_degraded`,
+`arne_clock_warn_seconds`, `arne_clock_unsafe_seconds`) appear only when the
+node is started with `--time-source`. The connector, validator-participation,
+and key-rotation series are absent until those runtime adapters exist; do not
+add alerts that depend on them.

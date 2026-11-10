@@ -98,6 +98,10 @@ Flags beyond the `devnet` set:
 | `--keep-blocks` | 0 | Keep only the newest N ledger blocks; 0 archives all |
 | `--webhook` | none | Repeatable webhook endpoint URL |
 | `--webhook-key` | none | Hex Ed25519 seed used to sign webhook bodies |
+| `--time-source` | none | NTP server as `host:port`; empty disables clock monitoring |
+| `--clock-warn` | `500ms` | Skew that logs a warning |
+| `--clock-unsafe` | `2s` | Skew that stops validator signing |
+| `--clock-interval` | `30s` | Time-source sample interval |
 
 Layout under `--home`: `config/genesis.json`, `config/priv_validator_key.json`,
 `config/node_key.json`, `data/` (CometBFT blockstore/state), and `app/` (Pebble).
@@ -331,6 +335,38 @@ docker compose -f deploy/docker-compose.yml --profile python up --build
 The named volume holds state. The healthcheck calls `arned status`. Back up the
 volume while the node is stopped.
 
+## Time synchronization
+
+BFT consensus depends on clocks that agree closely enough to order timeouts and
+block times. Run chrony or ntpd on every validator and monitor the skew instead
+of assuming it:
+
+```sh
+./bin/arned start --home /var/lib/arne-consensus \
+  --time-source 127.0.0.1:123 \
+  --clock-warn 500ms --clock-unsafe 2s --clock-interval 30s
+```
+
+- `--time-source` is the NTP server as `host:port`. Point it at the local
+  chrony/ntpd daemon (`127.0.0.1:123`) or a nearby server; leave it empty to
+  disable monitoring. Keep the daemon reachable and configured to step or slew
+  the clock, not to rely on the node's own wall clock.
+- The node performs a validated SNTP exchange and records the measured offset.
+  It logs a warning above `--clock-warn` and stops signing votes, proposals,
+  and arbitrary signer bytes above `--clock-unsafe`. Consensus stalls rather
+  than signing with a clock that could break safety; it resumes automatically
+  when a later sample is back under the threshold.
+- An unreachable or unsynchronised source is reported as degraded and keeps
+  signing on the last measured skew. If the last good reading was unsafe, the
+  node stays stopped until a good sample arrives.
+- Metrics: `arne_clock_skew_seconds` (signed), `arne_clock_sync_degraded`
+  (1/0), `arne_clock_warn_seconds`, and `arne_clock_unsafe_seconds`. The
+  shipped alerts fire above the configured warning and unsafe thresholds and
+  on sustained degraded sync.
+- Check the host directly with `chronyc tracking` (offset, stratum, leap
+  status) and `timedatectl`. A node whose clock is wrong must be fixed at the
+  host, not by restarting consensus in a loop.
+
 ## Health and monitoring
 
 - `GET /v1/health` → `200 ok` or `503 halted`.
@@ -343,6 +379,9 @@ volume while the node is stopped.
   - `arne_api_requests_total{method,route,status}` and
     `arne_api_request_duration_seconds{method,route}` using route templates
     (`/v1/accounts/:address`), never raw addresses;
+  - `arne_clock_skew_seconds`, `arne_clock_sync_degraded`,
+    `arne_clock_warn_seconds`, and `arne_clock_unsafe_seconds` when a time
+    source is configured;
   - Go runtime and process collectors (`go_goroutines`, heap, GC, RSS, CPU).
   Connector metrics appear once adapters run inside the node; until then the
   connector is a CLI handshake only.
@@ -366,8 +405,9 @@ volume while the node is stopped.
 - Ready-made Prometheus rules, a Grafana dashboard, and SLO definitions live
   in `deploy/monitoring/`. The rules cover scrape failure, stalled height,
   finality lag, peer loss, mempool backlog, API errors and latency, the health
-  probe, and TLS certificate expiry. Each alert has a severity and a runbook
-  link; `tests/monitoring_test.go` keeps the metric names and links honest.
+  probe, TLS certificate expiry, and clock skew. Each alert has a severity and
+  a runbook link; `tests/monitoring_test.go` keeps the metric names and links
+  honest.
   Also alert on a state root change between restarts.
 - Finality lag is `time() - arne_consensus_last_block_time_seconds`. A node
   with no blocks after genesis reports the genesis time, so alert after the

@@ -34,6 +34,7 @@ import (
 	"github.com/anorebel/coin/internal/profile"
 	"github.com/anorebel/coin/internal/protocol"
 	"github.com/anorebel/coin/internal/storage"
+	"github.com/anorebel/coin/internal/timesync"
 )
 
 func startCmd() *cobra.Command {
@@ -65,6 +66,10 @@ func startCmd() *cobra.Command {
 		pprof           bool
 		logLevel        string
 		telemetry       string
+		timeSource      string
+		clockWarn       time.Duration
+		clockUnsafe     time.Duration
+		clockInterval   time.Duration
 		auth            authOptions
 	)
 	cmd := &cobra.Command{
@@ -205,13 +210,31 @@ func startCmd() *cobra.Command {
 				return err
 			}
 			pv.Save()
+			appLog, err := logging.New(os.Stderr, logLevel)
+			if err != nil {
+				return err
+			}
+			var clock *timesync.Monitor
+			if timeSource != "" {
+				if clockWarn <= 0 || clockUnsafe <= clockWarn || clockInterval <= 0 {
+					return errors.New("--clock-warn must be positive and below --clock-unsafe; --clock-interval must be positive")
+				}
+				clock = timesync.New(timesync.SNTP{Address: timeSource}, timesync.Thresholds{Warn: clockWarn, Unsafe: clockUnsafe})
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				go clock.Run(ctx, clockInterval, appLog.Logger)
+			}
 			nodeKey, err := cmtp2p.LoadOrGenNodeKey(cfg.NodeKeyFile())
 			if err != nil {
 				return err
 			}
 			logger := cmtlog.NewTMLogger(cmtlog.NewSyncWriter(os.Stderr))
 			app := consensus.NewApp(n, appGenesis.Network, appGenesis.Chain, 500)
-			cmtNode, err := cmtnode.NewNode(context.Background(), cfg, pv, nodeKey,
+			var signer cmttypes.PrivValidator = pv
+			if clock != nil {
+				signer = &gatedPV{PrivValidator: pv, allowed: clock.AllowsSigning}
+			}
+			cmtNode, err := cmtnode.NewNode(context.Background(), cfg, signer, nodeKey,
 				cmtproxy.NewLocalClientCreator(app), cmtnode.DefaultGenesisDocProviderFunc(cfg),
 				cmtcfg.DefaultDBProvider, cmtnode.DefaultMetricsProvider(cfg.Instrumentation), logger)
 			if err != nil {
@@ -253,10 +276,6 @@ func startCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			appLog, err := logging.New(os.Stderr, logLevel)
-			if err != nil {
-				return err
-			}
 			apiCfg := api.Config{
 				Devnet: devnet, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
@@ -267,13 +286,25 @@ func startCmd() *cobra.Command {
 				return err
 			}
 			if enabled {
-				apiCfg.Metrics = metrics.New(metrics.Options{
+				opts := metrics.Options{
 					Height:         func() uint64 { return n.Status().Height },
 					LastBlockTime:  func() uint64 { return n.Status().Time },
 					Mempool:        func() int { return n.Status().Mempool },
 					Peers:          func() int { return cmtNode.Switch().Peers().Size() },
 					RetainedBlocks: n.RetainedBlocks,
-				})
+				}
+				if clock != nil {
+					opts.ClockSkewSeconds = func() (float64, bool) {
+						r := clock.Current()
+						return r.Skew.Seconds(), r.Sampled
+					}
+					opts.ClockDegraded = func() bool { return clock.Current().Degraded }
+					opts.ClockThresholds = func() (float64, float64) {
+						r := clock.Current()
+						return r.Threshold.Warn.Seconds(), r.Threshold.Unsafe.Seconds()
+					}
+				}
+				apiCfg.Metrics = metrics.New(opts)
 			}
 			if err := apiCfg.Validate(); err != nil {
 				return err
@@ -325,6 +356,10 @@ func startCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&pprof, "pprof", false, "Expose /debug/pprof behind the admin scope")
 	cmd.Flags().StringVar(&logLevel, "log-level", "info", "Structured log level: debug, info, warn, or error")
 	cmd.Flags().StringVar(&telemetry, "telemetry", "auto", "Metrics exposure: auto (off for consortium), on, or off")
+	cmd.Flags().StringVar(&timeSource, "time-source", "", "NTP server for clock-skew monitoring, as host:port (empty disables)")
+	cmd.Flags().DurationVar(&clockWarn, "clock-warn", 500*time.Millisecond, "clock skew that logs a warning")
+	cmd.Flags().DurationVar(&clockUnsafe, "clock-unsafe", 2*time.Second, "clock skew that stops validator signing")
+	cmd.Flags().DurationVar(&clockInterval, "clock-interval", 30*time.Second, "clock-skew sample interval")
 	auth.register(cmd)
 	return cmd
 }
