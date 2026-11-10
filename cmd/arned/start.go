@@ -35,6 +35,7 @@ import (
 	"github.com/anorebel/coin/internal/profile"
 	"github.com/anorebel/coin/internal/protocol"
 	"github.com/anorebel/coin/internal/storage"
+	"github.com/anorebel/coin/internal/telemetry"
 	"github.com/anorebel/coin/internal/timesync"
 )
 
@@ -66,7 +67,8 @@ func startCmd() *cobra.Command {
 		p2pAnchor        []string
 		pprof            bool
 		logLevel         string
-		telemetry        string
+		metricsMode      string
+		otlpEndpoint     string
 		timeSource       string
 		clockWarn        time.Duration
 		clockUnsafe      time.Duration
@@ -283,12 +285,25 @@ func startCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			tracer, err := telemetry.Setup(context.Background(), telemetry.Config{
+				ServiceName: "arned", Version: version, Endpoint: otlpEndpoint,
+			})
+			if err != nil {
+				return err
+			}
+			defer func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if err := tracer.Shutdown(ctx); err != nil {
+					fmt.Fprintln(os.Stderr, "telemetry:", err)
+				}
+			}()
 			apiCfg := api.Config{
 				Devnet: devnet, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
-				PProf: pprof, Log: appLog, Messages: messages,
+				PProf: pprof, Log: appLog, Messages: messages, Tracing: tracer,
 			}
-			enabled, err := telemetryEnabled(class, telemetry)
+			enabled, err := telemetryEnabled(class, metricsMode)
 			if err != nil {
 				return err
 			}
@@ -364,7 +379,8 @@ func startCmd() *cobra.Command {
 	cmd.Flags().StringVar(&auditGrantsPath, "audit-grants", "", "auditor grants file (requires --workspace)")
 	cmd.Flags().BoolVar(&pprof, "pprof", false, "Expose /debug/pprof behind the admin scope")
 	cmd.Flags().StringVar(&logLevel, "log-level", "info", "Structured log level: debug, info, warn, or error")
-	cmd.Flags().StringVar(&telemetry, "telemetry", "auto", "Metrics exposure: auto (off for consortium), on, or off")
+	cmd.Flags().StringVar(&metricsMode, "telemetry", "auto", "Metrics exposure: auto (off for consortium), on, or off")
+	cmd.Flags().StringVar(&otlpEndpoint, "otlp-endpoint", "", "OTLP/HTTP endpoint for exported spans, e.g. http://127.0.0.1:4318 (empty keeps spans in-process)")
 	cmd.Flags().StringVar(&timeSource, "time-source", "", "NTP server for clock-skew monitoring, as host:port (empty disables)")
 	cmd.Flags().DurationVar(&clockWarn, "clock-warn", 500*time.Millisecond, "clock skew that logs a warning")
 	cmd.Flags().DurationVar(&clockUnsafe, "clock-unsafe", 2*time.Second, "clock skew that stops validator signing")
