@@ -8,7 +8,7 @@
 - [x] 1.4 Add `air` and `uv` development workflows plus `Makefile` targets (`dev`, `test`, `lint`, `generate`, `devnet`); verify each target runs from a clean checkout
 - [x] 1.5 Remove `console-logging`, `pkg-resources`, Flask 1.x, and other unmaintained pins; verify no legacy import remains with `rg`
 - [x] 1.6 Add Apache-2.0 `LICENSE`, `NOTICE`, `CONTRIBUTING.md`, `SECURITY.md`, and `CODE_OF_CONDUCT.md`; verify links resolve
-- [ ] 1.7 Add CI for Go and Python with lint, unit tests, race tests, coverage, SBOM, and dependency scanning; verify CI passes on a clean branch
+- [x] 1.7 Add CI for Go and Python with lint, unit tests, race tests, coverage, SBOM, and dependency scanning; verify CI passes on a clean branch
 - [x] 1.8 Add pre-commit hooks and editor configuration; verify `pre-commit run --all-files` passes
 
 ## 2. Shared protocol schemas and conformance vectors
