@@ -1,5 +1,8 @@
 # API reference
 
+The same OpenAPI document is rendered interactively with Scalar at
+<https://coin.anorebel.net/api>.
+
 Protocol `arne/1`, API `v1`, transaction version `1`.
 
 - Base URL: `http://127.0.0.1:8080`
