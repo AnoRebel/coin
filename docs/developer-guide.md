@@ -652,6 +652,7 @@ go test -race ./...                # CI runs this
 uv run pytest tests -q             # Python suite
 uv run pytest tests/test_vectors.py -q
 go test ./tests -run TestVectors -v
+make security                      # govulncheck and pip-audit
 ```
 
 The conformance runner loads `spec/vectors/{cbor,keys,smt,ledger,tx,memo,uri}.json` and

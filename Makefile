@@ -63,6 +63,11 @@ check-generated:
 rehearse-rollback:
 	./scripts/rehearse-rollback.sh
 
+# Dependency scanning; CI runs this.
+security:
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...
+	uv run --with pip-audit pip-audit
+
 clean:
 	rm -rf bin tmp .arne-devnet .pytest_cache crypto/core/target
 	find . -name __pycache__ -type d -prune -exec rm -rf {} +
