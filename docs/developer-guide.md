@@ -682,6 +682,23 @@ expired transactions. After every transaction it compares the state root and
 the success flag, error code, and fee. A divergence fails the build. The test
 skips when `uv` is absent; CI's conformance job runs it after `uv sync`.
 
+## Python performance floors
+
+`make bench-python` (or `uv run python -m arne.bench`) measures block
+application, in-process API requests, and block import on the current machine:
+
+```
+block    3113.9 tx/s  floor 200  ok
+api        88.5 req/s  floor 50  ok
+sync      740.0 tx/s  floor 200  ok
+```
+
+It exits non-zero when a result is below its conservative floor: 200 tx/s for
+block application and import, 50 req/s for the in-process API client. Run it on
+deployment-class hardware; shared CI runners are too noisy for a meaningful
+floor and do not run it. Pass `--txs` and `--requests` to change the sample
+size (at most 64 transactions per signer).
+
 ## Storage
 
 Pebble keys: `b<height>` for blocks, `meta/last`, `state/current`, `meta/schema`.
