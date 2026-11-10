@@ -588,8 +588,11 @@ jq -r '.packages[].name' sbom.spdx.json | sort > /tmp/sbom.txt
 go list -m all | awk '{print $1}' | sort | diff /tmp/sbom.txt -   # SBOM completeness
 ```
 
-`arned version` reports the release version and protocol version. Keys are
-signed keylessly with the workflow identity; no long-lived signing key exists.
+`arned version` reports the release, protocol, transaction, and schema
+versions; add `--json` for scripts, and `scripts/compat-smoke.sh` compares them
+with the Python app. See [Compatibility](compatibility.md) for the matrix and
+the upgrade order. Keys are signed keylessly with the workflow identity; no
+long-lived signing key exists.
 
 ## Upgrades
 

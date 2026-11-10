@@ -59,6 +59,10 @@ check-generated:
 	$(GO) run ./cmd/genvectors -check
 	$(GO) test ./internal/api -run TestServedDocumentMatchesSpec -count=1
 
+# Go/Python compatibility identifiers must agree; CI runs this.
+compat:
+	./scripts/compat-smoke.sh
+
 # Python performance floors. Run on deployment-class hardware, not shared CI.
 bench-python:
 	uv run python -m arne.bench

@@ -15,11 +15,12 @@ from typing import Any
 
 import httpx
 
-from . import cbor, ledger, paymenturi, preview, types
+from . import __version__, cbor, ledger, paymenturi, preview, types
 from . import memo as memo_codec
 from .address import validate_address
 from .keys import keypair_from_mnemonic, new_keypair
 from .node import (
+    PROTOCOL_VERSION,
     SCHEMA_VERSION,
     Config,
     FileStore,
@@ -223,6 +224,24 @@ def cmd_wallet_address(args: argparse.Namespace) -> int:
 
 
 # --- queries ---
+
+
+def cmd_version(args: argparse.Namespace) -> int:
+    info = {
+        "version": __version__, "commit": "unknown",
+        "protocol": PROTOCOL_VERSION, "tx_version": types.CURRENT_TX_VERSION,
+        "schema_version": SCHEMA_VERSION,
+    }
+    if args.json:
+        print(json.dumps(info, indent=2, sort_keys=True))
+    else:
+        print(
+            f"arne {info['version']} ({info['commit']})\n"
+            f"protocol {info['protocol']}\n"
+            f"tx version {info['tx_version']}\n"
+            f"schema version {info['schema_version']}"
+        )
+    return 0
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -793,6 +812,10 @@ def build_parser() -> argparse.ArgumentParser:
     address.add_argument("--index", type=int, default=0)
     address.add_argument("--network", default="arne:devnet")
     address.set_defaults(func=cmd_wallet_address)
+
+    version_cmd = sub.add_parser("version", help="print the version and compatibility identifiers")
+    version_cmd.add_argument("--json", action="store_true")
+    version_cmd.set_defaults(func=cmd_version)
 
     status = sub.add_parser("status", help="node status")
     status.add_argument("--url", default=DEFAULT_URL)

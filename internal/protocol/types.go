@@ -548,6 +548,9 @@ type Tx struct {
 	Signatures  []Signature    `json:"signatures"`
 }
 
+// ProtocolVersion identifies the wire and ABCI protocol generation.
+const ProtocolVersion = "arne/1"
+
 // CurrentTxVersion is the only accepted version.
 const CurrentTxVersion uint32 = 1
 
