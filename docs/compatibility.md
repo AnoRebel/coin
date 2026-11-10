@@ -60,5 +60,7 @@ receipts, and fees must agree. The Python app is not a consensus participant;
 it does not ship CometBFT or P2P, so a protocol bump that changes peer
 handshakes affects Go nodes only.
 
-Python requires 3.14. Release wheels are reproducible with
-`SOURCE_DATE_EPOCH=0 uv build --wheel`.
+Python requires 3.14. Release wheels and sdists are built with
+`SOURCE_DATE_EPOCH=0`, and a release tag must equal the `pyproject.toml`
+version. The release workflow refuses to publish when the Go and Python
+protocol, transaction, or schema identifiers disagree.

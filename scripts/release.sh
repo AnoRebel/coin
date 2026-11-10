@@ -14,6 +14,12 @@ mode="${3:-}"
 commit="$(git rev-parse --short=12 HEAD)"
 targets=(linux/amd64 linux/arm64 darwin/amd64 darwin/arm64)
 
+python_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -n1)"
+if [[ "${version#v}" != "$python_version" ]]; then
+	echo "release: tag ${version} does not match pyproject.toml version ${python_version}" >&2
+	exit 1
+fi
+
 build() {
 	local dir="$1"
 	rm -rf "$dir"
@@ -30,9 +36,10 @@ build() {
 		rm -rf "$staging"
 	done
 	SOURCE_DATE_EPOCH=0 go run ./cmd/sbom -name "arne-$version" -out "$dir/sbom.spdx.json"
+	SOURCE_DATE_EPOCH=0 uv build --wheel --sdist --out-dir "$dir/python" >/dev/null
 	(
 		cd "$dir"
-		sha256sum ./*.tar.gz sbom.spdx.json >checksums.txt
+		sha256sum ./*.tar.gz ./python/* sbom.spdx.json >checksums.txt
 	)
 }
 
