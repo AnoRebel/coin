@@ -699,6 +699,15 @@ deployment-class hardware; shared CI runners are too noisy for a meaningful
 floor and do not run it. Pass `--txs` and `--requests` to change the sample
 size (at most 64 transactions per signer).
 
+## Canonical CBOR
+
+`spec/cbor/canonical.cddl` defines every wire and state map, and
+`spec/cbor/README.md` states the deterministic rules: shortest forms, definite
+lengths, length-first key ordering, and no floats, tags, or duplicate keys.
+Transaction envelopes and signatures are closed maps in `v: 1`; unknown fields
+are `INVALID_SCHEMA`. The payload map stays open because each transaction type
+owns it.
+
 ## Storage
 
 Pebble keys: `b<height>` for blocks, `meta/last`, `state/current`, `meta/schema`.
