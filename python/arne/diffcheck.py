@@ -13,16 +13,36 @@ import json
 import sys
 from typing import Any
 
-from . import cbor, types
+from . import cbor, ledger, types
 
 
 def _check(record: dict[str, Any]) -> dict[str, Any]:
+    if record.get("kind") == "state":
+        return _check_state(record)
     data = bytes.fromhex(record["hex"])
     value = cbor.decode(data)
     if record.get("kind") == "tx":
         tx = types.Tx.from_cbor(value)
         return {"hex": cbor.encode(tx.to_cbor()).hex(), "hash": tx.hash()}
     return {"hex": cbor.encode(value).hex()}
+
+
+def _check_state(record: dict[str, Any]) -> dict[str, Any]:
+    state = ledger.State.from_snapshot(
+        record["network"], record["chain"], ledger.default_params(),
+        {key: bytes.fromhex(value) for key, value in record["snapshot"].items()},
+    )
+    roots: list[str] = []
+    receipts: list[dict[str, Any]] = []
+    for raw in record["txs"]:
+        tx = types.Tx.from_cbor(cbor.decode(bytes.fromhex(raw)))
+        receipt = state.apply_tx(tx, record["now"], record["height"])
+        roots.append(state.root().hex())
+        item: dict[str, Any] = {"success": receipt.success, "fee": receipt.fee}
+        if not receipt.success:
+            item["code"] = receipt.code
+        receipts.append(item)
+    return {"roots": roots, "receipts": receipts}
 
 
 def main(argv: list[str] | None = None) -> int:
