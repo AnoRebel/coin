@@ -67,13 +67,27 @@ func root() *cobra.Command {
 }
 
 func versionCmd() *cobra.Command {
-	return &cobra.Command{
+	var jsonOut bool
+	cmd := &cobra.Command{
 		Use:   "version",
-		Short: "Print the version",
-		Run: func(cmd *cobra.Command, args []string) {
-			fmt.Printf("arned %s (protocol arne/1)\n", version)
+		Short: "Print the version and compatibility identifiers",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if jsonOut {
+				return printJSON(map[string]any{
+					"version": version, "commit": commit,
+					"protocol":       protocol.ProtocolVersion,
+					"tx_version":     protocol.CurrentTxVersion,
+					"schema_version": storage.SchemaVersion,
+				})
+			}
+			fmt.Printf("arned %s (%s)\nprotocol %s\ntx version %d\nschema version %d\n",
+				version, commit, protocol.ProtocolVersion,
+				protocol.CurrentTxVersion, storage.SchemaVersion)
+			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&jsonOut, "json", false, "print JSON")
+	return cmd
 }
 
 // webhookSeed validates --webhook-key when endpoints are configured.

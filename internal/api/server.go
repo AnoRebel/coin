@@ -550,7 +550,7 @@ func (s *Server) health(c *echo.Context) error {
 
 func (s *Server) version(c *echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{
-		"protocol": "arne/1", "tx_version": 1, "api": "v1",
+		"protocol": protocol.ProtocolVersion, "tx_version": protocol.CurrentTxVersion, "api": "v1",
 		"cbor": "deterministic", "state": "smt-sha256",
 	})
 }

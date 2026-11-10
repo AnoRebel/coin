@@ -86,6 +86,12 @@ export default defineAppConfig({
         description: "Deploy, monitor, back up, restore and upgrade a node.",
       },
       {
+        slug: "compatibility",
+        group: "run",
+        title: "Compatibility",
+        description: "Protocol, transaction and schema versions, and how to upgrade.",
+      },
+      {
         slug: "security",
         group: "run",
         title: "Security",

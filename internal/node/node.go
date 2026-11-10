@@ -256,7 +256,7 @@ func (n *Node) Status() Status {
 		Network: n.cfg.Network, Chain: n.cfg.Chain, Height: n.state.Height(),
 		StateRoot: hex.EncodeToString(root[:]), Time: n.state.BlockTime(),
 		Mempool: mempool, Halted: n.halted, Devnet: n.cfg.Devnet,
-		Protocol: "arne/1",
+		Protocol: protocol.ProtocolVersion,
 	}
 }
 
