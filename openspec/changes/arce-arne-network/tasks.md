@@ -15,7 +15,7 @@
 
 - [x] 2.1 Define canonical deterministic CBOR schemas for transaction envelopes, signatures, assets, accounts, fees, escrow, allowances, proposals, and messages in `spec/cbor/`; verify Go and Python round-trip fixtures byte-identically (`spec/cbor/canonical.cddl` defines every map and the deterministic rules; byte-level fixtures and the differential test enforce parity)
 - [ ] 2.2 Define protobuf schemas for ABCI, internal services, and gRPC in `spec/proto/`; verify `buf lint` and generated code compile
-- [ ] 2.3 Define OpenAPI 3.1 for REST `/v1` and JSON-RPC method schemas in `spec/openapi/`; verify `openapi-generator validate` passes
+- [x] 2.3 Define OpenAPI 3.1 for REST `/v1` and JSON-RPC method schemas in `spec/openapi/`; verify `openapi-generator validate` passes (`openapi.json` is 3.1 and validated with `openapi-spec-validator` in `make check-openapi`/CI; JSON-RPC method params are documented in `spec/openapi/README.md`, with contract tests checking the embedded copy and served document)
 - [x] 2.4 Create language-neutral vectors for encoding, hashing, key derivation, signatures, and domain separation in `spec/vectors/`; verify both implementations consume them (`cbor.json`, `core.json`, `keys.json`, `bls.json`, and `hybrid.json`, consumed by both suites)
 - [ ] 2.5 Create state-transition vectors for transfers, fees, escrow, allowances, governance, and shielded notes; verify both implementations produce the expected state roots
 - [x] 2.6 Add a vector runner to Go and Python test suites; verify a deliberately corrupted vector fails both runners

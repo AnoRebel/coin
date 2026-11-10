@@ -49,7 +49,7 @@ overwrite `X-Forwarded-For`; the node trusts it for rate-limit keys.
 ## REST `/v1`
 
 `GET /v1/openapi.json` serves the OpenAPI 3.1 document for this API. The same
-file is committed at `spec/openapi.json`, and a contract test fails when the
+file is committed at `spec/openapi/openapi.json`, and a contract test fails when the
 document and the live routes disagree. The document regenerates nothing at
 runtime: rebuild the node after editing it.
 
