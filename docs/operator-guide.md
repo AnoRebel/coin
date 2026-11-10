@@ -391,11 +391,18 @@ of assuming it:
   Connector metrics appear once adapters run inside the node; until then the
   connector is a CLI handshake only.
 - Logs are JSON on stderr with `time`, `level`, `msg`, `component`,
-  `request_id`, `method`, `route`, `status`, and `duration_ms`. Requests accept
-  a well-formed `X-Request-ID` or receive a generated one, and the response
-  echoes it, so proxy and application logs share one correlation ID. Secret
-  attributes (`authorization`, `api_key`, `secret`, `seed`, `mnemonic`,
-  `password`, `token`, …) are replaced with `[REDACTED]`.
+  `request_id`, `trace_id`, `span_id`, `method`, `route`, `status`, and
+  `duration_ms`. Requests accept a well-formed `X-Request-ID` or receive a
+  generated one, and the response echoes it, so proxy and application logs
+  share one correlation ID. Secret attributes (`authorization`, `api_key`,
+  `secret`, `seed`, `mnemonic`, `password`, `token`, …) are replaced with
+  `[REDACTED]`.
+- An inbound W3C `traceparent` header starts or continues a trace: the node
+  creates a server span in that trace, logs `trace_id` and `span_id`, and
+  returns the server span in the response `traceparent`. A missing or invalid
+  header starts a fresh trace; the rejected value is never logged. Only the
+  `traceparent` field is propagated, not `tracestate`, and spans carry route
+  templates rather than raw paths or query strings.
 - `--log-level debug|info|warn|error` sets the startup level. Change it while
   running with `PUT /v1/admin/log-level` and `{"level":"debug"}` (admin scope,
   `401 AUTH_REQUIRED` outside devnet until authentication is configured).
