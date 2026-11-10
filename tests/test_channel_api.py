@@ -69,3 +69,38 @@ def test_workspace_sender_cannot_be_spoofed() -> None:
     )
     assert ok.status_code == 200
     assert ok.json()["message"]["sender"] == "alice"
+
+
+def test_message_stream_replays_and_streams_live() -> None:
+    node, _ = make_node()
+    client = TestClient(create_app(node, ApiConfig(devnet=True)))
+    first = client.post(
+        "/v1/channels/team/messages",
+        json={"sender": "alice", "client_id": "m1", "text": "one"},
+    )
+    assert first.status_code == 200
+
+    with client.stream("GET", "/v1/events?stream=messages&channel=team&from=1") as response:
+        lines: list[str] = []
+        published = False
+        for line in response.iter_lines():
+            lines.append(line)
+            if line == "" and "event: message" in lines and not published:
+                retry = client.post(
+                    "/v1/channels/team/messages",
+                    json={"sender": "alice", "client_id": "m2", "text": "two"},
+                )
+                assert retry.status_code == 200
+                published = True
+            if line == "" and "id: 2" in lines:
+                break
+    body = "\n".join(lines)
+    assert "id: 1" in body and "id: 2" in body
+    assert '"text": "one"' in body and '"text": "two"' in body
+
+
+def test_message_stream_validates_channel_and_cursor() -> None:
+    node, _ = make_node()
+    client = TestClient(create_app(node, ApiConfig(devnet=True)))
+    assert client.get("/v1/events?stream=messages").status_code == 400
+    assert client.get("/v1/events?stream=messages&channel=team&from=x").status_code == 400

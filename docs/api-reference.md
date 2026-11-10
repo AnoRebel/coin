@@ -321,8 +321,9 @@ A cursor older than the channel retention window is
 ### Events
 
 `GET /v1/events` streams `text/event-stream`. `stream` selects the feed:
-`blocks` (default) sends one `block` event per finalized block, and
-`transactions` sends one `transaction` event per transaction with its receipt.
+`blocks` (default) sends one `block` event per finalized block,
+`transactions` sends one `transaction` event per transaction with its receipt,
+and `messages` sends channel messages when `channel=<name>` is also given.
 
 ```
 id: 7
@@ -352,9 +353,26 @@ curl -N "http://127.0.0.1:8080/v1/events?from=120"
 curl -N -H "Last-Event-ID: 481-2" "http://127.0.0.1:8080/v1/events?stream=transactions"
 ```
 
-Python also accepts `from_height`. A `message` stream is not emitted yet:
-workspace messaging (`10.7`) has no publisher, so `stream=messages` is rejected
-with `400 INVALID_ARGUMENT` rather than opening an empty stream silently.
+Python also accepts `from_height`.
+
+The message stream uses sequence numbers as event ids and supports `?from=`
+(inclusive) or `Last-Event-ID` (exclusive):
+
+```
+id: 3
+event: message
+data: {"type":"message","message":{"id":"…","channel":"team","sender":"alice",
+       "client_id":"m3","seq":3,"time":…,"kind":"text","text":"invoice sent"}}
+```
+
+A cursor older than retention gets one `cursor_expired` event carrying
+`{"stream":"messages","channel":"…","earliest":"…"}`, then replay restarts
+from the earliest retained message. `channel` is required; a missing or invalid
+channel is `400 INVALID_ARGUMENT`.
+
+```sh
+curl -N "http://127.0.0.1:8080/v1/events?stream=messages&channel=team&from=1"
+```
 
 ### Webhook deliveries
 

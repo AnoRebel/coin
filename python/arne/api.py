@@ -535,20 +535,88 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             raise ApiError(404, "NOT_FOUND", "webhooks disabled")
         return {"algorithm": "ed25519", "public_key": key}
 
+    def message_stream(
+        request: Request, channel: str, last_event_id: str | None, raw_from: str,
+    ) -> StreamingResponse:
+        if not channel:
+            raise ApiError(400, "INVALID_ARGUMENT", "channel is required for the message stream")
+        channels.prune()
+        try:
+            channels.read(channel, 0, 1)
+        except messaging.ChannelError as exc:
+            raise ApiError(400, "INVALID_ARGUMENT", "invalid channel") from exc
+        cursor_raw = last_event_id or ""
+        from_query = not cursor_raw and bool(raw_from)
+        if not cursor_raw:
+            cursor_raw = raw_from
+        last = 0
+        if cursor_raw:
+            try:
+                seq = int(cursor_raw)
+            except ValueError:
+                raise ApiError(400, "INVALID_ARGUMENT",
+                               "message cursor must be a sequence number") from None
+            if seq < 0:
+                raise ApiError(400, "INVALID_ARGUMENT",
+                               "message cursor must be a sequence number")
+            last = max(seq - 1, 0) if from_query else seq
+
+        async def stream_events() -> AsyncIterator[str]:
+            cursor = last
+            hints, cancel = channels.subscribe(channel)
+            try:
+                while True:
+                    channels.prune()
+                    try:
+                        page = channels.read(channel, cursor, 1000)
+                    except messaging.ChannelError as exc:
+                        if exc.code != "cursor_expired":
+                            raise ApiError(400, "INVALID_ARGUMENT", str(exc)) from exc
+                        earliest = 0
+                        first = channels.read(channel, 0, 1)
+                        if first:
+                            earliest = first[0].seq
+                        yield (
+                            f"id: {earliest}\nevent: cursor_expired\n"
+                            f"data: {json.dumps({'stream': 'messages', 'channel': channel, 'earliest': str(earliest)})}\n\n"
+                        )
+                        cursor = max(earliest - 1, 0)
+                        continue
+                    for message in page:
+                        yield (
+                            f"id: {message.seq}\nevent: message\n"
+                            f"data: {json.dumps({'type': 'message', 'message': message_view(message)})}\n\n"
+                        )
+                        cursor = message.seq
+                    if await request.is_disconnected():
+                        return
+                    try:
+                        await asyncio.to_thread(hints.get, True, 1.0)
+                    except Empty:
+                        pass
+            finally:
+                cancel()
+
+        return StreamingResponse(stream_events(), media_type="text/event-stream")
+
     @app.get("/v1/events")
     def events(
         request: Request,
         stream: str = "blocks",
+        channel: str = "",
         from_height: str = "",
         from_: str = Query("", alias="from"),
         last_event_id: str | None = Header(None, alias="Last-Event-ID"),
     ) -> StreamingResponse:
+        if stream in ("message", "messages"):
+            return message_stream(request, channel, last_event_id, from_ or from_height)
         name = {
             "block": "blocks", "blocks": "blocks",
             "transaction": "transactions", "transactions": "transactions",
         }.get(stream)
         if name is None:
-            raise ApiError(400, "INVALID_ARGUMENT", "stream must be one of: blocks, transactions")
+            raise ApiError(400, "INVALID_ARGUMENT",
+                           "stream must be one of: blocks, transactions, messages")
 
         cursor_raw = last_event_id or ""
         from_query = False
