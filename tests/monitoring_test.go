@@ -16,6 +16,7 @@ var knownArneMetrics = map[string]bool{
 	"arne_consensus_height":                    true,
 	"arne_consensus_last_block_time_seconds":   true,
 	"arne_mempool_transactions":                true,
+	"arne_mempool_rejected_total":              true,
 	"arne_p2p_peers":                           true,
 	"arne_storage_retained_blocks":             true,
 	"arne_api_requests_total":                  true,

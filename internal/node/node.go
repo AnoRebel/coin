@@ -85,7 +85,16 @@ type Node struct {
 	// production and the mempool (see internal/consensus).
 	submit      func(raw []byte) error
 	mempoolSize func() int
+	reject      func(reason string)
 	pending     *ledger.Block
+}
+
+// SetRejectReporter receives a metric callback whenever a transaction is
+// rejected before entering the mempool.
+func (n *Node) SetRejectReporter(fn func(reason string)) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.reject = fn
 }
 
 // New opens or initializes a node.
@@ -295,30 +304,36 @@ func (n *Node) Balance(address, asset string) uint64 {
 func (n *Node) SubmitTx(raw []byte) (string, error) {
 	m, err := protocol.DecodeMap(raw)
 	if err != nil {
+		n.reportReject("INVALID_SCHEMA")
 		return "", fmt.Errorf("%w: decode: %v", protocol.ErrValidation, err)
 	}
 	tx, err := protocol.TxFromCBOR(m)
 	if err != nil {
+		n.reportReject(rejectionReason(err))
 		return "", err
 	}
 	hash, err := tx.Hash()
 	if err != nil {
+		n.reportReject("INVALID_SCHEMA")
 		return "", err
 	}
 	n.mu.Lock()
 	if n.halted != "" {
 		n.mu.Unlock()
+		n.reportReject("HALTED")
 		return "", errors.New("node is halted: " + n.halted)
 	}
 	now := uint64(time.Now().Unix())
 	if err := n.state.CheckTx(tx, now); err != nil {
 		n.mu.Unlock()
+		n.reportReject(rejectionReason(err))
 		return "", err
 	}
 	if n.submit != nil {
 		submit := n.submit
 		n.mu.Unlock()
 		if err := submit(raw); err != nil {
+			n.reportReject("SUBMIT_FAILED")
 			return "", err
 		}
 		return hash, nil
@@ -332,6 +347,7 @@ func (n *Node) SubmitTx(raw []byte) (string, error) {
 		if other.Signer == tx.Signer && other.Nonce == tx.Nonce {
 			if other.PriorityFee >= tx.PriorityFee {
 				n.mu.Unlock()
+				n.reportReject(string(ledger.CodeMempoolConflict))
 				return "", &ledger.Error{Code: ledger.CodeMempoolConflict, Message: "pending transaction at this nonce has equal or higher priority fee"}
 			}
 			delete(n.mempool, h)
@@ -339,11 +355,40 @@ func (n *Node) SubmitTx(raw []byte) (string, error) {
 	}
 	if len(n.mempool) >= 10_000 {
 		n.mu.Unlock()
+		n.reportReject("MEMPOOL_FULL")
 		return "", errors.New("mempool full")
 	}
 	n.mempool[hash] = tx
 	n.mu.Unlock()
 	return hash, nil
+}
+
+// reportReject emits the rejection callback without holding the node lock.
+func (n *Node) reportReject(reason string) {
+	n.mu.RLock()
+	fn := n.reject
+	n.mu.RUnlock()
+	if fn != nil {
+		fn(reason)
+	}
+}
+
+// rejectionReason names why a transaction failed to enter the mempool.
+func rejectionReason(err error) string {
+	switch {
+	case errors.Is(err, protocol.ErrSignature):
+		return "BAD_SIGNATURE"
+	case errors.Is(err, protocol.ErrNetwork):
+		return "WRONG_NETWORK"
+	case errors.Is(err, protocol.ErrVersion), errors.Is(err, protocol.ErrValidation),
+		errors.Is(err, protocol.ErrCBOR), errors.Is(err, protocol.ErrNonCanon),
+		errors.Is(err, protocol.ErrCBORType), errors.Is(err, protocol.ErrCBORLimits):
+		return "INVALID_SCHEMA"
+	}
+	if code := ledger.CodeOf(err); code != "" {
+		return string(code)
+	}
+	return "REJECTED"
 }
 
 // DecodeTx decodes and checks the network/chain binding without touching state.
