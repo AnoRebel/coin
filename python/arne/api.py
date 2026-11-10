@@ -524,6 +524,19 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             raise ApiError(404, "TX_NOT_FOUND", "transaction not found")
         return receipt.to_dict()
 
+    @app.get("/v1/transactions/{tx_hash}/status")
+    def get_transaction_status(tx_hash: str) -> Response:
+        receipt = node.receipt(tx_hash)
+        if receipt is None:
+            raise ApiError(404, "TX_NOT_FOUND", "transaction not found")
+        response = JSONResponse(receipt.to_dict())
+        response.headers["Deprecation"] = "true"
+        response.headers["Sunset"] = "Tue, 04 May 2027 00:00:00 GMT"
+        response.headers["Link"] = (
+            f'</v1/transactions/{tx_hash}>; rel="successor-version"'
+        )
+        return response
+
     @app.get("/v1/proofs/{key:path}")
     def key_proof(key: str) -> dict[str, Any]:
         return proof_view(node.proof(key))
