@@ -96,6 +96,12 @@ def test_faucet_and_payment_flow(client: TestClient, setup) -> None:
     receipt = client.get(f"/v1/transactions/{tx_hash}").json()
     assert receipt["success"] and receipt["fee"] == 1000
 
+    alias = client.get(f"/v1/transactions/{tx_hash}/status")
+    assert alias.status_code == 200 and alias.json() == receipt
+    assert alias.headers["Deprecation"] == "true"
+    assert alias.headers["Sunset"] == "Tue, 04 May 2027 00:00:00 GMT"
+    assert alias.headers["Link"] == f'</v1/transactions/{tx_hash}>; rel="successor-version"'
+
     simulated = client.post(
         "/v1/transactions/simulate", content=cbor.encode(tx.to_cbor())
     ).json()
