@@ -305,6 +305,7 @@ func startCmd() *cobra.Command {
 					}
 				}
 				apiCfg.Metrics = metrics.New(opts)
+				n.SetRejectReporter(apiCfg.Metrics.Rejected)
 			}
 			if err := apiCfg.Validate(); err != nil {
 				return err

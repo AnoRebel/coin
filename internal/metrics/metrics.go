@@ -32,9 +32,10 @@ type Options struct {
 
 // Registry owns the metrics for one node process.
 type Registry struct {
-	reg      *prometheus.Registry
-	requests *prometheus.CounterVec
-	duration *prometheus.HistogramVec
+	reg        *prometheus.Registry
+	requests   *prometheus.CounterVec
+	duration   *prometheus.HistogramVec
+	rejections *prometheus.CounterVec
 }
 
 // New builds a registry with Go runtime, process, and node metrics.
@@ -55,8 +56,12 @@ func New(opts Options) *Registry {
 			Help:    "HTTP API request duration by method and matched route.",
 			Buckets: prometheus.DefBuckets,
 		}, []string{"method", "route"}),
+		rejections: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "arne_mempool_rejected_total",
+			Help: "Transactions rejected before entering the mempool, by stable reason code.",
+		}, []string{"reason"}),
 	}
-	reg.MustRegister(r.requests, r.duration)
+	reg.MustRegister(r.requests, r.duration, r.rejections)
 
 	if opts.Height != nil {
 		reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
@@ -148,4 +153,12 @@ func (r *Registry) ObserveRequest(method, route string, status int, elapsed time
 	}
 	r.requests.WithLabelValues(method, route, strconv.Itoa(status)).Inc()
 	r.duration.WithLabelValues(method, route).Observe(elapsed.Seconds())
+}
+
+// Rejected counts a transaction refused before the mempool, by reason code.
+func (r *Registry) Rejected(reason string) {
+	if reason == "" {
+		reason = "REJECTED"
+	}
+	r.rejections.WithLabelValues(reason).Inc()
 }

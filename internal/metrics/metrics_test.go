@@ -27,6 +27,7 @@ func TestScrapeReportsGaugesAndStableRouteLabels(t *testing.T) {
 	})
 	r.ObserveRequest("GET", "/v1/accounts/:address", 200, 10*time.Millisecond)
 	r.ObserveRequest("EVIL", "", 404, time.Millisecond)
+	r.Rejected("INSUFFICIENT_FUNDS")
 
 	body := scrape(t, r)
 	for _, want := range []string{
@@ -38,6 +39,7 @@ func TestScrapeReportsGaugesAndStableRouteLabels(t *testing.T) {
 		`arne_api_requests_total{method="GET",route="/v1/accounts/:address",status="200"} 1`,
 		`arne_api_requests_total{method="OTHER",route="unmatched",status="404"} 1`,
 		`arne_api_request_duration_seconds_count{method="GET",route="/v1/accounts/:address"} 1`,
+		`arne_mempool_rejected_total{reason="INSUFFICIENT_FUNDS"} 1`,
 		"go_goroutines",
 		"process_resident_memory_bytes",
 	} {

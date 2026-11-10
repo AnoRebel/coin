@@ -176,3 +176,16 @@ func TestHaltOnConsensusInvariant(t *testing.T) {
 		t.Fatal("halted node produced a block")
 	}
 }
+
+func TestSubmitTxReportsRejectionReason(t *testing.T) {
+	n, _, _ := testNode(t, storage.NewMemory())
+	var reasons []string
+	n.SetRejectReporter(func(reason string) { reasons = append(reasons, reason) })
+
+	if _, err := n.SubmitTx([]byte{0xff}); err == nil {
+		t.Fatal("malformed transaction accepted")
+	}
+	if len(reasons) != 1 || reasons[0] != "INVALID_SCHEMA" {
+		t.Fatalf("reasons = %v", reasons)
+	}
+}
