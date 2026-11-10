@@ -669,6 +669,13 @@ requires both languages to reproduce every byte:
 To prove a runner is real, temporarily corrupt one vector value; both suites
 must fail. Do not commit the corruption.
 
+`tests/differential_test.go` adds randomized differential coverage: it builds
+valid and malformed-free transaction envelopes plus nested canonical CBOR
+values, writes them to a temporary corpus, and asks `python -m arne.diffcheck`
+to decode and re-encode each one. Both encoders must produce identical bytes
+and the same transaction hash. The test skips when `uv` is absent; CI's
+conformance job runs it after `uv sync`.
+
 ## Storage
 
 Pebble keys: `b<height>` for blocks, `meta/last`, `state/current`, `meta/schema`.

@@ -191,7 +191,7 @@
 - [x] 16.8 Maintain the threat model with mitigations and release reviews; verify a new component requires an update
 - [x] 16.9 Enforce secure defaults and reject default credentials or wildcard credentialed CORS; verify startup failures
 - [x] 16.10 Implement signed reproducible releases, SBOM, checksums, and verification docs; verify signature, rebuild, and SBOM completeness
-- [ ] 16.11 Add continuous fuzzing, property tests, and differential fuzzing; verify no panic and no divergence
+- [ ] 16.11 Add continuous fuzzing, property tests, and differential fuzzing; verify no panic and no divergence (Go fuzz targets run nightly and a randomized Go/Python CBOR and transaction differential test runs in CI; long-running corpora and cross-implementation fuzzing of state transitions remain)
 - [ ] 16.12 Complete independent audits, bug bounty, disclosure policy, and incident-response runbooks; verify critical findings block launch
 - [x] 16.13 Implement the single-binary devnet with deterministic genesis and faucet; verify clean-machine start
 - [ ] 16.14 Implement Docker Compose with node, CometBFT, indexer, console, and connectors; verify healthy startup, persistence, and health gating
@@ -205,7 +205,7 @@
 
 - [ ] 17.1 Implement the full Python node on the `python` branch, including consensus wiring, ledger, API, CLI, and connectors; verify it joins a mixed testnet
 - [x] 17.2 Run conformance vectors in both implementations on every change; verify a corrupted vector blocks both
-- [ ] 17.3 Run differential fuzzing across encoding, transactions, state transitions, fees, governance, and shielded proofs; verify divergence is release-blocking
+- [ ] 17.3 Run differential fuzzing across encoding, transactions, state transitions, fees, governance, and shielded proofs; verify divergence is release-blocking (encoding and transaction envelopes are compared against Python on every conformance run; state transitions, fees, governance, and shielded proofs remain)
 - [ ] 17.4 Automate branch synchronization of shared schemas and vectors; verify drift detection and same-tag release
 - [ ] 17.5 Define and benchmark Python performance floors; verify block, API, and sync floors
 - [ ] 17.6 Publish the compatibility matrix per release with smoke tests; verify every listed combination
