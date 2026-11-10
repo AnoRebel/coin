@@ -24,6 +24,8 @@ COPY apps/docs/package.json apps/docs/bun.lock ./
 RUN bun install --frozen-lockfile
 
 COPY docs/ /src/docs/
+# The Scalar page reads this, imported by server/routes/api/openapi.json.ts.
+COPY spec/openapi/openapi.json /src/spec/openapi/openapi.json
 COPY apps/docs/ ./
 
 RUN bun run build

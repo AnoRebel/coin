@@ -1,7 +1,16 @@
 export default defineNuxtConfig({
   extends: ["docus"],
 
-  modules: ["nuxt-umami"],
+  modules: ["nuxt-umami", "@scalar/nuxt"],
+
+  // Scalar renders the committed OpenAPI document at /api. The spec is served
+  // by server/routes/openapi.json.ts rather than inlined, so the document is
+  // not duplicated into the client bundle.
+  scalar: {
+    url: "/api/openapi.json",
+    pathRouting: { basePath: "/api" },
+    metaData: { title: "AnoRebelNetwork API reference" },
+  },
 
   // Analytics is build-time because Docus prerenders the pages. Unset IDs omit
   // the scripts entirely; see docs/operator-guide.md for the Docker build args.
