@@ -68,6 +68,7 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --extra dev
+      - run: make check-openapi
       - run: make compat
 
   security:

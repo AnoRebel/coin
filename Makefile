@@ -59,6 +59,10 @@ check-generated:
 	$(GO) run ./cmd/genvectors -check
 	$(GO) test ./internal/api -run TestServedDocumentMatchesSpec -count=1
 
+# Validate the shared OpenAPI 3.1 document; CI runs this.
+check-openapi:
+	uvx --from openapi-spec-validator openapi-spec-validator spec/openapi/openapi.json
+
 # Go/Python compatibility identifiers must agree; CI runs this.
 compat:
 	./scripts/compat-smoke.sh

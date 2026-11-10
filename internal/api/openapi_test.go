@@ -143,12 +143,12 @@ func TestServedDocumentMatchesSpec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shared, err := os.ReadFile("../../spec/openapi.json")
+	shared, err := os.ReadFile("../../spec/openapi/openapi.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(embedded) != string(shared) {
-		t.Fatal("internal/api/openapi.json and spec/openapi.json differ")
+		t.Fatal("internal/api/openapi.json and spec/openapi/openapi.json differ")
 	}
 
 	n, _ := newTestNode(t, 0)
@@ -162,7 +162,7 @@ func TestServedDocumentMatchesSpec(t *testing.T) {
 		t.Fatalf("Content-Type = %q", got)
 	}
 	if recorder.Body.String() != string(shared) {
-		t.Fatal("served document differs from spec/openapi.json")
+		t.Fatal("served document differs from spec/openapi/openapi.json")
 	}
 }
 
