@@ -13,19 +13,21 @@ import (
 // knownArneMetrics is the scrape surface the node actually registers. An alert
 // or panel that names anything else is a typo, not a future metric.
 var knownArneMetrics = map[string]bool{
-	"arne_consensus_height":                    true,
-	"arne_consensus_last_block_time_seconds":   true,
-	"arne_mempool_transactions":                true,
-	"arne_mempool_rejected_total":              true,
-	"arne_p2p_peers":                           true,
-	"arne_storage_retained_blocks":             true,
-	"arne_api_requests_total":                  true,
-	"arne_api_request_duration_seconds":        true,
-	"arne_api_request_duration_seconds_bucket": true,
-	"arne_clock_skew_seconds":                  true,
-	"arne_clock_sync_degraded":                 true,
-	"arne_clock_warn_seconds":                  true,
-	"arne_clock_unsafe_seconds":                true,
+	"arne_consensus_height":                          true,
+	"arne_consensus_last_block_time_seconds":         true,
+	"arne_mempool_transactions":                      true,
+	"arne_mempool_rejected_total":                    true,
+	"arne_p2p_peers":                                 true,
+	"arne_storage_retained_blocks":                   true,
+	"arne_storage_operation_duration_seconds":        true,
+	"arne_storage_operation_duration_seconds_bucket": true,
+	"arne_api_requests_total":                        true,
+	"arne_api_request_duration_seconds":              true,
+	"arne_api_request_duration_seconds_bucket":       true,
+	"arne_clock_skew_seconds":                        true,
+	"arne_clock_sync_degraded":                       true,
+	"arne_clock_warn_seconds":                        true,
+	"arne_clock_unsafe_seconds":                      true,
 }
 
 var arneMetric = regexp.MustCompile(`arne_[a-z0-9_]+`)

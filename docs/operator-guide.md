@@ -379,6 +379,8 @@ of assuming it:
   - `arne_mempool_rejected_total{reason}` for transactions refused before the
     mempool, labelled with the stable error code (`INVALID_SCHEMA`,
     `INSUFFICIENT_FUNDS`, `MEMPOOL_CONFLICT`, `MEMPOOL_FULL`, and so on);
+  - `arne_storage_operation_duration_seconds{op}` for store latency by
+    operation (`save_commit`, `block`, `load_state`, `prune`, and so on);
   - `arne_api_requests_total{method,route,status}` and
     `arne_api_request_duration_seconds{method,route}` using route templates
     (`/v1/accounts/:address`), never raw addresses;

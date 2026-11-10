@@ -36,6 +36,7 @@ type Registry struct {
 	requests   *prometheus.CounterVec
 	duration   *prometheus.HistogramVec
 	rejections *prometheus.CounterVec
+	storage    *prometheus.HistogramVec
 }
 
 // New builds a registry with Go runtime, process, and node metrics.
@@ -60,8 +61,13 @@ func New(opts Options) *Registry {
 			Name: "arne_mempool_rejected_total",
 			Help: "Transactions rejected before entering the mempool, by stable reason code.",
 		}, []string{"reason"}),
+		storage: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Name:    "arne_storage_operation_duration_seconds",
+			Help:    "Storage operation latency by operation name.",
+			Buckets: prometheus.DefBuckets,
+		}, []string{"op"}),
 	}
-	reg.MustRegister(r.requests, r.duration, r.rejections)
+	reg.MustRegister(r.requests, r.duration, r.rejections, r.storage)
 
 	if opts.Height != nil {
 		reg.MustRegister(prometheus.NewGaugeFunc(prometheus.GaugeOpts{
@@ -161,4 +167,12 @@ func (r *Registry) Rejected(reason string) {
 		reason = "REJECTED"
 	}
 	r.rejections.WithLabelValues(reason).Inc()
+}
+
+// ObserveStorage records one storage operation's latency.
+func (r *Registry) ObserveStorage(op string, d time.Duration) {
+	if op == "" {
+		op = "unknown"
+	}
+	r.storage.WithLabelValues(op).Observe(d.Seconds())
 }
