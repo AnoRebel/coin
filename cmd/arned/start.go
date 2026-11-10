@@ -188,11 +188,12 @@ func startCmd() *cobra.Command {
 					return err
 				}
 			}
+			timed := storage.NewTimed(store)
 			n, err := node.New(node.Config{
 				Network: appGenesis.Network, Chain: appGenesis.Chain, Params: appGenesis.Params,
 				Faucet: faucet, FaucetAmount: 10_000_000_000, Devnet: devnet,
 				KeepBlocks: keepBlocks, Webhooks: webhookURLs, WebhookSeed: seed,
-			}, appGenesis, store)
+			}, appGenesis, timed)
 			if err != nil {
 				return err
 			}
@@ -306,6 +307,7 @@ func startCmd() *cobra.Command {
 				}
 				apiCfg.Metrics = metrics.New(opts)
 				n.SetRejectReporter(apiCfg.Metrics.Rejected)
+				timed.Observer = apiCfg.Metrics
 			}
 			if err := apiCfg.Validate(); err != nil {
 				return err
