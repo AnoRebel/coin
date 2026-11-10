@@ -149,3 +149,14 @@ def test_sdk_assets_match_ledger_surface() -> None:
         types.TX_CREATE_SUB, types.TX_CHARGE_SUB, types.TX_CANCEL_SUB,
     }
     assert ledger.default_params().max_memo_bytes > 0
+
+
+def test_sdk_channel_messages(sdk) -> None:
+    _, client = sdk
+    first = client.publish_message("team", {"sender": "alice", "client_id": "c1", "text": "hi"})
+    assert first["duplicate"] is False and first["message"]["seq"] == 1
+    retry = client.publish_message("team", {"sender": "alice", "client_id": "c1", "text": "hi"})
+    assert retry["duplicate"] is True
+    page = client.messages("team", after=0, limit=10)
+    assert [item["text"] for item in page["items"]] == ["hi"]
+    assert page["next_cursor"] == 1

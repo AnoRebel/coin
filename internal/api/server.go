@@ -112,11 +112,13 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.GET("/v1/events", s.events)
 	e.GET("/v1/webhooks/key", s.webhookKey)
 	e.GET("/v1/proofs/*", s.keyProof)
+	e.GET("/v1/channels/:channel/messages", s.listMessages, s.workspaceAction(workspace.ActionChannelRead))
 
 	e.POST("/v1/transactions", s.submitTx, s.require("write"), s.workspaceAction(workspace.ActionPaymentWrite))
 	e.POST("/v1/transactions/simulate", s.simulateTx, s.workspaceAction(workspace.ActionPaymentRead))
 	e.POST("/v1/blocks/produce", s.produceBlock, s.require("admin"), s.idempotent)
 	e.POST("/v1/faucet", s.faucet, s.require("write"), s.idempotent)
+	e.POST("/v1/channels/:channel/messages", s.publishMessage, s.require("write"), s.workspaceAction(workspace.ActionChannelWrite), s.idempotent)
 	e.PUT("/v1/admin/log-level", s.setLogLevel, s.require("admin"))
 	e.GET("/v1/workspace", s.getWorkspace)
 	e.GET("/v1/workspace/members", s.listWorkspaceMembers, s.workspaceAction(workspace.ActionMemberRead))

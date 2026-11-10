@@ -10,6 +10,7 @@ import json
 import time
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -126,6 +127,24 @@ class Client:
         if cursor:
             params["cursor"] = cursor
         return self._request("GET", "/v1/blocks", params=params or None)
+
+    def publish_message(self, channel: str, message: dict[str, Any]) -> dict[str, Any]:
+        body = dict(message)
+        body["channel"] = channel
+        return self._request(
+            "POST", f"/v1/channels/{quote(channel, safe='')}/messages",
+            content=json.dumps(body).encode(), content_type="application/json",
+        )
+
+    def messages(self, channel: str, after: int = 0, limit: int = 0) -> dict[str, Any]:
+        params: dict[str, Any] = {}
+        if after:
+            params["after"] = after
+        if limit:
+            params["limit"] = limit
+        return self._request(
+            "GET", f"/v1/channels/{quote(channel, safe='')}/messages", params=params or None,
+        )
 
     def submit_raw(self, raw: bytes) -> str:
         body = self._request("POST", "/v1/transactions", content=raw, content_type="application/cbor")

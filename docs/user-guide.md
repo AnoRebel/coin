@@ -525,9 +525,24 @@ Full error table: [api-reference.md](api-reference.md#error-codes).
 
 ## 14. Team channels (developer preview)
 
-Team channels are not yet available from the `arned` CLI or the REST API. The
-message log exists as `internal/channel` in Go and `arne.channel` in Python for
-embedding and testing.
+Team channels are available from the REST API, the `arned channel` CLI, and
+both SDKs. The node always creates an in-memory message log; `--channel-retention`
+sets the default retention window (24 hours unless overridden).
+
+```sh
+arned channel publish --channel team --client-id invoice-42 --sender alice \
+  --text "invoice sent"
+arned channel read --channel team --after 0 --limit 50
+```
+
+`POST /v1/channels/{channel}/messages` takes `client_id` plus any of `kind`,
+`text`, `payment`, `notice`, `file`, and `ciphertext`. When a workspace is
+configured the sender is the authenticated member and a conflicting `sender`
+is `403 FORBIDDEN`. Without a workspace, `sender` is required. A duplicate
+`client_id` with identical content returns the stored message with
+`"duplicate": true`; different content is `409 CONFLICT`.
+`GET /v1/channels/{channel}/messages?after=<seq>&limit=<n>` pages forward and
+returns `next_cursor`.
 
 What the log guarantees today:
 
