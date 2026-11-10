@@ -868,7 +868,10 @@ an external IAM system.
 ## Team channels and messages
 
 `internal/channel` (mirrored by `python/arne/channel.py`) is the channel message
-log. It is a library: the node does not yet expose channel routes or a CLI.
+log. The node exposes it as `GET`/`POST /v1/channels/{channel}/messages`, the
+`arned channel publish|read` commands, and `PublishMessage`/`Messages` in the Go
+SDK and `publish_message`/`messages` in the Python SDK. The store is created by
+`arned start`; `--channel-retention` controls the default window.
 
 ```go
 store, err := channel.New(channel.Config{Retention: 30 * 24 * time.Hour})

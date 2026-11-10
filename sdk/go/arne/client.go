@@ -17,20 +17,23 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anorebel/coin/internal/channel"
 	"github.com/anorebel/coin/internal/ledger"
 	"github.com/anorebel/coin/internal/protocol"
 )
 
 // Consensus types, re-exported for callers that build transactions locally.
 type (
-	Tx           = protocol.Tx
-	KeyPair      = protocol.KeyPair
-	Asset        = protocol.Asset
-	Receipt      = ledger.Receipt
-	Escrow       = protocol.Escrow
-	Intent       = protocol.Intent
-	Subscription = protocol.Subscription
-	Transfer     = protocol.Transfer
+	Tx             = protocol.Tx
+	KeyPair        = protocol.KeyPair
+	Asset          = protocol.Asset
+	Receipt        = ledger.Receipt
+	Escrow         = protocol.Escrow
+	Intent         = protocol.Intent
+	Subscription   = protocol.Subscription
+	Transfer       = protocol.Transfer
+	ChannelMessage = channel.Message
+	ChannelFile    = channel.FilePointer
 )
 
 // AllowanceInfo mirrors GET /v1/allowances/{owner}/{spender}/{asset}.
@@ -74,6 +77,19 @@ type Block struct {
 type BlockPage struct {
 	Items      []Block `json:"items"`
 	NextCursor uint64  `json:"next_cursor"`
+}
+
+// ChannelPage is one page of channel messages.
+type ChannelPage struct {
+	Items      []ChannelMessage `json:"items"`
+	NextCursor uint64           `json:"next_cursor"`
+}
+
+// ChannelPublishResult reports the stored message and whether this was a
+// duplicate retry of the same client ID.
+type ChannelPublishResult struct {
+	Message   ChannelMessage `json:"message"`
+	Duplicate bool           `json:"duplicate"`
 }
 
 var (
@@ -297,6 +313,37 @@ func (c *Client) Blocks(ctx context.Context, limit, cursor uint64) (BlockPage, e
 	}
 	var out BlockPage
 	path := "/v1/blocks"
+	if encoded := query.Encode(); encoded != "" {
+		path += "?" + encoded
+	}
+	err := c.do(ctx, http.MethodGet, path, nil, "", &out)
+	return out, err
+}
+
+// PublishMessage appends one channel message and returns the stored form.
+func (c *Client) PublishMessage(ctx context.Context, channelName string, m ChannelMessage) (ChannelPublishResult, error) {
+	m.Channel = channelName
+	body, err := json.Marshal(m)
+	if err != nil {
+		return ChannelPublishResult{}, err
+	}
+	var out ChannelPublishResult
+	err = c.do(ctx, http.MethodPost, "/v1/channels/"+url.PathEscape(channelName)+"/messages", body, "application/json", &out)
+	return out, err
+}
+
+// Messages pages a channel after an exclusive sequence cursor. Limit zero uses
+// the server default.
+func (c *Client) Messages(ctx context.Context, channelName string, after uint64, limit int) (ChannelPage, error) {
+	query := url.Values{}
+	if after > 0 {
+		query.Set("after", strconv.FormatUint(after, 10))
+	}
+	if limit > 0 {
+		query.Set("limit", strconv.Itoa(limit))
+	}
+	var out ChannelPage
+	path := "/v1/channels/" + url.PathEscape(channelName) + "/messages"
 	if encoded := query.Encode(); encoded != "" {
 		path += "?" + encoded
 	}

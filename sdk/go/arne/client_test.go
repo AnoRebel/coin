@@ -36,6 +36,23 @@ func server(t *testing.T) *httptest.Server {
 	mux.HandleFunc("/rpc", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": 1, "result": 7})
 	})
+	mux.HandleFunc("/v1/channels/team/messages", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			var m arne.ChannelMessage
+			if err := json.NewDecoder(r.Body).Decode(&m); err != nil || m.Channel != "team" || m.Text != "hello" {
+				http.Error(w, "{}", 400)
+				return
+			}
+			m.ID, m.Seq, m.Time = "m1", 1, 1700000000
+			json.NewEncoder(w).Encode(arne.ChannelPublishResult{Message: m})
+			return
+		}
+		if r.URL.Query().Get("after") != "1" {
+			http.Error(w, "{}", 400)
+			return
+		}
+		json.NewEncoder(w).Encode(arne.ChannelPage{Items: []arne.ChannelMessage{{ID: "m2", Seq: 2, Text: "next"}}, NextCursor: 2})
+	})
 	mux.HandleFunc("/v1/faucet", func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"code":"UNAUTHORIZED","message":"faucet is only available on devnet"}}`, 403)
 	})
@@ -66,6 +83,17 @@ func TestClientReadsAndWrites(t *testing.T) {
 	}
 	if _, err := client.Faucet(ctx, "arce-devnet1x"); err == nil || !strings.Contains(err.Error(), "UNAUTHORIZED") {
 		t.Fatalf("faucet error: %v", err)
+	}
+
+	published, err := client.PublishMessage(ctx, "team", arne.ChannelMessage{
+		Sender: "alice", ClientID: "c1", Text: "hello",
+	})
+	if err != nil || published.Message.Seq != 1 || published.Message.Channel != "team" {
+		t.Fatalf("publish: %+v %v", published, err)
+	}
+	page, err := client.Messages(ctx, "team", 1, 10)
+	if err != nil || len(page.Items) != 1 || page.NextCursor != 2 {
+		t.Fatalf("messages: %+v %v", page, err)
 	}
 }
 

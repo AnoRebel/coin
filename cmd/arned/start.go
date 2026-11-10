@@ -25,6 +25,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/anorebel/coin/internal/api"
+	"github.com/anorebel/coin/internal/channel"
 	"github.com/anorebel/coin/internal/consensus"
 	"github.com/anorebel/coin/internal/ledger"
 	"github.com/anorebel/coin/internal/logging"
@@ -39,38 +40,39 @@ import (
 
 func startCmd() *cobra.Command {
 	var (
-		home            string
-		network         string
-		profilePath     string
-		mnemonic        string
-		apiAddr         string
-		rpcAddr         string
-		p2pAddr         string
-		dataDir         string
-		interval        time.Duration
-		ephemeral       bool
-		apiKeySpecs     []string
-		allowedOrigins  []string
-		rateLimit       int
-		workspacePath   string
-		auditGrantsPath string
-		keepBlocks      uint64
-		webhookURLs     []string
-		webhookKey      string
-		indexerURL      string
-		p2pAllowlist    []string
-		p2pAdvertise    string
-		p2pOutboundOnly bool
-		p2pRelay        []string
-		p2pAnchor       []string
-		pprof           bool
-		logLevel        string
-		telemetry       string
-		timeSource      string
-		clockWarn       time.Duration
-		clockUnsafe     time.Duration
-		clockInterval   time.Duration
-		auth            authOptions
+		home             string
+		network          string
+		profilePath      string
+		mnemonic         string
+		apiAddr          string
+		rpcAddr          string
+		p2pAddr          string
+		dataDir          string
+		interval         time.Duration
+		ephemeral        bool
+		apiKeySpecs      []string
+		allowedOrigins   []string
+		rateLimit        int
+		workspacePath    string
+		auditGrantsPath  string
+		keepBlocks       uint64
+		webhookURLs      []string
+		webhookKey       string
+		indexerURL       string
+		p2pAllowlist     []string
+		p2pAdvertise     string
+		p2pOutboundOnly  bool
+		p2pRelay         []string
+		p2pAnchor        []string
+		pprof            bool
+		logLevel         string
+		telemetry        string
+		timeSource       string
+		clockWarn        time.Duration
+		clockUnsafe      time.Duration
+		clockInterval    time.Duration
+		channelRetention time.Duration
+		auth             authOptions
 	)
 	cmd := &cobra.Command{
 		Use:   "start",
@@ -277,10 +279,14 @@ func startCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			messages, err := channel.New(channel.Config{Retention: channelRetention})
+			if err != nil {
+				return err
+			}
 			apiCfg := api.Config{
 				Devnet: devnet, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
-				PProf: pprof, Log: appLog,
+				PProf: pprof, Log: appLog, Messages: messages,
 			}
 			enabled, err := telemetryEnabled(class, telemetry)
 			if err != nil {
@@ -363,6 +369,7 @@ func startCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&clockWarn, "clock-warn", 500*time.Millisecond, "clock skew that logs a warning")
 	cmd.Flags().DurationVar(&clockUnsafe, "clock-unsafe", 2*time.Second, "clock skew that stops validator signing")
 	cmd.Flags().DurationVar(&clockInterval, "clock-interval", 30*time.Second, "clock-skew sample interval")
+	cmd.Flags().DurationVar(&channelRetention, "channel-retention", 24*time.Hour, "keep channel messages for this long")
 	auth.register(cmd)
 	return cmd
 }

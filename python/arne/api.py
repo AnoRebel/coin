@@ -21,6 +21,7 @@ from fastapi import FastAPI, Header, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from . import access, cbor, ledger, types
+from . import channel as messaging
 from . import workspace as ws
 from .node import Node
 
@@ -78,6 +79,7 @@ class ApiConfig:
     devnet: bool = False
     workspace: ws.Workspace | None = None
     audit_grants: access.Registry | None = None
+    channels: messaging.Store | None = None
 
 
 def error_response(status: int, code: str, message: str) -> JSONResponse:
@@ -171,6 +173,7 @@ class RateLimiter:
 def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
     config = config or ApiConfig()
     limiter = RateLimiter(config.rate_limit) if config.rate_limit > 0 else None
+    channels = config.channels or messaging.Store(retention=24 * 3600)
     # shortcut: process-local cache; persist before multi-instance API deployment.
     submissions: dict[bytes, tuple[bytes, str, float]] = {}
     submissions_lock = threading.Lock()
@@ -638,6 +641,108 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
                 node.unsubscribe(queue)
 
         return StreamingResponse(generate(), media_type="text/event-stream")
+
+    # --- channels ---
+
+    def message_view(message: messaging.Message) -> dict[str, Any]:
+        view: dict[str, Any] = {
+            "id": message.id, "channel": message.channel, "sender": message.sender,
+            "client_id": message.client_id, "seq": message.seq, "time": message.time,
+            "kind": message.kind,
+        }
+        if message.text:
+            view["text"] = message.text
+        if message.payment:
+            view["payment"] = message.payment
+        if message.notice:
+            view["notice"] = message.notice
+        if message.file is not None:
+            view["file"] = {
+                "hash": message.file.hash, "pointer": message.file.pointer,
+                "size": message.file.size, "name": message.file.name,
+            }
+        if message.system:
+            view["system"] = True
+        if message.ciphertext:
+            view["ciphertext"] = base64.b64encode(message.ciphertext).decode()
+        return view
+
+    def channel_error(exc: messaging.ChannelError) -> ApiError:
+        status, code = {
+            "conflict": (409, "CONFLICT"),
+            "cursor_expired": (410, "CURSOR_EXPIRED"),
+            "invalid": (400, "INVALID_ARGUMENT"),
+            "retention": (400, "INVALID_ARGUMENT"),
+        }.get(exc.code, (400, "INVALID_ARGUMENT"))
+        return ApiError(status, code, str(exc))
+
+    @app.get("/v1/channels/{channel}/messages")
+    def list_messages(
+        channel: str, request: Request, after: int = 0, limit: int = messaging.DEFAULT_LIMIT,
+    ) -> dict[str, Any]:
+        require_ws(request, ws.CHANNEL_READ)
+        channels.prune()
+        try:
+            page = channels.read(channel, after, limit)
+        except messaging.ChannelError as exc:
+            raise channel_error(exc) from exc
+        body: dict[str, Any] = {"items": [message_view(message) for message in page]}
+        if page:
+            body["next_cursor"] = page[-1].seq
+        return body
+
+    @app.post("/v1/channels/{channel}/messages")
+    async def publish_message(channel: str, request: Request) -> dict[str, Any]:
+        rate_check(request)
+        require("write")(request)
+        actor = require_ws(request, ws.CHANNEL_WRITE)
+        try:
+            payload = json.loads(await _read_body(request))
+        except json.JSONDecodeError as exc:
+            raise ApiError(400, "INVALID_ARGUMENT", "invalid message body") from exc
+        if not isinstance(payload, dict):
+            raise ApiError(400, "INVALID_ARGUMENT", "invalid message body")
+        claimed = payload.get("sender") or ""
+        if actor is not None:
+            if claimed and claimed != actor:
+                raise ApiError(403, "FORBIDDEN", "sender must match the authenticated principal")
+            sender = actor
+        else:
+            sender = claimed
+        if not sender:
+            raise ApiError(400, "INVALID_ARGUMENT", "sender is required when no workspace is configured")
+        ciphertext = b""
+        if raw := payload.get("ciphertext"):
+            try:
+                ciphertext = base64.b64decode(raw, validate=True)
+            except (ValueError, binascii.Error) as exc:
+                raise ApiError(400, "INVALID_ARGUMENT", "ciphertext must be base64") from exc
+        file = payload.get("file")
+        pointer = None
+        if isinstance(file, dict):
+            try:
+                pointer = messaging.FilePointer(
+                    hash=str(file.get("hash") or ""), pointer=str(file.get("pointer") or ""),
+                    size=int(file.get("size") or 0), name=str(file.get("name") or ""),
+                )
+            except (TypeError, ValueError) as exc:
+                raise ApiError(400, "INVALID_ARGUMENT", "invalid file pointer") from exc
+        elif file is not None:
+            raise ApiError(400, "INVALID_ARGUMENT", "invalid file pointer")
+        message = messaging.Message(
+            channel=channel, sender=sender, client_id=str(payload.get("client_id") or ""),
+            text=str(payload.get("text") or ""), payment=str(payload.get("payment") or ""),
+            notice=str(payload.get("notice") or ""), file=pointer,
+            ciphertext=ciphertext, kind=str(payload.get("kind") or ""),
+        )
+        channels.prune()
+        try:
+            stored, duplicate = channels.publish(message)
+        except messaging.ChannelError as exc:
+            raise channel_error(exc) from exc
+        if actor is not None:
+            config.workspace.audit(actor, ws.CHANNEL_WRITE, f"{channel}:{stored.id}", "accepted")
+        return {"message": message_view(stored), "duplicate": duplicate}
 
     # --- writes ---
 

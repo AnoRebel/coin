@@ -47,6 +47,9 @@
     },
     {
       "name": "RPC"
+    },
+    {
+      "name": "Messaging"
     }
   ],
   "paths": {
@@ -2434,6 +2437,175 @@
           }
         }
       }
+    },
+    "/v1/channels/{channel}/messages": {
+      "get": {
+        "tags": [
+          "Messaging"
+        ],
+        "summary": "Read channel messages",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "required": true,
+            "description": "Channel label.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "Exclusive sequence cursor.",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelMessagePage"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Messaging"
+        ],
+        "summary": "Publish a channel message",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "path",
+            "required": true,
+            "description": "Channel label.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "description": "1-128 characters from `[A-Za-z0-9_.:-]`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChannelMessageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Stored, or returned unchanged for a duplicate client ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChannelPublishResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2786,6 +2958,163 @@
             "type": "string"
           }
         }
+      },
+      "ChannelFile": {
+        "type": "object",
+        "properties": {
+          "hash": {
+            "type": "string"
+          },
+          "pointer": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "hash",
+          "pointer"
+        ]
+      },
+      "ChannelMessage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "sender": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "time": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "payment",
+              "notice",
+              "file"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "payment": {
+            "type": "string"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "file": {
+            "$ref": "#/components/schemas/ChannelFile"
+          },
+          "system": {
+            "type": "boolean"
+          },
+          "ciphertext": {
+            "type": "string",
+            "contentEncoding": "base64"
+          }
+        },
+        "required": [
+          "id",
+          "channel",
+          "sender",
+          "client_id",
+          "seq",
+          "time",
+          "kind"
+        ]
+      },
+      "ChannelMessageRequest": {
+        "type": "object",
+        "properties": {
+          "sender": {
+            "type": "string",
+            "description": "Required only when no workspace is configured."
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "payment",
+              "notice",
+              "file"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "payment": {
+            "type": "string"
+          },
+          "notice": {
+            "type": "string"
+          },
+          "file": {
+            "$ref": "#/components/schemas/ChannelFile"
+          },
+          "ciphertext": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "description": "Opaque MLS or application ciphertext; plaintext fields must be empty."
+          }
+        },
+        "required": [
+          "client_id"
+        ]
+      },
+      "ChannelMessagePage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChannelMessage"
+            }
+          },
+          "next_cursor": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "ChannelPublishResult": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/ChannelMessage"
+          },
+          "duplicate": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "message",
+          "duplicate"
+        ]
       }
     },
     "securitySchemes": {

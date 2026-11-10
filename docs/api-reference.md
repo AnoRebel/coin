@@ -286,6 +286,38 @@ Receipt:
 
 Failures add `"code"` and `"error"`.
 
+### Channel messages
+
+| Method | Path | Query | Description |
+| --- | --- | --- | --- |
+| GET | `/v1/channels/{channel}/messages` | `after`, `limit` (default 100, max 500) | Page messages after an exclusive sequence cursor |
+| POST | `/v1/channels/{channel}/messages` | — | Publish one message; accepts `Idempotency-Key` |
+
+`POST` body:
+
+```json
+{"client_id": "invoice-42", "text": "invoice sent"}
+```
+
+`sender` is optional only when no workspace is configured; a workspace member
+publishing under another sender gets `403 FORBIDDEN`. `kind` is `text`,
+`payment`, `notice`, or `file`. `payment` and file `hash` are 64 lowercase hex
+characters, `file` carries `{"hash","pointer","size","name"}`, and
+`ciphertext` is base64 up to 64 KiB and excludes the plaintext fields. A retry
+with the same `client_id` and content returns the stored message with
+`"duplicate": true`; different content is `409 CONFLICT`.
+
+Page:
+
+```json
+{"items": [{"id": "…", "channel": "team", "sender": "alice", "client_id": "invoice-42",
+            "seq": 1, "time": 1793151119, "kind": "text", "text": "invoice sent"}],
+ "next_cursor": 1}
+```
+
+A cursor older than the channel retention window is
+`410 CURSOR_EXPIRED`; restart from `after=0`.
+
 ### Events
 
 `GET /v1/events` streams `text/event-stream`. `stream` selects the feed:
@@ -638,6 +670,6 @@ on every `check_tx`; proposal building keeps the same nonce rule.
 
 ## Not implemented
 
-Idempotency for JSON-RPC writes, WebSocket, message/channel APIs, contract
-APIs, and shielded APIs. They appear in the OpenSpec change, not in this
-server. Streaming is SSE only; there is no WebSocket endpoint.
+Idempotency for JSON-RPC writes, WebSocket, contract APIs, and shielded APIs.
+Channel writes do accept `Idempotency-Key`. Streaming is SSE only; there is no
+WebSocket endpoint.
