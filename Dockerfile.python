@@ -1,6 +1,6 @@
 # Reference Python node (parity implementation).
 FROM python:3.11-slim AS build
-RUN pip install --no-cache-dir uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /uvx /bin/
 WORKDIR /src
 COPY pyproject.toml uv.lock README.md ./
 COPY python ./python
