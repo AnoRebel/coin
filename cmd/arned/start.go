@@ -234,7 +234,22 @@ func startCmd() *cobra.Command {
 				return err
 			}
 			logger := cmtlog.NewTMLogger(cmtlog.NewSyncWriter(os.Stderr))
+			tracer, err := telemetry.Setup(context.Background(), telemetry.Config{
+				ServiceName: "arned", Version: version, Endpoint: otlpEndpoint,
+			})
+			if err != nil {
+				return err
+			}
+			defer func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if err := tracer.Shutdown(ctx); err != nil {
+					fmt.Fprintln(os.Stderr, "telemetry:", err)
+				}
+			}()
 			app := consensus.NewApp(n, appGenesis.Network, appGenesis.Chain, 500)
+			app.Tracer = tracer.Tracer("arne/consensus")
+			timed.Tracer = tracer.Tracer("arne/storage")
 			var signer cmttypes.PrivValidator = pv
 			if clock != nil {
 				signer = &gatedPV{PrivValidator: pv, allowed: clock.AllowsSigning}
@@ -285,19 +300,6 @@ func startCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			tracer, err := telemetry.Setup(context.Background(), telemetry.Config{
-				ServiceName: "arned", Version: version, Endpoint: otlpEndpoint,
-			})
-			if err != nil {
-				return err
-			}
-			defer func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				defer cancel()
-				if err := tracer.Shutdown(ctx); err != nil {
-					fmt.Fprintln(os.Stderr, "telemetry:", err)
-				}
-			}()
 			apiCfg := api.Config{
 				Devnet: devnet, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,

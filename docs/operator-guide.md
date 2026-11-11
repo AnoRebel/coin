@@ -411,8 +411,10 @@ of assuming it:
   Each ABCI call (`info`, `init_chain`, `query`, `check_tx`,
   `prepare_proposal`, `process_proposal`, `finalize_block`, `commit`) records
   an internal span with the height, transaction count, rejection flag, and
-  error status where they apply; those spans are roots because CometBFT does
-  not carry `traceparent`. Point the collector at an authenticated,
+  error status where they apply, and each store operation records a
+  `storage.<op>` span with its operation name and error status. Those spans are
+  roots because CometBFT and the store interface do not carry `traceparent`.
+  Point the collector at an authenticated,
   TLS-terminated endpoint; the node
   sends no credentials of its own. `--otlp-endpoint` applies to the API
   server only; consensus and storage spans are not exported yet.
