@@ -13,7 +13,7 @@ import json
 import sys
 from typing import Any
 
-from . import cbor, contracts, ledger, types
+from . import cbor, contracts, ledger, templates, types
 from . import governance as gov
 
 
@@ -24,6 +24,8 @@ def _check(record: dict[str, Any]) -> dict[str, Any]:
         return _check_governance(record)
     if record.get("kind") == "contracts":
         return _check_contracts(record)
+    if record.get("kind") == "templates":
+        return _check_templates(record)
     data = bytes.fromhex(record["hex"])
     value = cbor.decode(data)
     if record.get("kind") == "tx":
@@ -268,6 +270,59 @@ class _ScriptExecutor(contracts.Executor):
         if program == "burn":
             return contracts.Outcome(gas_used=request.gas)
         raise contracts.ContractError("unknown_program")
+
+
+def _check_templates(record: dict[str, Any]) -> dict[str, Any]:
+    cases = []
+    for case in record["templates"]["cases"]:
+        try:
+            template, creation = templates.new(
+                case["network"],
+                case["kind"],
+                _params_input(case["params"]),
+                case["height"],
+            )
+        except templates.TemplateError as exc:
+            cases.append({"error": exc.code})
+            continue
+        steps = []
+        for raw in case["actions"]:
+            action = templates.Action(raw["name"], raw["actor"], raw["height"])
+            try:
+                steps.append({"effects": template.apply(action).to_dict()})
+            except templates.TemplateError as exc:
+                steps.append({"error": exc.code})
+        cases.append(
+            {
+                "id": template.id,
+                "creation": creation.to_dict(),
+                "steps": steps,
+                "final": _final_state(template),
+            }
+        )
+    return {"cases": cases}
+
+
+def _final_state(template: templates.Template) -> dict[str, Any]:
+    state: dict[str, Any] = {
+        "status": template.status,
+        "locked": template.locked,
+        "charged": template.charged,
+        "rounds": template.rounds,
+    }
+    if template.approvals:
+        state["approvals"] = list(template.approvals)
+    return state
+
+
+def _params_input(data: dict[str, Any]) -> templates.Params:
+    values = dict(data)
+    values["owners"] = tuple(data.get("owners") or ())
+    values["recipients"] = tuple(
+        templates.Recipient(payee=item["payee"], amount=item["amount"])
+        for item in data.get("recipients") or ()
+    )
+    return templates.Params(**values)
 
 
 def _proposal_input(data: dict[str, Any]) -> gov.Proposal:

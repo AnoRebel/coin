@@ -2313,6 +2313,61 @@ contract directly, and state is one blob per contract rather than keyed
 storage. Task 8.5 adds events; the ABI bridge follows with the API and runtime
 wiring.
 
+## Declarative templates
+
+`internal/templates` (mirrored by `python/arne/templates.py`) implements the six
+workflows the spec calls out: `escrow`, `subscription`, `payroll`, `multisig`,
+`invoice`, and `conditional`. A template is created once from typed parameters;
+the parameters and the derived identifier never change afterwards.
+
+The identifier is `template:` plus the first 40 hex characters of
+`SHA-256("arne-template-v1\0" + canonical CBOR({v,network,kind,params}))`. Each
+kind accepts only a fixed parameter subset; a field from another kind is
+rejected with `invalid_params` rather than ignored. `Update` rejects every
+non-empty change with `immutable`.
+
+Locked kinds (`escrow`, `multisig`, `conditional`) move the principal from the
+payer to the template identifier at creation and release it on settlement. The
+other kinds move funds per action.
+
+| Kind | Action | Who | Effects |
+|------|--------|-----|---------|
+| escrow | `release` | payer or arbiter any time; payee at or after `timeout` | pays payee |
+| escrow | `refund` | arbiter any time; payer at or after `timeout` | returns to payer |
+| subscription | `charge` | payee, once per `period` up to `periods` | payer → payee |
+| subscription | `cancel` | payer | stops future charges |
+| payroll | `run` | payer, once per `period` up to `periods` | one transfer per recipient |
+| payroll | `cancel` | payer | stops future rounds |
+| multisig | `approve` / `revoke` | owner | releases to payee at `threshold` |
+| invoice | `pay` | payer at or before `due` | payer → payee |
+| invoice | `cancel` | payee | closes unpaid |
+| invoice | `expire` | anyone after `due` | closes unpaid |
+| conditional | `release` | attestor | pays payee |
+| conditional | `refund` | payer at or after `due` | returns to payer |
+
+Errors are stable strings: `missing_network`, `unknown_template`,
+`invalid_params`, `immutable`, `finished`, `unauthorized`, `limit_exceeded`,
+`duplicate_action`, `not_approved`, `unknown_action`, `expired`. A failed action
+leaves the template unchanged.
+
+`internal/templates/reference.go` is an independent, hand-written lifecycle for
+the same six kinds. The tests replay fixed scenarios against both and require
+identical creation effects, transfers, events, errors, and final state, so a
+rule change cannot silently alter an audited workflow. `templates_test.go` also
+checks parameter validation, identifier scoping by network, fund locking, and
+immutability.
+
+`tests/differential_templates_test.go` generates six lifecycles per seed
+(random actor/action/height sequences plus invalid configurations) and replays
+them through `python/arne/diffcheck.py` (kind `templates`). Both sides must
+return the same identifiers, effects, error codes, and final status. Corrupting
+a Python effect makes the test fail.
+
+`shortcut:` templates are a library. There is no ledger transaction, REST route,
+CLI command, or event index yet. The identifier is derived from the parameters,
+so any caller can reproduce it; wiring the lifecycle into settlement is API and
+ledger work.
+
 ## Contract build attestations
 
 `internal/attest` (mirrored by `python/arne/attest.py`) verifies that a
