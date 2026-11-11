@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import pytest
-
 from arne import templates
 
 ESCROW = templates.Params(

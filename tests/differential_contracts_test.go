@@ -46,16 +46,17 @@ type contractRecord struct {
 
 // contractResult is what one op must return in both languages.
 type contractResult struct {
-	Error          string `json:"error,omitempty"`
-	Hash           string `json:"hash,omitempty"`
-	Address        string `json:"address,omitempty"`
-	CodeHash       string `json:"code_hash,omitempty"`
-	ABIVersion     uint32 `json:"abi_version,omitempty"`
-	StorageVersion uint32 `json:"storage_version,omitempty"`
-	Frozen         bool   `json:"frozen,omitempty"`
-	Output         int64  `json:"output,omitempty"`
-	Gas            uint64 `json:"gas,omitempty"`
-	State          string `json:"state,omitempty"`
+	Error          string            `json:"error,omitempty"`
+	Hash           string            `json:"hash,omitempty"`
+	Address        string            `json:"address,omitempty"`
+	CodeHash       string            `json:"code_hash,omitempty"`
+	ABIVersion     uint32            `json:"abi_version,omitempty"`
+	StorageVersion uint32            `json:"storage_version,omitempty"`
+	Frozen         bool              `json:"frozen,omitempty"`
+	Output         int64             `json:"output,omitempty"`
+	Gas            uint64            `json:"gas,omitempty"`
+	State          string            `json:"state,omitempty"`
+	Events         []contracts.Event `json:"events,omitempty"`
 }
 
 type contractSnapshot struct {
@@ -71,6 +72,7 @@ type contractRun struct {
 	Reject   string                      `json:"reject,omitempty"`
 	Results  []contractResult            `json:"results"`
 	Snapshot map[string]contractSnapshot `json:"snapshot"`
+	Receipts []contracts.Receipt         `json:"receipts,omitempty"`
 }
 
 // scriptExecutor is the deterministic runtime both implementations share. The
@@ -111,6 +113,14 @@ func (scriptExecutor) Execute(r contracts.Request) (contracts.Outcome, error) {
 				Contract: target, Entrypoint: "set", Args: r.Args,
 			}},
 		}, nil
+	case program == "emit":
+		return contracts.Outcome{
+			GasUsed: 7,
+			State:   append(append([]byte(nil), r.State...), 'e'),
+			Events: []contracts.Event{{
+				Name: "changed", Args: []int64{int64(len(r.Args))},
+			}},
+		}, nil
 	case program == "burn":
 		return contracts.Outcome{GasUsed: r.Gas}, nil
 	}
@@ -136,8 +146,17 @@ func TestDifferentialContractParity(t *testing.T) {
 		t.Fatalf("python returned %d results, want %d", len(got), len(expected))
 	}
 	for i := range expected {
-		if !reflect.DeepEqual(got[i], expected[i]) {
-			t.Fatalf("contract case %d diverged\ngo: %+v\npy: %+v", i, expected[i], got[i])
+		// Compare wire form so nil and empty slices match.
+		goJSON, err := json.Marshal(expected[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var normalized contractRun
+		if err := json.Unmarshal(goJSON, &normalized); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got[i], normalized) {
+			t.Fatalf("contract case %d diverged\ngo: %s\npy: %+v", i, goJSON, got[i])
 		}
 	}
 }
@@ -168,13 +187,15 @@ func buildContractCase(seed int64) (differentialRecord, contractRun) {
 		{Name: "forward_write", Args: []string{"i64"}, Mutating: true},
 		{Name: "burn", Mutating: true},
 	}}
-	abi2 := contracts.ABI{Version: 2, Entrypoints: abi1.Entrypoints, Events: []string{"changed"}}
+	abi2 := contracts.ABI{Version: 2, Entrypoints: append(append([]contracts.Entrypoint(nil),
+		abi1.Entrypoints...), contracts.Entrypoint{Name: "emit", Mutating: true}),
+		Events: []string{"changed"}}
 
-	programs := []string{"add", "add-v2", "set", "query", "forward", "forward_write", "burn"}
+	programs := []string{"add", "add-v2", "set", "query", "forward", "forward_write", "burn", "emit"}
 	hashes := map[string]string{}
 	for _, program := range programs {
 		abi := abi1
-		if strings.HasSuffix(program, "-v2") {
+		if strings.HasSuffix(program, "-v2") || program == "emit" {
 			abi = abi2
 		}
 		result := apply(contractOp{
@@ -203,12 +224,13 @@ func buildContractCase(seed int64) (differentialRecord, contractRun) {
 	forwardWriteAddr := instantiate("alice", "forward_write", "forward-write-1", 1, []byte(addAddr))
 	burnAddr := instantiate("alice", "burn", "burn-1", 1, nil)
 	instantiate("bob", "add-v2", "add-v2-1", 2, nil)
+	emitAddr := instantiate("carol", "emit", "emit-1", 2, nil)
 	// Injected instantiate failures: duplicate salt, unknown code, wrong ABI.
 	instantiate("alice", "add", "add-1", 1, nil)
 	apply(contractOp{Op: "instantiate", Actor: "alice", CodeHash: strings.Repeat("0", 64), Salt: "missing", ABIVersion: 1})
 	instantiate("alice", "add", "add-wrong-abi", 2, nil)
 
-	addresses := []string{addAddr, setAddr, queryAddr, forwardAddr, forwardWriteAddr, burnAddr}
+	addresses := []string{addAddr, setAddr, queryAddr, forwardAddr, forwardWriteAddr, burnAddr, emitAddr}
 	// The v2 code was instantiated under a salt this list does not track, so
 	// add it through the result table.
 	for _, result := range run.Results {
@@ -290,6 +312,17 @@ func buildContractCase(seed int64) (differentialRecord, contractRun) {
 		}
 	}
 
+	// Events and receipts: one direct emit and one unknown event on v1 code.
+	apply(contractOp{
+		Op: "execute", Actor: "bob", Address: emitAddr, ABIVersion: 2,
+		Entrypoint: "emit", Gas: 50, Args: []int64{1, 2},
+	})
+	apply(contractOp{
+		Op: "execute", Actor: "bob", Address: addAddr, ABIVersion: 1,
+		Entrypoint: "add", Gas: 50, Args: []int64{3},
+	})
+	run.Receipts = manager.Receipts("", "")
+
 	record.Addresses = addresses
 	for _, address := range addresses {
 		c, ok := manager.Contract(address)
@@ -335,7 +368,7 @@ func applyContractOp(m *contracts.Manager, op contractOp) contractResult {
 		}
 		return contractResult{
 			Output: out.Output, Gas: out.GasUsed,
-			State: hex.EncodeToString(out.State),
+			State: hex.EncodeToString(out.State), Events: out.Events,
 		}
 	case "query":
 		value, err := m.Query(op.Actor, op.Address, op.ABIVersion, op.Entrypoint, op.Args...)

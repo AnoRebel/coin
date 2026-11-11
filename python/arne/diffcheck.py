@@ -147,7 +147,11 @@ def _check_contracts(record: dict[str, Any]) -> dict[str, Any]:
             "storage_version": contract.storage_version,
             "frozen": contract.frozen,
         }
-    return {"results": results, "snapshot": snapshot}
+    result: dict[str, Any] = {"results": results, "snapshot": snapshot}
+    receipts = manager.receipts()
+    if receipts:
+        result["receipts"] = [_receipt_output(receipt) for receipt in receipts]
+    return result
 
 
 def _abi_input(data: dict[str, Any]) -> contracts.ABI:
@@ -208,6 +212,7 @@ def _contract_op(manager: contracts.Manager, op: dict[str, Any]) -> dict[str, An
             "output": outcome.output,
             "gas": outcome.gas_used,
             "state": outcome.state.hex(),
+            **_event_output(outcome.events),
         }
     if kind == "query":
         return {
@@ -259,6 +264,12 @@ class _ScriptExecutor(contracts.Executor):
             return contracts.Outcome(
                 gas_used=5,
                 calls=(contracts.Call(request.state.decode(), "add", tuple(request.args)),),
+            )
+        if program.startswith("emit"):
+            return contracts.Outcome(
+                gas_used=7,
+                state=request.state + b"e",
+                events=(contracts.Event("", "changed", (len(request.args),)),),
             )
         if program == "forward_write":
             target = request.state.decode()
@@ -323,6 +334,34 @@ def _params_input(data: dict[str, Any]) -> templates.Params:
         for item in data.get("recipients") or ()
     )
     return templates.Params(**values)
+
+
+def _event_output(events: tuple[contracts.Event, ...]) -> dict[str, Any]:
+    if not events:
+        return {}
+    return {
+        "events": [
+            {"contract": event.contract, "name": event.name, "args": list(event.args)}
+            for event in events
+        ]
+    }
+
+
+def _receipt_output(receipt: contracts.Receipt) -> dict[str, Any]:
+    item: dict[str, Any] = {
+        "seq": receipt.seq,
+        "contract": receipt.contract,
+        "entrypoint": receipt.entrypoint,
+        "actor": receipt.actor,
+        "output": receipt.output,
+        "gas_used": receipt.gas_used,
+    }
+    if receipt.events:
+        item["events"] = [
+            {"contract": event.contract, "name": event.name, "args": list(event.args)}
+            for event in receipt.events
+        ]
+    return item
 
 
 def _proposal_input(data: dict[str, Any]) -> gov.Proposal:

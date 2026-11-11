@@ -48,6 +48,8 @@ var (
 	ErrReentrant = errors.New("reentrant")
 	// ErrStateLimit means a call returned more state than allowed.
 	ErrStateLimit = errors.New("state_limit")
+	// ErrEvent means the contract emitted an event its ABI does not declare.
+	ErrEvent = errors.New("unknown_event")
 )
 
 const (
@@ -111,6 +113,15 @@ func (a ABI) entry(name string) (Entrypoint, bool) {
 	return Entrypoint{}, false
 }
 
+func (a ABI) hasEvent(name string) bool {
+	for _, e := range a.Events {
+		if e == name {
+			return true
+		}
+	}
+	return false
+}
+
 // queryGas is the fuel given to read-only calls. Queries cannot change state,
 // but they still need a bound on execution.
 const queryGas uint64 = 10_000_000
@@ -155,13 +166,36 @@ type Request struct {
 	State      []byte
 }
 
+// Event is one receipt event emitted by a contract. The manager fills in the
+// emitting contract; executors only set the name and arguments.
+type Event struct {
+	Contract string  `json:"contract"`
+	Name     string  `json:"name"`
+	Args     []int64 `json:"args,omitempty"`
+}
+
 // Outcome is one call's result. State is nil when the contract did not change
-// it. Calls are executed after this frame returns.
+// it. Calls are executed after this frame returns; Events from the whole call
+// tree are collected here.
 type Outcome struct {
 	Output  int64
 	GasUsed uint64
 	State   []byte
 	Calls   []Call
+	Events  []Event
+}
+
+// Receipt is the durable record of one successful top-level call. Events carry
+// the contract that emitted them, so a receipt for a nested call tree names
+// every emitter.
+type Receipt struct {
+	Seq        uint64  `json:"seq"`
+	Contract   string  `json:"contract"`
+	Entrypoint string  `json:"entrypoint"`
+	Actor      string  `json:"actor"`
+	Output     int64   `json:"output"`
+	GasUsed    uint64  `json:"gas_used"`
+	Events     []Event `json:"events,omitempty"`
 }
 
 // Executor runs one entrypoint against the contract's wasm code.
@@ -175,6 +209,10 @@ type Manager struct {
 	Executor  Executor
 	codes     map[string]Code
 	contracts map[string]Contract
+
+	receipts   []Receipt
+	byContract map[string][]Receipt
+	byEvent    map[string][]Receipt
 }
 
 // New creates an empty manager. The network scopes contract addresses.
@@ -182,7 +220,13 @@ func New(network string) (*Manager, error) {
 	if strings.TrimSpace(network) == "" {
 		return nil, ErrNetwork
 	}
-	return &Manager{Network: network, codes: map[string]Code{}, contracts: map[string]Contract{}}, nil
+	return &Manager{
+		Network:    network,
+		codes:      map[string]Code{},
+		contracts:  map[string]Contract{},
+		byContract: map[string][]Receipt{},
+		byEvent:    map[string][]Receipt{},
+	}, nil
 }
 
 // Deploy records code and its ABI. The code hash is the SHA-256 of the wasm.
@@ -259,7 +303,54 @@ func (m *Manager) Execute(actor, address string, abiVersion uint32, entrypoint s
 		c.State = state
 		m.contracts[addr] = c
 	}
+	receipt := Receipt{
+		Seq:        uint64(len(m.receipts) + 1),
+		Contract:   address,
+		Entrypoint: entrypoint,
+		Actor:      actor,
+		Output:     out.Output,
+		GasUsed:    out.GasUsed,
+		Events:     out.Events,
+	}
+	m.record(receipt)
 	return out, nil
+}
+
+// record appends a receipt and updates the contract and event indexes.
+func (m *Manager) record(receipt Receipt) {
+	m.receipts = append(m.receipts, receipt)
+	m.byContract[receipt.Contract] = append(m.byContract[receipt.Contract], receipt)
+	seen := map[string]bool{}
+	for _, event := range receipt.Events {
+		if seen[event.Name] {
+			continue
+		}
+		seen[event.Name] = true
+		m.byEvent[event.Name] = append(m.byEvent[event.Name], receipt)
+	}
+}
+
+// Receipts returns receipts in execution order. An empty contract or event
+// matches anything.
+func (m *Manager) Receipts(contract, event string) []Receipt {
+	switch {
+	case contract != "" && event == "":
+		return append([]Receipt(nil), m.byContract[contract]...)
+	case contract == "" && event != "":
+		return append([]Receipt(nil), m.byEvent[event]...)
+	case contract == "" && event == "":
+		return append([]Receipt(nil), m.receipts...)
+	}
+	var matches []Receipt
+	for _, receipt := range m.byContract[contract] {
+		for _, candidate := range receipt.Events {
+			if candidate.Name == event {
+				matches = append(matches, receipt)
+				break
+			}
+		}
+	}
+	return matches
 }
 
 func (m *Manager) call(sandbox map[string][]byte, active map[string]bool, address string, abiVersion uint32, entrypoint string, gas uint64, args []int64, depth int) (Outcome, error) {
@@ -318,6 +409,14 @@ func (m *Manager) call(sandbox map[string][]byte, active map[string]bool, addres
 	if len(out.State) > MaxStateBytes {
 		return Outcome{}, ErrStateLimit
 	}
+	events := make([]Event, 0, len(out.Events))
+	for _, event := range out.Events {
+		if !code.ABI.hasEvent(event.Name) {
+			return Outcome{}, ErrEvent
+		}
+		event.Contract = address
+		events = append(events, event)
+	}
 	left, total := gas-out.GasUsed, out.GasUsed
 	for _, next := range out.Calls {
 		callee, ok := m.contracts[next.Contract]
@@ -333,6 +432,7 @@ func (m *Manager) call(sandbox map[string][]byte, active map[string]bool, addres
 		}
 		left -= sub.GasUsed
 		total += sub.GasUsed
+		events = append(events, sub.Events...)
 	}
 	if out.State != nil {
 		sandbox[address] = append([]byte(nil), out.State...)
@@ -341,7 +441,7 @@ func (m *Manager) call(sandbox map[string][]byte, active map[string]bool, addres
 	if s, ok := sandbox[address]; ok {
 		final = s
 	}
-	return Outcome{Output: out.Output, GasUsed: total, State: final}, nil
+	return Outcome{Output: out.Output, GasUsed: total, State: final, Events: events}, nil
 }
 
 // Query runs a read-only entrypoint and never commits state.
@@ -377,6 +477,11 @@ func (m *Manager) Query(actor, address string, abiVersion uint32, entrypoint str
 	})
 	if err != nil {
 		return 0, err
+	}
+	for _, event := range out.Events {
+		if !c.ABI.hasEvent(event.Name) {
+			return 0, ErrEvent
+		}
 	}
 	return out.Output, nil
 }

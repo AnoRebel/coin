@@ -32,6 +32,7 @@ ERR_NO_RUNTIME = "no_runtime"
 ERR_DEPTH = "call_depth"
 ERR_REENTRANT = "reentrant"
 ERR_STATE_LIMIT = "state_limit"
+ERR_EVENT = "unknown_event"
 
 QUERY_GAS = 10_000_000
 MAX_DEPTH = 8
@@ -83,6 +84,9 @@ class ABI:
                 return entry
         return None
 
+    def has_event(self, name: str) -> bool:
+        return name in self.events
+
 
 @dataclass(frozen=True)
 class Code:
@@ -124,11 +128,30 @@ class Request:
 
 
 @dataclass(frozen=True)
+class Event:
+    contract: str
+    name: str
+    args: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
 class Outcome:
     output: int = 0
     gas_used: int = 0
     state: bytes | None = None
     calls: tuple[Call, ...] = ()
+    events: tuple[Event, ...] = ()
+
+
+@dataclass(frozen=True)
+class Receipt:
+    seq: int
+    contract: str
+    entrypoint: str
+    actor: str
+    output: int
+    gas_used: int
+    events: tuple[Event, ...] = ()
 
 
 class Executor:
@@ -148,6 +171,9 @@ class Manager:
         self.executor: Executor | None = None
         self._codes: dict[str, Code] = {}
         self._contracts: dict[str, Contract] = {}
+        self._receipts: list[Receipt] = []
+        self._by_contract: dict[str, list[Receipt]] = {}
+        self._by_event: dict[str, list[Receipt]] = {}
 
     def deploy(self, actor: str, wasm: bytes, abi: ABI, authority: str) -> Code:
         if not actor or not wasm:
@@ -212,7 +238,38 @@ class Manager:
         outcome = self._call(sandbox, set(), address, abi_version, entrypoint, gas, args, 0)
         for addr, state in sandbox.items():
             self._contracts[addr].state = state
+        self._record(
+            Receipt(
+                seq=len(self._receipts) + 1,
+                contract=address,
+                entrypoint=entrypoint,
+                actor=actor,
+                output=outcome.output,
+                gas_used=outcome.gas_used,
+                events=outcome.events,
+            )
+        )
         return outcome
+
+    def _record(self, receipt: Receipt) -> None:
+        self._receipts.append(receipt)
+        self._by_contract.setdefault(receipt.contract, []).append(receipt)
+        for name in {event.name for event in receipt.events}:
+            self._by_event.setdefault(name, []).append(receipt)
+
+    def receipts(self, contract: str = "", event: str = "") -> list[Receipt]:
+        """Receipts in execution order; an empty filter matches anything."""
+        if contract and not event:
+            return list(self._by_contract.get(contract, ()))
+        if not contract and event:
+            return list(self._by_event.get(event, ()))
+        if not contract and not event:
+            return list(self._receipts)
+        return [
+            receipt
+            for receipt in self._by_contract.get(contract, ())
+            if any(e.name == event for e in receipt.events)
+        ]
 
     def _call(
         self,
@@ -264,6 +321,11 @@ class Manager:
                 raise ContractError(ERR_GAS)
             if outcome.state is not None and len(outcome.state) > MAX_STATE_BYTES:
                 raise ContractError(ERR_STATE_LIMIT)
+            events: list[Event] = []
+            for event in outcome.events:
+                if not contract.abi.has_event(event.name):
+                    raise ContractError(ERR_EVENT)
+                events.append(Event(address, event.name, tuple(event.args)))
             left = gas - outcome.gas_used
             total = outcome.gas_used
             for call in outcome.calls:
@@ -284,12 +346,14 @@ class Manager:
                     raise ContractError(ERR_GAS)
                 left -= sub.gas_used
                 total += sub.gas_used
+                events.extend(sub.events)
             if outcome.state is not None:
                 sandbox[address] = bytes(outcome.state)
             return Outcome(
                 output=outcome.output,
                 gas_used=total,
                 state=sandbox.get(address, state),
+                events=tuple(events),
             )
         finally:
             if entry.mutating:
@@ -316,7 +380,7 @@ class Manager:
         code = self._codes.get(contract.code_hash)
         if code is None:
             raise ContractError(ERR_CODE)
-        return self.executor.execute(
+        outcome = self.executor.execute(
             Request(
                 wasm=code.wasm,
                 contract=address,
@@ -325,7 +389,11 @@ class Manager:
                 args=args,
                 state=bytes(contract.state),
             )
-        ).output
+        )
+        for event in outcome.events:
+            if not contract.abi.has_event(event.name):
+                raise ContractError(ERR_EVENT)
+        return outcome.output
 
     def migrate(
         self,

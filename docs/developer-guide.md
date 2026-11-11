@@ -2259,8 +2259,8 @@ for four inputs. The Go (tagged) and Python suites read the same file, so a
 runtime drift fails one of them. `spec/wasm/trap.wasm` covers the trap path.
 
 `shortcut:` the runtime is not wired to the node. `internal/contracts` manages
-the lifecycle and delegates execution to an `Executor`; a production adapter,
-ledger transactions, and events arrive with tasks 8.2 and 8.5.
+the lifecycle and delegates execution to an `Executor`; a production adapter
+and ledger transactions arrive with the API work.
 
 ## Contract lifecycle
 
@@ -2306,12 +2306,44 @@ untouched, addresses stay well formed, state never exceeds the cap, and frozen
 contracts reject execution while remaining queryable; it runs nightly through
 `.github/workflows/fuzz.yml`.
 
-`shortcut:` the lifecycle is a library. There are no ledger transactions, REST
-routes, CLI commands, or event index yet. The executor protocol models state and
-nested calls; wasm modules still cannot import host functions or address another
-contract directly, and state is one blob per contract rather than keyed
-storage. Task 8.5 adds events; the ABI bridge follows with the API and runtime
-wiring.
+### Events and receipts
+
+An `Outcome` may carry `Events`. Each event has a `contract`, a `name`, and
+`i64` arguments. The name must appear in the executing contract's
+`ABI.Events`; an undeclared event rejects the whole call with `unknown_event`
+and commits nothing. Nested calls contribute their events to the outer outcome,
+and every event records the contract that emitted it, so one receipt can name
+several emitters.
+
+A successful top-level `Execute` appends a `Receipt`:
+
+```json
+{
+  "seq": 7,
+  "contract": "contract:efee...",
+  "entrypoint": "emit",
+  "actor": "bob",
+  "output": 0,
+  "gas_used": 7,
+  "events": [{"contract": "contract:efee...", "name": "changed", "args": [2]}]
+}
+```
+
+`Manager.Receipts(contract, event)` returns receipts in execution order. An
+empty contract or event matches anything; both filters intersect, and an event
+name indexes a receipt once even when it emits that event several times. Queries
+reject undeclared events and never record a receipt.
+
+`tests/differential_contracts_test.go` now includes an event-emitting program
+and compares emitted events, receipts, and their indexes with the Python
+implementation.
+
+`shortcut:` the lifecycle is a library. Receipts and their indexes live in
+memory, and there are no ledger transactions, REST routes, or CLI commands yet.
+The executor protocol models state and nested calls; wasm modules still cannot
+import host functions or address another contract directly, and state is one
+blob per contract rather than keyed storage. The ABI bridge follows with the API
+and runtime wiring.
 
 ## Declarative templates
 
