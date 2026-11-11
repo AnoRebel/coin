@@ -9,6 +9,8 @@ import (
 	"time"
 
 	abci "github.com/cometbft/cometbft/abci/types"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/anorebel/coin/internal/node"
 	"github.com/anorebel/coin/internal/protocol"
@@ -152,5 +154,52 @@ func TestInitChainRejectsWrongChain(t *testing.T) {
 	}
 	if _, err := app.InitChain(context.Background(), &abci.InitChainRequest{ChainId: "arne-devnet-1"}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestABCISpans checks that every ABCI call the node handles emits a span and
+// that rejections and paths are visible on it.
+func TestABCISpans(t *testing.T) {
+	app, _ := newApp(t)
+	recorder := tracetest.NewSpanRecorder()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(recorder))
+	app.Tracer = provider.Tracer("test")
+	ctx := context.Background()
+
+	if _, err := app.Info(ctx, &abci.InfoRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.CheckTx(ctx, &abci.CheckTxRequest{Tx: []byte("not a transaction")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Query(ctx, &abci.QueryRequest{Path: "/status"}); err != nil {
+		t.Fatal(err)
+	}
+
+	spans := recorder.Ended()
+	want := []string{"abci.info", "abci.check_tx", "abci.query"}
+	if len(spans) != len(want) {
+		t.Fatalf("recorded %d spans, want %d", len(spans), len(want))
+	}
+	for i, span := range spans {
+		if span.Name() != want[i] {
+			t.Fatalf("span %d = %q, want %q", i, span.Name(), want[i])
+		}
+	}
+	attrs := map[string]string{}
+	for _, attr := range spans[2].Attributes() {
+		attrs[string(attr.Key)] = attr.Value.Emit()
+	}
+	if attrs["abci.query.path"] != "/status" {
+		t.Fatalf("query path attribute = %q", attrs["abci.query.path"])
+	}
+	rejected := false
+	for _, attr := range spans[1].Attributes() {
+		if string(attr.Key) == "abci.rejected" && attr.Value.AsBool() {
+			rejected = true
+		}
+	}
+	if !rejected {
+		t.Fatal("rejected transaction span does not carry abci.rejected=true")
 	}
 }

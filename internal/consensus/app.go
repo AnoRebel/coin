@@ -10,8 +10,12 @@ import (
 	"fmt"
 
 	abci "github.com/cometbft/cometbft/abci/types"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	oteltrace "go.opentelemetry.io/otel/trace"
 
 	"github.com/anorebel/coin/internal/node"
+	"github.com/anorebel/coin/internal/telemetry"
 )
 
 // App is the ABCI application. It is safe for concurrent use; the node holds
@@ -22,6 +26,8 @@ type App struct {
 	network string
 	chain   string
 	maxTxs  int
+	// Tracer records one span per ABCI call. Never nil after NewApp.
+	Tracer oteltrace.Tracer
 }
 
 // NewApp wraps a node. maxTxs bounds a proposal; zero uses the node default.
@@ -29,12 +35,25 @@ func NewApp(n *node.Node, network, chain string, maxTxs int) *App {
 	if maxTxs <= 0 {
 		maxTxs = 500
 	}
-	return &App{BaseApplication: abci.NewBaseApplication(), node: n, network: network, chain: chain, maxTxs: maxTxs}
+	return &App{
+		BaseApplication: abci.NewBaseApplication(), node: n,
+		network: network, chain: chain, maxTxs: maxTxs,
+		Tracer: telemetry.Default().Tracer("arne/consensus"),
+	}
+}
+
+func (a *App) start(ctx context.Context, name string, attrs ...attribute.KeyValue) (context.Context, oteltrace.Span) {
+	return a.Tracer.Start(ctx, name,
+		oteltrace.WithSpanKind(oteltrace.SpanKindInternal),
+		oteltrace.WithAttributes(attrs...))
 }
 
 // Info reports the last committed height and app hash.
-func (a *App) Info(context.Context, *abci.InfoRequest) (*abci.InfoResponse, error) {
+func (a *App) Info(ctx context.Context, _ *abci.InfoRequest) (*abci.InfoResponse, error) {
+	_, span := a.start(ctx, "abci.info")
+	defer span.End()
 	st := a.node.Status()
+	span.SetAttributes(attribute.Int64("abci.height", int64(st.Height)))
 	return &abci.InfoResponse{
 		Data:             "arne/1",
 		Version:          "0.1.0",
@@ -46,16 +65,23 @@ func (a *App) Info(context.Context, *abci.InfoRequest) (*abci.InfoResponse, erro
 
 // InitChain is called once for a fresh chain. The node already built genesis
 // state from the same file, so there is nothing to do.
-func (a *App) InitChain(_ context.Context, req *abci.InitChainRequest) (*abci.InitChainResponse, error) {
+func (a *App) InitChain(ctx context.Context, req *abci.InitChainRequest) (*abci.InitChainResponse, error) {
+	_, span := a.start(ctx, "abci.init_chain")
+	defer span.End()
 	if a.chain != "" && req.ChainId != "" && req.ChainId != a.chain {
-		return nil, fmt.Errorf("genesis chain %q does not match node chain %q", req.ChainId, a.chain)
+		err := fmt.Errorf("genesis chain %q does not match node chain %q", req.ChainId, a.chain)
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
 	}
 	return &abci.InitChainResponse{AppHash: a.node.Root()}, nil
 }
 
 // Query serves read-only app queries. Consensus does not use it; it lets an
 // operator inspect state through CometBFT's /abci_query.
-func (a *App) Query(_ context.Context, req *abci.QueryRequest) (*abci.QueryResponse, error) {
+func (a *App) Query(ctx context.Context, req *abci.QueryRequest) (*abci.QueryResponse, error) {
+	_, span := a.start(ctx, "abci.query", attribute.String("abci.query.path", req.Path))
+	defer span.End()
 	switch req.Path {
 	case "/status":
 		st := a.node.Status()
@@ -80,15 +106,21 @@ func (a *App) Query(_ context.Context, req *abci.QueryRequest) (*abci.QueryRespo
 }
 
 // CheckTx admits a transaction to the mempool.
-func (a *App) CheckTx(_ context.Context, req *abci.CheckTxRequest) (*abci.CheckTxResponse, error) {
+func (a *App) CheckTx(ctx context.Context, req *abci.CheckTxRequest) (*abci.CheckTxResponse, error) {
+	_, span := a.start(ctx, "abci.check_tx")
+	defer span.End()
 	if _, err := a.node.CheckRaw(req.Tx); err != nil {
+		span.SetAttributes(attribute.Bool("abci.rejected", true))
 		return &abci.CheckTxResponse{Code: 1, Codespace: "arne", Log: err.Error()}, nil
 	}
 	return &abci.CheckTxResponse{Codespace: "arne"}, nil
 }
 
 // PrepareProposal orders and filters the mempool transactions.
-func (a *App) PrepareProposal(_ context.Context, req *abci.PrepareProposalRequest) (*abci.PrepareProposalResponse, error) {
+func (a *App) PrepareProposal(ctx context.Context, req *abci.PrepareProposalRequest) (*abci.PrepareProposalResponse, error) {
+	_, span := a.start(ctx, "abci.prepare_proposal",
+		attribute.Int("abci.tx_count", len(req.Txs)))
+	defer span.End()
 	txs := a.node.PrepareTxs(req.Txs, a.maxTxs, int(req.MaxTxBytes))
 	return &abci.PrepareProposalResponse{Txs: txs}, nil
 }
@@ -96,9 +128,13 @@ func (a *App) PrepareProposal(_ context.Context, req *abci.PrepareProposalReques
 // ProcessProposal accepts a block whose transactions all decode for this
 // network. Invalid transactions are allowed to fail during execution (they are
 // free and roll back), so this only rejects malformed data.
-func (a *App) ProcessProposal(_ context.Context, req *abci.ProcessProposalRequest) (*abci.ProcessProposalResponse, error) {
+func (a *App) ProcessProposal(ctx context.Context, req *abci.ProcessProposalRequest) (*abci.ProcessProposalResponse, error) {
+	_, span := a.start(ctx, "abci.process_proposal",
+		attribute.Int("abci.tx_count", len(req.Txs)))
+	defer span.End()
 	for _, raw := range req.Txs {
 		if _, err := a.node.DecodeTx(raw); err != nil {
+			span.SetAttributes(attribute.Bool("abci.rejected", true))
 			return &abci.ProcessProposalResponse{Status: abci.PROCESS_PROPOSAL_STATUS_REJECT}, nil
 		}
 	}
@@ -106,10 +142,16 @@ func (a *App) ProcessProposal(_ context.Context, req *abci.ProcessProposalReques
 }
 
 // FinalizeBlock executes the decided block and returns the new app hash.
-func (a *App) FinalizeBlock(_ context.Context, req *abci.FinalizeBlockRequest) (*abci.FinalizeBlockResponse, error) {
+func (a *App) FinalizeBlock(ctx context.Context, req *abci.FinalizeBlockRequest) (*abci.FinalizeBlockResponse, error) {
+	_, span := a.start(ctx, "abci.finalize_block",
+		attribute.Int64("abci.height", req.Height),
+		attribute.Int("abci.tx_count", len(req.Txs)))
+	defer span.End()
 	proposer := hex.EncodeToString(req.ProposerAddress)
 	_, receipts, err := a.node.FinalizeTxs(req.Txs, uint64(req.Height), uint64(req.Time.Unix()), proposer)
 	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
 		return nil, err
 	}
 	results := make([]*abci.ExecTxResult, len(receipts))
@@ -125,8 +167,12 @@ func (a *App) FinalizeBlock(_ context.Context, req *abci.FinalizeBlockRequest) (
 }
 
 // Commit persists the block and returns the app hash.
-func (a *App) Commit(context.Context, *abci.CommitRequest) (*abci.CommitResponse, error) {
+func (a *App) Commit(ctx context.Context, _ *abci.CommitRequest) (*abci.CommitResponse, error) {
+	_, span := a.start(ctx, "abci.commit")
+	defer span.End()
 	if err := a.node.CommitBlock(); err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
 		return nil, err
 	}
 	return &abci.CommitResponse{}, nil

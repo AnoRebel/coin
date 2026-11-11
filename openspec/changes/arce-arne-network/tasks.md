@@ -182,7 +182,7 @@
 ## 16. Observability, security, deployment, and operations
 
 - [ ] 16.1 Implement metrics for consensus, mempool, peers, storage, API, connectors, and resources; verify scrape output and stable labels (node, consensus, mempool, rejection, storage-latency, API, and process metrics are live; connector, validator-participation, and gossip metrics wait for runtime adapters)
-- [ ] 16.2 Implement W3C Trace Context propagation and privacy-safe spans; verify end-to-end trace and secret redaction (API admission spans now use the OpenTelemetry SDK with `traceparent` extraction/return, parent-based sampling, error status, optional OTLP/HTTP export via `--otlp-endpoint`, and log correlation with route templates; consensus, storage, peer, and connector spans remain)
+- [ ] 16.2 Implement W3C Trace Context propagation and privacy-safe spans; verify end-to-end trace and secret redaction (API admission spans now use the OpenTelemetry SDK with `traceparent` extraction/return, parent-based sampling, error status, optional OTLP/HTTP export via `--otlp-endpoint`, and log correlation with route templates; each ABCI consensus call also records an internal span with height, transaction count, rejection, and error status; storage, peer, and connector spans remain)
 - [x] 16.3 Implement structured correlated logs with runtime level changes and redaction; verify correlation and redaction
 - [x] 16.4 Implement append-only hash-chained audit logs with export; verify tamper detection
 - [x] 16.5 Ship dashboards, alert rules, runbook links, and SLO reports; verify finality, liveness, and expiry alerts
