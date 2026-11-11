@@ -2212,6 +2212,56 @@ request, err := manager.Start(newKeyHex, "case-42", now)
 key must be applied by wallet and account code, and there is no CLI or REST
 route yet.
 
+## WebAssembly runtime
+
+`internal/wasm` and `python/arne/wasm.py` are the deterministic execution
+layer that contracts will sit on. Both pin Wasmtime 50 and agree on fuel for the
+same module and input, which is the property consensus depends on.
+
+The runtime is optional. The default build contains a stub that returns
+`ErrUnavailable`; contract code is not part of the base node yet.
+
+```sh
+make test-wasm                    # Go with -tags wasmtime and the Python suite
+go test -tags wasmtime ./internal/wasm
+uv run pytest tests/test_wasm.py -q
+```
+
+Both implementations configure Wasmtime the same way: fuel metering on;
+parallel compilation, debug info, epoch interruption, threads, the component
+model, GC, and exceptions off; NaN canonicalisation and deterministic relaxed
+SIMD on; a 1 MiB wasm stack. Each call gets a fresh store limited to 16 MiB of
+memory, 10,000 table elements, one instance, ten tables, and one memory. The
+store is discarded afterwards, so a module cannot carry state between calls.
+
+Fuel and limits are per call:
+
+```go
+engine, err := wasm.New()
+mod, err := engine.Compile(binary)
+res, err := mod.Call("sum", wasm.Limits{Fuel: 1_000_000}, 10)
+// res.Value, res.FuelUsed
+```
+
+```python
+engine = wasm.Engine()
+module = engine.compile(binary)
+result = module.call("sum", 10, limits=wasm.Limits(fuel=1_000_000))
+# result.value, result.fuel_used
+```
+
+Out-of-fuel calls return `ErrOutOfFuel` / `OutOfFuel`, a missing export returns
+`ErrExport` / `ExportNotFound`, and any other trap returns `ErrTrap` / `Trap`.
+Those are distinct so a caller can charge for work without hiding a bug.
+
+`spec/wasm/vectors.json` pins the value and fuel used by `spec/wasm/sum.wasm`
+for four inputs. The Go (tagged) and Python suites read the same file, so a
+runtime drift fails one of them. `spec/wasm/trap.wasm` covers the trap path.
+
+`shortcut:` there is no deployment, instantiation, storage, ABI, migration, or
+event layer yet. Task 8.2 and later add those; this package only proves
+deterministic execution and gas accounting.
+
 ## Known shortcuts
 
 Search the tree for `shortcut:`:

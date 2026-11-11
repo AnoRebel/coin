@@ -3,6 +3,7 @@ module github.com/anorebel/coin
 go 1.27.3
 
 require (
+	github.com/bytecodealliance/wasmtime-go/v50 v50.0.0
 	github.com/cloudflare/circl v1.6.5
 	github.com/cockroachdb/pebble v1.1.5
 	github.com/cometbft/cometbft v1.0.1

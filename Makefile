@@ -3,7 +3,7 @@ UV ?= uv
 BIN := bin/arned
 PKG := ./...
 
-.PHONY: all build dev devnet test test-go test-py test-crypto crypto conformance lint fmt generate clean
+.PHONY: all build dev devnet test test-go test-py test-wasm test-crypto crypto conformance lint fmt generate clean
 
 all: lint test
 
@@ -25,6 +25,11 @@ test-go:
 
 test-py:
 	$(UV) run pytest tests -q
+
+# Deterministic wasm runtime and Go/Python fuel parity; CI runs this.
+test-wasm:
+	$(GO) test -tags wasmtime ./internal/wasm
+	$(UV) run pytest tests/test_wasm.py -q
 
 # Shared Rust core, C ABI, and the Go/Python bindings.
 crypto:
