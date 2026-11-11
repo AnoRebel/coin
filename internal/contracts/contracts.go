@@ -234,6 +234,12 @@ func (m *Manager) Instantiate(actor, codeHash, salt string, abiVersion uint32, i
 	return c, nil
 }
 
+// Contract returns one instantiated contract by address.
+func (m *Manager) Contract(address string) (Contract, bool) {
+	c, ok := m.contracts[address]
+	return c, ok
+}
+
 func (m *Manager) address(codeHash, actor, salt string) string {
 	sum := sha256.Sum256([]byte("arne-contract-v1\x00" + m.Network + "\x00" + codeHash + "\x00" + actor + "\x00" + salt))
 	return "contract:" + hex.EncodeToString(sum[:])[:40]

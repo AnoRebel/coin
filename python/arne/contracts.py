@@ -190,6 +190,9 @@ class Manager:
         self._contracts[address] = contract
         return contract
 
+    def contract(self, address: str) -> Contract | None:
+        return self._contracts.get(address)
+
     def _address(self, code_hash: str, actor: str, salt: str) -> str:
         preimage = (
             f"arne-contract-v1\x00{self.network}\x00{code_hash}\x00{actor}\x00{salt}".encode()

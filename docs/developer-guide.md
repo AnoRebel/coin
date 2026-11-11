@@ -2295,6 +2295,17 @@ failed nested call reverts the outer frame too. Nested calls are declared in
 nested frame the remaining gas, rejects a mutating entrypoint that reenters an
 active contract (`reentrant`), and caps state at 1 MiB (`state_limit`).
 
+The lifecycle is also covered by randomized differential execution.
+`tests/differential_contracts_test.go` generates deploy, instantiate, execute
+(including nested forwarding calls), query, migrate, and freeze sequences and
+replays them against `python/arne/diffcheck.py` (kind `contracts`) with the same
+deterministic script executor, requiring identical per-op errors, outputs, gas,
+and final state. `FuzzLifecycle` in `internal/contracts` runs the Go manager
+against random op sequences and asserts that a failed call leaves both states
+untouched, addresses stay well formed, state never exceeds the cap, and frozen
+contracts reject execution while remaining queryable; it runs nightly through
+`.github/workflows/fuzz.yml`.
+
 `shortcut:` the lifecycle is a library. There are no ledger transactions, REST
 routes, CLI commands, or event index yet. The executor protocol models state and
 nested calls; wasm modules still cannot import host functions or address another

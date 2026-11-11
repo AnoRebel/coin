@@ -29,6 +29,7 @@ type differentialRecord struct {
 	Now        uint64            `json:"now,omitempty"`
 	Height     uint64            `json:"height,omitempty"`
 	Governance *governanceRecord `json:"governance,omitempty"`
+	Contracts  *contractRecord   `json:"contracts,omitempty"`
 }
 
 // stateReceipt is the receipt subset compared across implementations.

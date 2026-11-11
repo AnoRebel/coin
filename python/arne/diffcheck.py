@@ -13,7 +13,7 @@ import json
 import sys
 from typing import Any
 
-from . import cbor, ledger, types
+from . import cbor, contracts, ledger, types
 from . import governance as gov
 
 
@@ -22,6 +22,8 @@ def _check(record: dict[str, Any]) -> dict[str, Any]:
         return _check_state(record)
     if record.get("kind") == "governance":
         return _check_governance(record)
+    if record.get("kind") == "contracts":
+        return _check_contracts(record)
     data = bytes.fromhex(record["hex"])
     value = cbor.decode(data)
     if record.get("kind") == "tx":
@@ -118,6 +120,154 @@ def _check_governance(record: dict[str, Any]) -> dict[str, Any]:
         "changed": changed,
         "applied": [f"{key}={value}" for key, value in sorted(applied.items())],
     }
+
+
+def _check_contracts(record: dict[str, Any]) -> dict[str, Any]:
+    spec = record["contracts"]
+    manager = contracts.Manager(spec["network"])
+    manager.executor = _ScriptExecutor()
+    results: list[dict[str, Any]] = []
+    for op in spec["ops"]:
+        try:
+            results.append(_contract_op(manager, op))
+        except contracts.ContractError as exc:
+            results.append({"error": exc.code})
+    snapshot: dict[str, Any] = {}
+    for address in spec["addresses"]:
+        contract = manager.contract(address)
+        if contract is None:
+            snapshot[address] = {"missing": True}
+            continue
+        snapshot[address] = {
+            "state": contract.state.hex(),
+            "code_hash": contract.code_hash,
+            "abi_version": contract.abi.version,
+            "storage_version": contract.storage_version,
+            "frozen": contract.frozen,
+        }
+    return {"results": results, "snapshot": snapshot}
+
+
+def _abi_input(data: dict[str, Any]) -> contracts.ABI:
+    return contracts.ABI(
+        version=data["version"],
+        entrypoints=tuple(
+            contracts.Entrypoint(
+                name=entry["name"],
+                args=tuple(entry.get("args") or ()),
+                returns=tuple(entry.get("returns") or ()),
+                mutating=bool(entry.get("mutating", False)),
+            )
+            for entry in data.get("entrypoints") or ()
+        ),
+        events=tuple(data.get("events") or ()),
+    )
+
+
+def _contract_view(contract: contracts.Contract) -> dict[str, Any]:
+    return {
+        "address": contract.address,
+        "code_hash": contract.code_hash,
+        "abi_version": contract.abi.version,
+        "storage_version": contract.storage_version,
+        "frozen": contract.frozen,
+    }
+
+
+def _contract_op(manager: contracts.Manager, op: dict[str, Any]) -> dict[str, Any]:
+    kind = op["op"]
+    if kind == "deploy":
+        code = manager.deploy(
+            op["actor"],
+            bytes.fromhex(op.get("wasm", "")),
+            _abi_input(op["abi"]),
+            op.get("authority", ""),
+        )
+        return {"hash": code.hash}
+    if kind == "instantiate":
+        contract = manager.instantiate(
+            op["actor"],
+            op["code_hash"],
+            op["salt"],
+            op["abi_version"],
+            bytes.fromhex(op.get("initial", "")),
+        )
+        return _contract_view(contract)
+    if kind == "execute":
+        outcome = manager.execute(
+            op["actor"],
+            op["address"],
+            op["abi_version"],
+            op["entrypoint"],
+            op["gas"],
+            *op.get("args", ()),
+        )
+        return {
+            "output": outcome.output,
+            "gas": outcome.gas_used,
+            "state": outcome.state.hex(),
+        }
+    if kind == "query":
+        return {
+            "output": manager.query(
+                op["actor"],
+                op["address"],
+                op["abi_version"],
+                op["entrypoint"],
+                *op.get("args", ()),
+            )
+        }
+    if kind == "migrate":
+        contract = manager.migrate(
+            op["actor"],
+            op["address"],
+            op["code_hash"],
+            _abi_input(op["abi"]),
+            op["storage_version"],
+            op.get("note", ""),
+        )
+        return _contract_view(contract)
+    if kind == "freeze":
+        return _contract_view(
+            manager.freeze(op["actor"], op["address"], op.get("reason", ""))
+        )
+    raise ValueError(f"unknown contract op {kind}")
+
+
+class _ScriptExecutor(contracts.Executor):
+    """Deterministic stand-in for the wasm runtime, mirrored by the Go test."""
+
+    def execute(self, request: contracts.Request) -> contracts.Outcome:
+        program = request.wasm.decode()
+        if program.startswith("add"):
+            return contracts.Outcome(
+                output=sum(request.args),
+                gas_used=10,
+                state=request.state + b"a",
+            )
+        if program.startswith("set"):
+            return contracts.Outcome(
+                output=len(request.args),
+                gas_used=5,
+                state=request.state + bytes(a & 0xFF for a in request.args),
+            )
+        if program.startswith("query"):
+            return contracts.Outcome(output=len(request.state), gas_used=1)
+        if program == "forward":
+            return contracts.Outcome(
+                gas_used=5,
+                calls=(contracts.Call(request.state.decode(), "add", tuple(request.args)),),
+            )
+        if program == "forward_write":
+            target = request.state.decode()
+            return contracts.Outcome(
+                gas_used=5,
+                state=request.state + b"w",
+                calls=(contracts.Call(target, "set", tuple(request.args)),),
+            )
+        if program == "burn":
+            return contracts.Outcome(gas_used=request.gas)
+        raise contracts.ContractError("unknown_program")
 
 
 def _proposal_input(data: dict[str, Any]) -> gov.Proposal:
