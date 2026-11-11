@@ -406,9 +406,14 @@ of assuming it:
 - `--otlp-endpoint http://collector:4318` exports those spans over OTLP/HTTP.
   Without the flag spans stay in-process: correlation still works and nothing
   leaves the node. Every root span is sampled and a caller's sampling decision
-  is honoured. Span attributes are the HTTP method, the route template, and the
+  is honoured. HTTP span attributes are the method, the route template, and the
   response status, plus the service name and version as resource attributes.
-  Point the collector at an authenticated, TLS-terminated endpoint; the node
+  Each ABCI call (`info`, `init_chain`, `query`, `check_tx`,
+  `prepare_proposal`, `process_proposal`, `finalize_block`, `commit`) records
+  an internal span with the height, transaction count, rejection flag, and
+  error status where they apply; those spans are roots because CometBFT does
+  not carry `traceparent`. Point the collector at an authenticated,
+  TLS-terminated endpoint; the node
   sends no credentials of its own. `--otlp-endpoint` applies to the API
   server only; consensus and storage spans are not exported yet.
 - `--log-level debug|info|warn|error` sets the startup level. Change it while
