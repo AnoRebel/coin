@@ -20,14 +20,15 @@ import (
 
 // differentialRecord is one line of the corpus shared with arne.diffcheck.
 type differentialRecord struct {
-	Kind     string            `json:"kind,omitempty"`
-	Hex      string            `json:"hex,omitempty"`
-	Network  string            `json:"network,omitempty"`
-	Chain    string            `json:"chain,omitempty"`
-	Snapshot map[string]string `json:"snapshot,omitempty"`
-	Txs      []string          `json:"txs,omitempty"`
-	Now      uint64            `json:"now,omitempty"`
-	Height   uint64            `json:"height,omitempty"`
+	Kind       string            `json:"kind,omitempty"`
+	Hex        string            `json:"hex,omitempty"`
+	Network    string            `json:"network,omitempty"`
+	Chain      string            `json:"chain,omitempty"`
+	Snapshot   map[string]string `json:"snapshot,omitempty"`
+	Txs        []string          `json:"txs,omitempty"`
+	Now        uint64            `json:"now,omitempty"`
+	Height     uint64            `json:"height,omitempty"`
+	Governance *governanceRecord `json:"governance,omitempty"`
 }
 
 // stateReceipt is the receipt subset compared across implementations.
