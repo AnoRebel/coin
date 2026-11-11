@@ -191,7 +191,7 @@
 - [x] 16.8 Maintain the threat model with mitigations and release reviews; verify a new component requires an update
 - [x] 16.9 Enforce secure defaults and reject default credentials or wildcard credentialed CORS; verify startup failures
 - [x] 16.10 Implement signed reproducible releases, SBOM, checksums, and verification docs; verify signature, rebuild, and SBOM completeness
-- [ ] 16.11 Add continuous fuzzing, property tests, and differential fuzzing; verify no panic and no divergence (Go fuzz targets run nightly and a randomized Go/Python CBOR, transaction, account-state, and governance differential test runs in CI; long-running corpora and shielded fuzzing remain)
+- [ ] 16.11 Add continuous fuzzing, property tests, and differential fuzzing; verify no panic and no divergence (Go fuzz targets for decoding, memos, payment URIs, and the governance lifecycle run nightly, and a randomized Go/Python CBOR, transaction, account-state, and governance differential test runs in CI; long-running corpora and shielded fuzzing remain)
 - [ ] 16.12 Complete independent audits, bug bounty, disclosure policy, and incident-response runbooks; verify critical findings block launch
 - [x] 16.13 Implement the single-binary devnet with deterministic genesis and faucet; verify clean-machine start
 - [ ] 16.14 Implement Docker Compose with node, CometBFT, indexer, console, and connectors; verify healthy startup, persistence, and health gating

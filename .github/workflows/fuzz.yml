@@ -21,6 +21,8 @@ jobs:
             target: FuzzParseAt
           - package: ./internal/memo
             target: FuzzOpen
+          - package: ./internal/governance
+            target: FuzzLifecycle
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
