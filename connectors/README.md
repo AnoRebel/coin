@@ -12,4 +12,6 @@ Interoperability adapters live with their implementations:
 Adapters are libraries today; there is no long-running connector runtime or
 settlement worker yet, so connector metrics and live reconciliation remain
 open. Keep new adapters in one of those locations and add vectors before
-wiring a runtime.
+wiring a runtime. Payloads, field rules, and the wiring checklist are in
+[`docs/connectors.md`](../docs/connectors.md), and `go test ./tests` runs every
+sample published there.

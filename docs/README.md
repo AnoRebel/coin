@@ -8,6 +8,7 @@ Published at <https://coin.anorebel.net>. Start where you fit:
 | Understand the protocol and change code | [developer-guide.md](developer-guide.md) |
 | Run or embed a node in a service | [embedding.md](embedding.md) |
 | Connect a backend, exchange, or bot | [integration-guide.md](integration-guide.md) |
+| Map an ISO 20022, ILP, EVM, or compliance adapter | [connectors.md](connectors.md) |
 | Look up an endpoint, RPC method, or error code | [api-reference.md](api-reference.md) |
 | Deploy, back up, monitor, upgrade | [operator-guide.md](operator-guide.md) |
 | Review the threat model and compliance stance | [security.md](security.md) |

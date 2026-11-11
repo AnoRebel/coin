@@ -68,6 +68,12 @@ export default defineAppConfig({
         description: "Connect a backend, exchange or bot with webhooks, OIDC and compliance hooks.",
       },
       {
+        slug: "connectors",
+        group: "build",
+        title: "Connectors",
+        description: "ISO 20022, ILP/Open Payments, EVM bridging, reconciliation and compliance adapters.",
+      },
+      {
         slug: "api-reference",
         group: "build",
         title: "API reference",

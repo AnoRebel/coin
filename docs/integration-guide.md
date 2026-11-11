@@ -237,6 +237,31 @@ api.New(node, api.Config{
 - CORS is allowlist-only; credentialed wildcard origins are rejected by design
   (do not add them).
 
+### OIDC access tokens
+
+With `--oidc-issuer`, `--oidc-audience`, and `--oidc-jwks <file>`, the node
+accepts RS256 JWTs as well as static API keys. Send
+`Authorization: Bearer <access token>`. It checks that `kid` names an RSA key in
+the static JWKS file (unknown keys, `alg: none`, and HS256 are rejected), that
+`iss` and `aud` match exactly, that `sub` is non-empty, and that the token is
+inside `exp`/`nbf`. Scopes come from `scope` (space-separated) and `scp` (string
+or array); submission needs `write`.
+
+```json
+{
+  "iss": "https://id.example",
+  "aud": "arne-node",
+  "sub": "svc-payments",
+  "exp": 1793151119,
+  "scope": "read write"
+}
+```
+
+Cache the token until shortly before `exp`: a `401` means get a new one, a
+`403` means the token lacks the scope. The JWKS is read at startup, so an IdP
+key rotation needs the file updated and the node restarted. A workspace
+principal token never grants `admin`.
+
 ## 7. Assets and decimals
 
 Always read `decimals` from `/v1/assets/{id}`. Convert at the edge:
@@ -310,9 +335,12 @@ The `transaction` event body contains the block height/hash and the full receipt
 including `transfer` events. Filter on receipt events instead of assuming every
 transaction is a payment.
 
-ISO 20022 (`pacs.008`, `camt.053`, `pain.001`), ILPv4/Open Payments, and EVM
-bridging remain **specified but not implemented**. The connector interface is
-defined in the OpenSpec change so the shape is stable, but there is no runtime.
+ISO 20022 (`pacs.008`, `camt.053`, `pain.001`), ILPv4/Open Payments, EVM
+bridging, reconciliation, and the compliance providers are implemented as
+libraries under `internal/connector` and `internal/compliance`. They do not
+settle through the node yet: your service calls them and carries the state.
+[connectors.md](connectors.md) documents each mapping with payloads that
+`go test ./tests` executes.
 
 For text notifications without webhooks, poll or use SSE and reconcile by
 transaction hash. A transaction hash is unique per signed transaction and is the
