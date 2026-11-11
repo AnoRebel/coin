@@ -2302,6 +2302,48 @@ contract directly, and state is one blob per contract rather than keyed
 storage. Task 8.5 adds events; the ABI bridge follows with the API and runtime
 wiring.
 
+## Contract build attestations
+
+`internal/attest` (mirrored by `python/arne/attest.py`) verifies that a
+deployed contract's code hash matches a rebuild of published source. A builder
+signs a manifest:
+
+```json
+{
+  "source": "<sha256 of the source archive>",
+  "compiler": "rustc",
+  "version": "1.99.1",
+  "flags": ["--target", "wasm32-unknown-unknown"],
+  "code_hash": "<sha256 of the deployed wasm>"
+}
+```
+
+The signed message is fixed so both implementations agree:
+
+```
+arne-attest-v1
+<source>
+<compiler>
+<version>
+<flags joined by commas>
+<code_hash>
+```
+
+`Sign(seed, build)` returns the Ed25519 public key and signature as hex.
+`Verify(attestation, sourceDigest, rebuilt)` checks the signature, compares the
+source digest it fetched with the signed one, and hashes the rebuilt wasm. It
+returns a report with `verified`, `deployed_hash`, `rebuilt_hash`, and stable
+reasons: `invalid_manifest`, `invalid_signature`, `source_mismatch`, and
+`hash_mismatch`. A verified report has no reasons.
+
+`spec/vectors/attest.json` pins a signature and five verification cases
+(matching build, wrong source, wrong artifact, both, tampered signature); Go and
+Python read the same file.
+
+`shortcut:` the verifier does not run the build or enforce a toolchain. It
+compares an artifact the operator produced; reproducible toolchains, sandboxed
+builders, and a transparency log are deployment work, not library code.
+
 ## Known shortcuts
 
 Search the tree for `shortcut:`:

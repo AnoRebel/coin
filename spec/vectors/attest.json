@@ -1,0 +1,50 @@
+{
+  "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "build": {
+    "source": "6ad189ace456a83fade855d5a647cd8ad9e7966da4404b1187218dca3d9eddaa",
+    "compiler": "rustc",
+    "version": "1.99.1",
+    "flags": ["--target", "wasm32-unknown-unknown"],
+    "code_hash": "96cc00c052a10a9c1096e58aca486f41ebd26bfb3333abe64bd9ec75f6ccb561"
+  },
+  "public_key": "03a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b8",
+  "signature": "d1c53ed5986c438d4024c8b934ea7f3a47f2a4400b0741fb7c1cb57f2d9e2d30f6d3f1d7ded5532ec89c51c1fb3b1d7797a32f673fcbaa72c36bb96200cc440f",
+  "cases": [
+    {
+      "name": "rebuilt artifact matches",
+      "source": "6ad189ace456a83fade855d5a647cd8ad9e7966da4404b1187218dca3d9eddaa",
+      "module": "sum.wasm",
+      "verified": true,
+      "reasons": []
+    },
+    {
+      "name": "different source archive",
+      "source": "1111111111111111111111111111111111111111111111111111111111111111",
+      "module": "sum.wasm",
+      "verified": false,
+      "reasons": ["source_mismatch"]
+    },
+    {
+      "name": "different rebuilt artifact",
+      "source": "6ad189ace456a83fade855d5a647cd8ad9e7966da4404b1187218dca3d9eddaa",
+      "module": "trap.wasm",
+      "verified": false,
+      "reasons": ["hash_mismatch"]
+    },
+    {
+      "name": "source and artifact both differ",
+      "source": "1111111111111111111111111111111111111111111111111111111111111111",
+      "module": "trap.wasm",
+      "verified": false,
+      "reasons": ["source_mismatch", "hash_mismatch"]
+    },
+    {
+      "name": "tampered signature",
+      "source": "6ad189ace456a83fade855d5a647cd8ad9e7966da4404b1187218dca3d9eddaa",
+      "module": "sum.wasm",
+      "tamper_signature": true,
+      "verified": false,
+      "reasons": ["invalid_signature"]
+    }
+  ]
+}
