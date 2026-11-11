@@ -2258,9 +2258,39 @@ Those are distinct so a caller can charge for work without hiding a bug.
 for four inputs. The Go (tagged) and Python suites read the same file, so a
 runtime drift fails one of them. `spec/wasm/trap.wasm` covers the trap path.
 
-`shortcut:` there is no deployment, instantiation, storage, ABI, migration, or
-event layer yet. Task 8.2 and later add those; this package only proves
-deterministic execution and gas accounting.
+`shortcut:` the runtime is not wired to the node. `internal/contracts` manages
+the lifecycle and delegates execution to an `Executor`; a production adapter,
+ledger transactions, and events arrive with tasks 8.2 and 8.5.
+
+## Contract lifecycle
+
+`internal/contracts` (mirrored by `python/arne/contracts.py`) manages deploy,
+instantiate, execute, query, migrate, and freeze. It does not run wasm itself:
+execution goes through an `Executor` interface, so the runtime stays optional.
+
+- `Deploy(owner, wasm, abi, authority)` records code under the SHA-256 hash of
+  the wasm. Deploying the same code twice returns `duplicate_code`. An empty
+  authority makes the code immutable.
+- `Instantiate(creator, codeHash, salt, abiVersion, initial)` derives
+  `contract:` plus the first 40 hex characters of
+  `SHA-256("arne-contract-v1\0" + network + "\0" + codeHash + "\0" + creator + "\0" + salt)`.
+  The caller's ABI version must equal the code's version.
+- `Execute` rejects a frozen contract (`frozen`), a stale ABI
+  (`abi_incompatible`), an unknown entrypoint, and zero gas. The executor's new
+  state is committed only when the call returns without error.
+- `Query` requires a non-mutating entrypoint and never commits state.
+- `Migrate` requires the declared upgrade authority, a strictly higher ABI
+  version, and, when the storage version changes, a non-empty migration note.
+- `Freeze` is available to the owner or the declared authority; queries still
+  work.
+
+`spec/vectors/contracts.json` drives both implementations through the happy
+path, frozen contracts, ABI mismatches, authority and immutability failures,
+storage migrations, duplicate deploys, unknown identifiers, and zero gas.
+
+`shortcut:` the lifecycle is a library. There are no ledger transactions, REST
+routes, CLI commands, or event index yet, and state is one blob per contract.
+Task 8.3 adds key isolation and nested-call rollback; task 8.5 adds events.
 
 ## Known shortcuts
 
