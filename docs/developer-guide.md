@@ -2288,9 +2288,19 @@ execution goes through an `Executor` interface, so the runtime stays optional.
 path, frozen contracts, ABI mismatches, authority and immutability failures,
 storage migrations, duplicate deploys, unknown identifiers, and zero gas.
 
+Calls run in a sandbox. The executor receives only the callee's state, and any
+state it returns stays in the sandbox until the whole call tree succeeds, so a
+failed nested call reverts the outer frame too. Nested calls are declared in
+`Outcome.Calls` and executed by the manager, which caps depth at 8, hands each
+nested frame the remaining gas, rejects a mutating entrypoint that reenters an
+active contract (`reentrant`), and caps state at 1 MiB (`state_limit`).
+
 `shortcut:` the lifecycle is a library. There are no ledger transactions, REST
-routes, CLI commands, or event index yet, and state is one blob per contract.
-Task 8.3 adds key isolation and nested-call rollback; task 8.5 adds events.
+routes, CLI commands, or event index yet. The executor protocol models state and
+nested calls; wasm modules still cannot import host functions or address another
+contract directly, and state is one blob per contract rather than keyed
+storage. Task 8.5 adds events; the ABI bridge follows with the API and runtime
+wiring.
 
 ## Known shortcuts
 

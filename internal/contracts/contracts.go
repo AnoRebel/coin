@@ -42,6 +42,19 @@ var (
 	ErrGas = errors.New("gas_limit")
 	// ErrNoRuntime means no Executor is configured.
 	ErrNoRuntime = errors.New("no_runtime")
+	// ErrDepth means the nested-call depth limit was reached.
+	ErrDepth = errors.New("call_depth")
+	// ErrReentrant means a mutating call reentered an active contract.
+	ErrReentrant = errors.New("reentrant")
+	// ErrStateLimit means a call returned more state than allowed.
+	ErrStateLimit = errors.New("state_limit")
+)
+
+const (
+	// MaxDepth bounds nested contract calls, counting the outer call as zero.
+	MaxDepth = 8
+	// MaxStateBytes caps one contract's state blob at 1 MiB.
+	MaxStateBytes = 1 << 20
 )
 
 // Entrypoint describes one callable function in an ABI.
@@ -124,17 +137,36 @@ type Contract struct {
 	FreezeReason   string `json:"freeze_reason,omitempty"`
 }
 
+// Call asks the runtime to invoke another contract after the current frame.
+type Call struct {
+	Contract   string  `json:"contract"`
+	Entrypoint string  `json:"entrypoint"`
+	Args       []int64 `json:"args,omitempty"`
+}
+
+// Request is one call frame handed to the executor. State is the sandboxed
+// blob of the callee only.
+type Request struct {
+	Wasm       []byte
+	Contract   string
+	Entrypoint string
+	Gas        uint64
+	Args       []int64
+	State      []byte
+}
+
 // Outcome is one call's result. State is nil when the contract did not change
-// it.
+// it. Calls are executed after this frame returns.
 type Outcome struct {
 	Output  int64
 	GasUsed uint64
 	State   []byte
+	Calls   []Call
 }
 
 // Executor runs one entrypoint against the contract's wasm code.
 type Executor interface {
-	Execute(wasm []byte, export string, gas uint64, args ...int64) (Outcome, error)
+	Execute(request Request) (Outcome, error)
 }
 
 // Manager owns deployed code and contracts for one network.
@@ -207,9 +239,24 @@ func (m *Manager) address(codeHash, actor, salt string) string {
 	return "contract:" + hex.EncodeToString(sum[:])[:40]
 }
 
-// Execute runs one entrypoint. State changes are kept only when the call
-// succeeds. A frozen contract rejects execution.
+// Execute runs one entrypoint. State changes reach the manager only when the
+// whole call tree succeeds, so a failed nested call reverts every write in the
+// transaction. A frozen contract rejects execution.
 func (m *Manager) Execute(actor, address string, abiVersion uint32, entrypoint string, gas uint64, args ...int64) (Outcome, error) {
+	sandbox := map[string][]byte{}
+	out, err := m.call(sandbox, map[string]bool{}, address, abiVersion, entrypoint, gas, args, 0)
+	if err != nil {
+		return Outcome{}, err
+	}
+	for addr, state := range sandbox {
+		c := m.contracts[addr]
+		c.State = state
+		m.contracts[addr] = c
+	}
+	return out, nil
+}
+
+func (m *Manager) call(sandbox map[string][]byte, active map[string]bool, address string, abiVersion uint32, entrypoint string, gas uint64, args []int64, depth int) (Outcome, error) {
 	c, ok := m.contracts[address]
 	if !ok {
 		return Outcome{}, ErrContract
@@ -220,7 +267,8 @@ func (m *Manager) Execute(actor, address string, abiVersion uint32, entrypoint s
 	if c.ABI.Version != abiVersion {
 		return Outcome{}, ErrABI
 	}
-	if _, ok := c.ABI.entry(entrypoint); !ok {
+	entry, ok := c.ABI.entry(entrypoint)
+	if !ok {
 		return Outcome{}, ErrEntrypoint
 	}
 	if gas == 0 {
@@ -229,19 +277,65 @@ func (m *Manager) Execute(actor, address string, abiVersion uint32, entrypoint s
 	if m.Executor == nil {
 		return Outcome{}, ErrNoRuntime
 	}
+	if depth >= MaxDepth {
+		return Outcome{}, ErrDepth
+	}
+	if entry.Mutating {
+		if active[address] {
+			return Outcome{}, ErrReentrant
+		}
+		active[address] = true
+		defer delete(active, address)
+	}
 	code, ok := m.codes[c.CodeHash]
 	if !ok {
 		return Outcome{}, ErrCode
 	}
-	out, err := m.Executor.Execute(code.Wasm, entrypoint, gas, args...)
+	state, ok := sandbox[address]
+	if !ok {
+		state = c.State
+	}
+	out, err := m.Executor.Execute(Request{
+		Wasm:       code.Wasm,
+		Contract:   address,
+		Entrypoint: entrypoint,
+		Gas:        gas,
+		Args:       args,
+		State:      append([]byte(nil), state...),
+	})
 	if err != nil {
 		return Outcome{}, err
 	}
-	if out.State != nil {
-		c.State = append([]byte(nil), out.State...)
-		m.contracts[address] = c
+	if out.GasUsed > gas {
+		return Outcome{}, ErrGas
 	}
-	return out, nil
+	if len(out.State) > MaxStateBytes {
+		return Outcome{}, ErrStateLimit
+	}
+	left, total := gas-out.GasUsed, out.GasUsed
+	for _, next := range out.Calls {
+		callee, ok := m.contracts[next.Contract]
+		if !ok {
+			return Outcome{}, ErrContract
+		}
+		sub, err := m.call(sandbox, active, next.Contract, callee.ABI.Version, next.Entrypoint, left, next.Args, depth+1)
+		if err != nil {
+			return Outcome{}, err
+		}
+		if sub.GasUsed > left {
+			return Outcome{}, ErrGas
+		}
+		left -= sub.GasUsed
+		total += sub.GasUsed
+	}
+	if out.State != nil {
+		sandbox[address] = append([]byte(nil), out.State...)
+	}
+	final := state
+	if s, ok := sandbox[address]; ok {
+		final = s
+	}
+	return Outcome{Output: out.Output, GasUsed: total, State: final}, nil
 }
 
 // Query runs a read-only entrypoint and never commits state.
@@ -267,7 +361,14 @@ func (m *Manager) Query(actor, address string, abiVersion uint32, entrypoint str
 	if !ok {
 		return 0, ErrCode
 	}
-	out, err := m.Executor.Execute(code.Wasm, entrypoint, queryGas, args...)
+	out, err := m.Executor.Execute(Request{
+		Wasm:       code.Wasm,
+		Contract:   address,
+		Entrypoint: entrypoint,
+		Gas:        queryGas,
+		Args:       args,
+		State:      append([]byte(nil), c.State...),
+	})
 	if err != nil {
 		return 0, err
 	}

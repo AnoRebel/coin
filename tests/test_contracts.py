@@ -36,10 +36,10 @@ def _abi(raw: dict, version: int | None = None) -> contracts.ABI:
 class FakeExecutor:
     """Sums the arguments and burns a fixed amount of gas."""
 
-    def execute(self, wasm: bytes, export: str, gas: int, *args: int) -> contracts.Outcome:
-        if gas == 0:
+    def execute(self, request: contracts.Request) -> contracts.Outcome:
+        if request.gas == 0:
             raise contracts.ContractError("gas_limit")
-        return contracts.Outcome(output=sum(args), gas_used=42, state=b"state")
+        return contracts.Outcome(output=sum(request.args), gas_used=42, state=b"state")
 
 
 def _code_hash(codes: list[contracts.Code], index: int) -> str:

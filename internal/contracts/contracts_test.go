@@ -44,10 +44,11 @@ type vectorFile struct {
 // Its output is the sum of the arguments and it burns a fixed amount of gas.
 type fakeExecutor struct{}
 
-func (fakeExecutor) Execute(_ []byte, _ string, gas uint64, args ...int64) (Outcome, error) {
-	if gas == 0 {
+func (fakeExecutor) Execute(req Request) (Outcome, error) {
+	if req.Gas == 0 {
 		return Outcome{}, ErrGas
 	}
+	args := req.Args
 	var sum int64
 	for _, a := range args {
 		sum += a

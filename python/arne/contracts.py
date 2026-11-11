@@ -5,8 +5,10 @@ instantiate derives an address, execute and query delegate to an executor,
 migrate replaces code under the declared authority, and freeze blocks execution
 while leaving queries open.
 
-State is one blob per contract and is replaced only after a successful call.
-Key isolation and nested calls belong to the next layer.
+Calls run in a sandbox: each frame sees only its own contract's state, nested
+calls go through the manager, and state reaches the contracts only when the
+whole call tree succeeds. A mutating entrypoint may not reenter an active
+contract, and depth and state size are bounded.
 """
 
 from __future__ import annotations
@@ -27,8 +29,13 @@ ERR_FROZEN = "frozen"
 ERR_ENTRYPOINT = "unknown_entrypoint"
 ERR_GAS = "gas_limit"
 ERR_NO_RUNTIME = "no_runtime"
+ERR_DEPTH = "call_depth"
+ERR_REENTRANT = "reentrant"
+ERR_STATE_LIMIT = "state_limit"
 
 QUERY_GAS = 10_000_000
+MAX_DEPTH = 8
+MAX_STATE_BYTES = 1 << 20
 
 
 class ContractError(Exception):
@@ -100,16 +107,34 @@ class Contract:
 
 
 @dataclass(frozen=True)
+class Call:
+    contract: str
+    entrypoint: str
+    args: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class Request:
+    wasm: bytes
+    contract: str
+    entrypoint: str
+    gas: int
+    args: tuple[int, ...] = ()
+    state: bytes = b""
+
+
+@dataclass(frozen=True)
 class Outcome:
-    output: int
-    gas_used: int
+    output: int = 0
+    gas_used: int = 0
     state: bytes | None = None
+    calls: tuple[Call, ...] = ()
 
 
 class Executor:
     """Runs one entrypoint. Implementations must be deterministic."""
 
-    def execute(self, wasm: bytes, export: str, gas: int, *args: int) -> Outcome:
+    def execute(self, request: Request) -> Outcome:
         raise NotImplementedError
 
 
@@ -180,6 +205,23 @@ class Manager:
         gas: int,
         *args: int,
     ) -> Outcome:
+        sandbox: dict[str, bytes] = {}
+        outcome = self._call(sandbox, set(), address, abi_version, entrypoint, gas, args, 0)
+        for addr, state in sandbox.items():
+            self._contracts[addr].state = state
+        return outcome
+
+    def _call(
+        self,
+        sandbox: dict[str, bytes],
+        active: set[str],
+        address: str,
+        abi_version: int,
+        entrypoint: str,
+        gas: int,
+        args: tuple[int, ...],
+        depth: int,
+    ) -> Outcome:
         contract = self._contracts.get(address)
         if contract is None:
             raise ContractError(ERR_CONTRACT)
@@ -187,19 +229,68 @@ class Manager:
             raise ContractError(ERR_FROZEN)
         if contract.abi.version != abi_version:
             raise ContractError(ERR_ABI)
-        if contract.abi.find(entrypoint) is None:
+        entry = contract.abi.find(entrypoint)
+        if entry is None:
             raise ContractError(ERR_ENTRYPOINT)
         if gas == 0:
             raise ContractError(ERR_GAS)
         if self.executor is None:
             raise ContractError(ERR_NO_RUNTIME)
-        code = self._codes.get(contract.code_hash)
-        if code is None:
-            raise ContractError(ERR_CODE)
-        outcome = self.executor.execute(code.wasm, entrypoint, gas, *args)
-        if outcome.state is not None:
-            contract.state = bytes(outcome.state)
-        return outcome
+        if depth >= MAX_DEPTH:
+            raise ContractError(ERR_DEPTH)
+        if entry.mutating:
+            if address in active:
+                raise ContractError(ERR_REENTRANT)
+            active.add(address)
+        try:
+            code = self._codes.get(contract.code_hash)
+            if code is None:
+                raise ContractError(ERR_CODE)
+            state = sandbox.get(address, contract.state)
+            outcome = self.executor.execute(
+                Request(
+                    wasm=code.wasm,
+                    contract=address,
+                    entrypoint=entrypoint,
+                    gas=gas,
+                    args=args,
+                    state=bytes(state),
+                )
+            )
+            if outcome.gas_used > gas:
+                raise ContractError(ERR_GAS)
+            if outcome.state is not None and len(outcome.state) > MAX_STATE_BYTES:
+                raise ContractError(ERR_STATE_LIMIT)
+            left = gas - outcome.gas_used
+            total = outcome.gas_used
+            for call in outcome.calls:
+                callee = self._contracts.get(call.contract)
+                if callee is None:
+                    raise ContractError(ERR_CONTRACT)
+                sub = self._call(
+                    sandbox,
+                    active,
+                    call.contract,
+                    callee.abi.version,
+                    call.entrypoint,
+                    left,
+                    call.args,
+                    depth + 1,
+                )
+                if sub.gas_used > left:
+                    raise ContractError(ERR_GAS)
+                left -= sub.gas_used
+                total += sub.gas_used
+            if outcome.state is not None:
+                sandbox[address] = bytes(outcome.state)
+            return Outcome(
+                output=outcome.output,
+                gas_used=total,
+                state=sandbox.get(address, state),
+            )
+        finally:
+            if entry.mutating:
+                active.discard(address)
 
     def query(
         self,
@@ -222,7 +313,16 @@ class Manager:
         code = self._codes.get(contract.code_hash)
         if code is None:
             raise ContractError(ERR_CODE)
-        return self.executor.execute(code.wasm, entrypoint, QUERY_GAS, *args).output
+        return self.executor.execute(
+            Request(
+                wasm=code.wasm,
+                contract=address,
+                entrypoint=entrypoint,
+                gas=QUERY_GAS,
+                args=args,
+                state=bytes(contract.state),
+            )
+        ).output
 
     def migrate(
         self,
