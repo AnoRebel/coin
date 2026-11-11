@@ -14,6 +14,21 @@ make lint
 make test
 ```
 
+## Local setup
+
+```sh
+git clone https://github.com/AnoRebel/coin.git
+cd coin
+go build ./...                 # every binary and library
+uv sync --extra dev            # Python node, CLI, and test extras
+make devnet                    # single node and faucet on 127.0.0.1:8080
+make test                      # Go with -race, then pytest
+```
+
+`make devnet` runs `arned devnet --ephemeral`, which writes no state after it
+exits. `curl 127.0.0.1:8080/v1/status` reports the chain, height, and network.
+Point the SDKs and CLI at that address for local work.
+
 ## Repository map
 
 | Path | Purpose |
@@ -643,6 +658,53 @@ publish it. Non-consensus services can still roll or canary independently.
 6. Document the payload and error codes in `docs/api-reference.md`.
 7. Update `openspec/changes/arce-arne-network/tasks.md` only if the whole task
    is actually complete.
+
+## SDKs
+
+Both SDKs are thin clients over the REST surface: they build, sign, and submit
+the same canonical transactions the node accepts. Wallets derive from a BIP-39
+mnemonic at `m/44'/9999'/0'/0/index` and are bound to one network.
+
+Go, from `sdk/go/arne`:
+
+```go
+ctx := context.Background()
+client := arne.New("http://127.0.0.1:8080")
+
+payer, mnemonic, err := arne.NewWallet("arne:devnet")
+if err != nil {
+    panic(err)
+}
+
+native := arne.NativeAsset("arne:devnet")
+hash, err := payer.Send(ctx, client, arne.TxTransfer, arne.Payment{
+    To: "arce1...", Asset: native, Amount: 1_250_000_000,
+}.Payload())
+receipt, err := client.WaitReceipt(ctx, hash)
+```
+
+Python, from `arne.sdk`:
+
+```python
+from arne import types
+from arne.sdk import Client, Payment, Wallet
+
+client = Client("http://127.0.0.1:8080")
+payer = Wallet.new("arne:devnet")[0]
+native = types.native_asset("arne:devnet")
+
+hash = payer.send(client, types.TX_TRANSFER, Payment(
+    to="arce1...", asset=native, amount=1_250_000_000,
+).to_payload())
+receipt = client.wait_receipt(hash)
+```
+
+`Send`/`send` reads the signer's nonce, sets a one-hour expiry and the native
+fee asset, and signs; `WaitReceipt`/`wait_receipt` polls until the transaction
+is included. Errors are typed: `arne.IsCode(err, "ESCROW_NOT_FOUND")` in Go,
+`is_code(exc, "ESCROW_NOT_FOUND")` in Python, with the HTTP status on the error.
+`TestQuickstart` and `tests/test_sdk.py` exercise these flows against a devnet
+on every run; `example_test.go` is compiled with the package.
 
 ## Testing
 
