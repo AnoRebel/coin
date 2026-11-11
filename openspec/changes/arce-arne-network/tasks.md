@@ -191,7 +191,7 @@
 - [x] 16.8 Maintain the threat model with mitigations and release reviews; verify a new component requires an update
 - [x] 16.9 Enforce secure defaults and reject default credentials or wildcard credentialed CORS; verify startup failures
 - [x] 16.10 Implement signed reproducible releases, SBOM, checksums, and verification docs; verify signature, rebuild, and SBOM completeness
-- [ ] 16.11 Add continuous fuzzing, property tests, and differential fuzzing; verify no panic and no divergence (Go fuzz targets run nightly and a randomized Go/Python CBOR, transaction, and account-state differential test runs in CI; long-running corpora and cross-implementation governance and shielded fuzzing remain)
+- [ ] 16.11 Add continuous fuzzing, property tests, and differential fuzzing; verify no panic and no divergence (Go fuzz targets run nightly and a randomized Go/Python CBOR, transaction, account-state, and governance differential test runs in CI; long-running corpora and shielded fuzzing remain)
 - [ ] 16.12 Complete independent audits, bug bounty, disclosure policy, and incident-response runbooks; verify critical findings block launch
 - [x] 16.13 Implement the single-binary devnet with deterministic genesis and faucet; verify clean-machine start
 - [ ] 16.14 Implement Docker Compose with node, CometBFT, indexer, console, and connectors; verify healthy startup, persistence, and health gating
@@ -205,7 +205,7 @@
 
 - [ ] 17.1 Implement the full Python node on the `python` branch, including consensus wiring, ledger, API, CLI, and connectors; verify it joins a mixed testnet
 - [x] 17.2 Run conformance vectors in both implementations on every change; verify a corrupted vector blocks both
-- [ ] 17.3 Run differential fuzzing across encoding, transactions, state transitions, fees, governance, and shielded proofs; verify divergence is release-blocking (encoding, transaction envelopes, and account-state transitions with fees, allowances, batches, intents, and subscriptions are compared against Python on every conformance run; governance and shielded proofs remain)
+- [ ] 17.3 Run differential fuzzing across encoding, transactions, state transitions, fees, governance, and shielded proofs; verify divergence is release-blocking (encoding, transaction envelopes, account-state transitions with fees, allowances, batches, intents, and subscriptions, and governance lifecycles are compared against Python on every conformance run; shielded proofs remain)
 - [ ] 17.4 Automate branch synchronization of shared schemas and vectors; verify drift detection and same-tag release
 - [x] 17.5 Define and benchmark Python performance floors; verify block, API, and sync floors (`python -m arne.bench` / `make bench-python` checks block and import throughput at 200 tx/s and in-process API at 50 req/s)
 - [ ] 17.6 Publish the compatibility matrix per release with smoke tests; verify every listed combination (`docs/compatibility.md` lists the current protocol, transaction, and schema identifiers, `arned version --json` and `arne version --json` report them, and `make compat` fails on drift; release-to-release combinations await tagged releases in 17.7)

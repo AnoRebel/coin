@@ -14,11 +14,14 @@ import sys
 from typing import Any
 
 from . import cbor, ledger, types
+from . import governance as gov
 
 
 def _check(record: dict[str, Any]) -> dict[str, Any]:
     if record.get("kind") == "state":
         return _check_state(record)
+    if record.get("kind") == "governance":
+        return _check_governance(record)
     data = bytes.fromhex(record["hex"])
     value = cbor.decode(data)
     if record.get("kind") == "tx":
@@ -43,6 +46,93 @@ def _check_state(record: dict[str, Any]) -> dict[str, Any]:
             item["code"] = receipt.code
         receipts.append(item)
     return {"roots": roots, "receipts": receipts}
+
+
+def _check_governance(record: dict[str, Any]) -> dict[str, Any]:
+    spec = record["governance"]
+    state = gov.new(spec["network"], gov.Params(**spec["params"]))
+    applied: dict[str, Any] = {}
+    registry = gov.Registry()
+
+    def set_action(action: gov.Action, _proposal_: gov.Proposal) -> Any:
+        name = action.params.get("name", "")
+        value = action.params.get("value", 0)
+        applied[name] = value
+        return lambda: applied.pop(name, None)
+
+    def fail_action(_action: gov.Action, _proposal_: gov.Proposal) -> Any:
+        raise RuntimeError("boom")
+
+    registry.register("set", set_action)
+    registry.register("fail", fail_action)
+    errors: list[str] = []
+    changed: list[list[str]] = []
+    for op in spec["ops"]:
+        kind = op["op"]
+        try:
+            if kind == "submit":
+                gov.submit(
+                    state,
+                    _proposal_input(op["proposal"]),
+                    op["total_power"],
+                    op["now"],
+                )
+            elif kind == "advance":
+                changed.append(gov.advance(state, op["now"]))
+            elif kind == "vote":
+                gov.vote(
+                    state, op["id"], op["voter"], op["option"],
+                    op["weight"], op["now"],
+                )
+            elif kind == "queue":
+                gov.queue(state, op["id"], op["now"])
+            elif kind == "execute":
+                gov.execute(state, op["id"], op["now"], registry)
+            elif kind == "cancel":
+                gov.cancel(state, op["id"], op["actor"], op["now"])
+            else:
+                raise ValueError(f"unknown governance op {kind}")
+            errors.append("")
+        except gov.GovernanceError as exc:
+            errors.append(exc.code)
+        except Exception:  # noqa: BLE001 - handler failures are a verdict
+            errors.append("failed")
+    proposals = []
+    for pid in sorted(state.proposals):
+        proposal = state.proposals[pid]
+        proposals.append(
+            {
+                "id": proposal.id,
+                "status": proposal.status,
+                "yes": proposal.yes,
+                "no": proposal.no,
+                "abstain": proposal.abstain,
+                "timelock_end": proposal.timelock_end,
+                "refunded": proposal.refunded,
+                "execution_error": proposal.execution_error,
+            }
+        )
+    return {
+        "proposals": proposals,
+        "errors": errors,
+        "changed": changed,
+        "applied": [f"{key}={value}" for key, value in sorted(applied.items())],
+    }
+
+
+def _proposal_input(data: dict[str, Any]) -> gov.Proposal:
+    return gov.Proposal(
+        kind=data["kind"],
+        proposer=data["proposer"],
+        nonce=data["nonce"],
+        actions=[
+            gov.Action(type=action["type"], params=dict(action.get("params") or {}))
+            for action in data["actions"]
+        ],
+        deposit=data["deposit"],
+        activation_height=data["activation_height"],
+        title=data.get("title", ""),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
