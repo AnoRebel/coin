@@ -82,7 +82,7 @@
 
 ## 8. Programmability
 
-- [ ] 8.1 Integrate Wasmtime with deterministic configuration and fuel metering in Go and Python; verify identical gas for the same module and input
+- [x] 8.1 Integrate Wasmtime with deterministic configuration and fuel metering in Go and Python; verify identical gas for the same module and input (Wasmtime 50 in both, matching deterministic config, per-call fuel and resource limits, optional Go build tag with an `ErrUnavailable` stub, shared `spec/wasm/vectors.json` read by both suites, and `make test-wasm`)
 - [ ] 8.2 Implement deploy, instantiate, execute, query, migrate, and freeze with code hashes and versioned ABIs; verify lifecycle vectors
 - [ ] 8.3 Implement contract state isolation, nested-call rollback, and call-depth/memory limits; verify reentrancy and exhaustion failures
 - [ ] 8.4 Implement declarative templates for escrow, subscription, payroll, multisig, invoice, and conditional payment; verify template/reference-contract equivalence

@@ -26,6 +26,10 @@ arne = "arne.cli:main"
 dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.3",
+    "wasmtime>=50.0.1",
+]
+wasm = [
+    "wasmtime>=50.0.1",
 ]
 
 [build-system]
