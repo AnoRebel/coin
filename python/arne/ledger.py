@@ -44,6 +44,8 @@ SUB_EXPIRED = "SUBSCRIPTION_EXPIRED"
 SUB_LIMIT = "SUBSCRIPTION_LIMIT"
 ALLOWANCE_EXCEEDED = "ALLOWANCE_EXCEEDED"
 LIMIT_EXCEEDED = "LIMIT_EXCEEDED"
+INSUFFICIENT_STAKE = "INSUFFICIENT_STAKE"
+DELEGATION = "DELEGATION_INVALID"
 CONSERVATION = "CONSERVATION_VIOLATION"
 INVARIANT = "INVARIANT_VIOLATION"
 
@@ -86,6 +88,7 @@ class Params:
     max_batch_items: int = 100
     native_max_supply: int = 100_000_000_000_000_000  # 1e9 ARCE at 8 decimals
     max_tx_validity: int = 30 * 24 * 3600
+    unbonding_seconds: int = 21 * 24 * 3600
 
     def validate(self) -> None:
         if self.fee_burn_bps + self.fee_validator_bps + self.fee_treasury_bps != 10_000:
@@ -119,12 +122,18 @@ K_ALLOW_EXP = "allowance_expiry/%s/%s/%s"
 K_POOL = "pool/%s/%s"
 K_ROUTE = "route/%s"
 K_META = "meta/%s"
+K_STAKE = "stake/%s"
+K_DELEGATE = "delegation/%s"
+K_UNBOND = "unbonding/%s/%020d"
+K_UNBOND_SEQ = "unbond_seq/%s"
 
 POOL_FEE_SWAP = "fee_swap"
 POOL_VALIDATORS = "validators"
 POOL_TREASURY = "treasury"
 POOL_FAUCET = "faucet"
 POOL_COMMUNITY = "community"
+POOL_STAKED = "staked"
+POOL_UNBONDING = "unbonding"
 
 CHECK_TX_WINDOW = 64
 
@@ -168,6 +177,12 @@ class AccountInfo:
     nonce: int
     auth: str
     balances: dict[str, int]
+
+
+@dataclass
+class UnbondingEntry:
+    amount: int
+    release: int
 
 
 class State:
@@ -369,6 +384,54 @@ class State:
             return
         self._set_uint(K_ROUTE % asset, rate)
 
+    # --- bonded stake ---
+
+    def stake(self, addr: str) -> int:
+        return self._get_uint(K_STAKE % addr)
+
+    def delegation(self, addr: str) -> str:
+        raw = self._get(K_DELEGATE % addr)
+        return raw.decode() if raw else ""
+
+    def unbonding(self, addr: str) -> list[UnbondingEntry]:
+        prefix = "unbonding/" + addr + "/"
+        return [
+            self._unbonding_at(key)
+            for key in self.tree.keys()
+            if key.startswith(prefix)
+        ]
+
+    def _unbonding_at(self, key: str) -> UnbondingEntry:
+        raw = self._get(key)
+        if raw is None:
+            raise InvariantError(f"unbonding {key}: missing")
+        data = cbor.decode_map(raw)
+        amount = data.get("amount")
+        release = data.get("release")
+        if isinstance(amount, bool) or not isinstance(amount, int):
+            raise InvariantError(f"unbonding {key}: amount")
+        if isinstance(release, bool) or not isinstance(release, int):
+            raise InvariantError(f"unbonding {key}: release")
+        return UnbondingEntry(amount=amount, release=release)
+
+    def bonded_stake(self) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for key in self.tree.keys():
+            if key.startswith("stake/"):
+                amount = self._get_uint(key)
+                if amount > 0:
+                    out[key[len("stake/"):]] = amount
+        return out
+
+    def delegations(self) -> dict[str, str]:
+        out: dict[str, str] = {}
+        for key in self.tree.keys():
+            if key.startswith("delegation/"):
+                raw = self._get(key)
+                if raw:
+                    out[key[len("delegation/"):]] = raw.decode()
+        return out
+
     # --- accounts ---
 
     def account(self, addr: str) -> tuple[AccountInfo, bool]:
@@ -409,6 +472,7 @@ class State:
     def check_all(self) -> None:
         for asset_id in self.assets():
             self.check_conservation(asset_id)
+        self.check_stake()
 
     # --- transactions ---
 
@@ -554,6 +618,10 @@ class State:
             types.TX_REVOKE_ALLOWANCE: self._exec_revoke,
             types.TX_MINT: self._exec_mint,
             types.TX_BURN: self._exec_burn,
+            types.TX_BOND: lambda t, r: self._exec_bond(t, r),
+            types.TX_UNBOND: lambda t, r: self._exec_unbond(t, now, r),
+            types.TX_DELEGATE: lambda t, r: self._exec_delegate(t, r),
+            types.TX_WITHDRAW_UNBONDED: lambda t, r: self._exec_withdraw_unbonded(t, now, r),
         }.get(tx.tx_type)
         if handler is None:
             raise _err(INVALID_PAYLOAD, f"unsupported tx type {tx.tx_type!r}")
@@ -950,6 +1018,95 @@ class State:
         self._sub_balance(tx.signer, asset_id, amount)
         self._add_burned(asset_id, amount)
         self._event(receipt, "burn", asset=asset_id, amount=amount)
+
+    # --- bonded stake ---
+
+    def _exec_bond(self, tx: Tx, receipt: Receipt) -> None:
+        amount = _payload_uint(tx.payload, "amount")
+        if amount == 0:
+            raise _err(INVALID_PAYLOAD, "amount must be positive")
+        native = types.native_asset(self.network)
+        self._sub_balance(tx.signer, native, amount)
+        self._add_pool(POOL_STAKED, native, amount)
+        self._set_uint(K_STAKE % tx.signer, self.stake(tx.signer) + amount)
+        self._event(receipt, "bond", asset=native, amount=amount)
+
+    def _exec_unbond(self, tx: Tx, now: int, receipt: Receipt) -> None:
+        amount = _payload_uint(tx.payload, "amount")
+        if amount == 0:
+            raise _err(INVALID_PAYLOAD, "amount must be positive")
+        held = self.stake(tx.signer)
+        if amount > held:
+            raise _err(INSUFFICIENT_STAKE, f"unbond {amount} above stake {held}")
+        native = types.native_asset(self.network)
+        self._set_uint(K_STAKE % tx.signer, held - amount)
+        self._sub_pool(POOL_STAKED, native, amount)
+        self._add_pool(POOL_UNBONDING, native, amount)
+        seq = self._get_uint(K_UNBOND_SEQ % tx.signer)
+        self._set_uint(K_UNBOND_SEQ % tx.signer, seq + 1)
+        release = now + self.params.unbonding_seconds
+        self._set(K_UNBOND % (tx.signer, seq), cbor.encode({"amount": amount, "release": release}))
+        self._event(receipt, "unbond", asset=native, amount=amount, release=release)
+
+    def _exec_delegate(self, tx: Tx, receipt: Receipt) -> None:
+        delegate = _payload_str(tx.payload, "delegate")
+        if delegate:
+            try:
+                validate_address(delegate, self.network)
+            except Exception as exc:
+                raise _err(DELEGATION, f"delegate address: {exc}") from exc
+            if delegate == tx.signer:
+                raise _err(DELEGATION, "self-delegation")
+            at = delegate
+            while at:
+                if at == tx.signer:
+                    raise _err(DELEGATION, "delegation cycle")
+                at = self.delegation(at)
+        if self.stake(tx.signer) == 0:
+            raise _err(INSUFFICIENT_STAKE, "bond before delegating")
+        if delegate:
+            self._set(K_DELEGATE % tx.signer, delegate.encode())
+        else:
+            self._del(K_DELEGATE % tx.signer)
+        self._event(receipt, "delegate", delegate=delegate)
+
+    def _exec_withdraw_unbonded(self, tx: Tx, now: int, receipt: Receipt) -> None:
+        prefix = "unbonding/" + tx.signer + "/"
+        total = 0
+        for key in list(self.tree.keys()):
+            if not key.startswith(prefix):
+                continue
+            entry = self._unbonding_at(key)
+            if entry.release > now:
+                continue
+            total += entry.amount
+            self._del(key)
+        if total == 0:
+            return
+        native = types.native_asset(self.network)
+        self._sub_pool(POOL_UNBONDING, native, total)
+        self._add_balance(tx.signer, native, total)
+        self._event(receipt, "withdraw_unbonded", asset=native, amount=total)
+
+    def check_stake(self) -> None:
+        native = types.native_asset(self.network)
+        stake = sum(
+            self._get_uint(key) for key in self.tree.keys() if key.startswith("stake/")
+        )
+        if self.pool_balance(POOL_STAKED, native) != stake:
+            raise InvariantError(
+                f"staked pool {self.pool_balance(POOL_STAKED, native)} != stake {stake}"
+            )
+        unbonding = sum(
+            self._unbonding_at(key).amount
+            for key in self.tree.keys()
+            if key.startswith("unbonding/")
+        )
+        if self.pool_balance(POOL_UNBONDING, native) != unbonding:
+            raise InvariantError(
+                f"unbonding pool {self.pool_balance(POOL_UNBONDING, native)}"
+                f" != claims {unbonding}"
+            )
 
 
 def _payload_str(payload: dict[str, Any], key: str) -> str:

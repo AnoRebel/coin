@@ -1084,3 +1084,144 @@ func TestSubscriptionAuthorizationAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestBondUnbondWithdraw(t *testing.T) {
+	f := newFixture(t)
+	native := protocol.NativeAsset(testNet)
+	start := f.state.Balance(f.alice.Address, native)
+
+	r := f.apply(t, f.tx(t, f.alice, protocol.TxBond, map[string]any{"amount": uint64(50_000_000)}, 0))
+	if !r.Success {
+		t.Fatalf("bond: %s %s", r.Code, r.Error)
+	}
+	if got := f.state.Stake(f.alice.Address); got != 50_000_000 {
+		t.Fatalf("stake = %d", got)
+	}
+	if got := f.state.PoolBalance(PoolStaked, native); got != 50_000_000 {
+		t.Fatalf("staked pool = %d", got)
+	}
+	if got := f.state.Balance(f.alice.Address, native); got != start-50_000_000-r.Fee {
+		t.Fatalf("balance = %d, want %d", got, start-50_000_000-r.Fee)
+	}
+	if err := f.state.CheckAll(); err != nil {
+		t.Fatal(err)
+	}
+
+	f.state.Params.UnbondingSeconds = 60
+	now := uint64(1_700_000_200)
+	r = f.applyAt(t, f.tx(t, f.alice, protocol.TxUnbond, map[string]any{"amount": uint64(20_000_000)}, 1), now)
+	if !r.Success {
+		t.Fatalf("unbond: %s %s", r.Code, r.Error)
+	}
+	if got := f.state.Stake(f.alice.Address); got != 30_000_000 {
+		t.Fatalf("stake after unbond = %d", got)
+	}
+	if got := f.state.PoolBalance(PoolUnbonding, native); got != 20_000_000 {
+		t.Fatalf("unbonding pool = %d", got)
+	}
+	claims, err := f.state.Unbonding(f.alice.Address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claims) != 1 || claims[0].Amount != 20_000_000 || claims[0].Release != now+60 {
+		t.Fatalf("claims = %+v", claims)
+	}
+	if err := f.state.CheckAll(); err != nil {
+		t.Fatal(err)
+	}
+
+	// A withdrawal before maturity is a successful no-op.
+	r = f.applyAt(t, f.tx(t, f.alice, protocol.TxWithdrawUnbonded, map[string]any{}, 2), now+59)
+	if !r.Success || len(r.Events) != 0 {
+		t.Fatalf("early withdraw = %+v", r)
+	}
+	if got := f.state.PoolBalance(PoolUnbonding, native); got != 20_000_000 {
+		t.Fatalf("early withdraw released %d", got)
+	}
+
+	before := f.state.Balance(f.alice.Address, native)
+	r = f.applyAt(t, f.tx(t, f.alice, protocol.TxWithdrawUnbonded, map[string]any{}, 3), now+60)
+	if !r.Success {
+		t.Fatalf("withdraw: %s %s", r.Code, r.Error)
+	}
+	if got := f.state.Balance(f.alice.Address, native); got != before+20_000_000-r.Fee {
+		t.Fatalf("withdraw balance = %d, want %d", got, before+20_000_000-r.Fee)
+	}
+	if got := f.state.PoolBalance(PoolUnbonding, native); got != 0 {
+		t.Fatalf("unbonding pool after withdraw = %d", got)
+	}
+	if claims, _ := f.state.Unbonding(f.alice.Address); len(claims) != 0 {
+		t.Fatalf("claims after withdraw = %+v", claims)
+	}
+	if err := f.state.CheckAll(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDelegation(t *testing.T) {
+	f := newFixture(t)
+	for i, kp := range []*protocol.KeyPair{f.alice, f.carol} {
+		amount := uint64(10_000_000)
+		if i == 1 {
+			amount = 5_000_000
+		}
+		if r := f.apply(t, f.tx(t, kp, protocol.TxBond, map[string]any{"amount": amount}, 0)); !r.Success {
+			t.Fatalf("bond %d: %s %s", i, r.Code, r.Error)
+		}
+	}
+	r := f.apply(t, f.tx(t, f.carol, protocol.TxDelegate, map[string]any{"delegate": f.alice.Address}, 1))
+	if !r.Success {
+		t.Fatalf("delegate: %s %s", r.Code, r.Error)
+	}
+	if got := f.state.Delegation(f.carol.Address); got != f.alice.Address {
+		t.Fatalf("delegation = %q", got)
+	}
+	if got := f.state.Delegations()[f.carol.Address]; got != f.alice.Address {
+		t.Fatalf("delegations = %q", got)
+	}
+
+	// Alice delegating back to Carol closes a cycle.
+	r = f.apply(t, f.tx(t, f.alice, protocol.TxDelegate, map[string]any{"delegate": f.carol.Address}, 1))
+	if r.Success || r.Code != CodeDelegation {
+		t.Fatalf("cycle = %+v", r)
+	}
+	// Self-delegation is rejected.
+	r = f.apply(t, f.tx(t, f.alice, protocol.TxDelegate, map[string]any{"delegate": f.alice.Address}, 1))
+	if r.Success || r.Code != CodeDelegation {
+		t.Fatalf("self delegation = %+v", r)
+	}
+	// Clearing a delegation is allowed.
+	r = f.apply(t, f.tx(t, f.carol, protocol.TxDelegate, map[string]any{"delegate": ""}, 2))
+	if !r.Success || f.state.Delegation(f.carol.Address) != "" {
+		t.Fatalf("clear delegation = %+v", r)
+	}
+}
+
+func TestBondRejections(t *testing.T) {
+	f := newFixture(t)
+	cases := []struct {
+		name string
+		tx   protocol.Tx
+		code Code
+	}{
+		{"zero bond", f.tx(t, f.alice, protocol.TxBond, map[string]any{"amount": uint64(0)}, 0), CodeInvalidPayload},
+		{"bond above balance", f.tx(t, f.alice, protocol.TxBond, map[string]any{"amount": uint64(2_000_000_000)}, 0), CodeInsufficientFunds},
+		{"unbond without stake", f.tx(t, f.alice, protocol.TxUnbond, map[string]any{"amount": uint64(1)}, 0), CodeInsufficientStake},
+		{"delegate without stake", f.tx(t, f.alice, protocol.TxDelegate, map[string]any{"delegate": f.bob.Address}, 0), CodeInsufficientStake},
+	}
+	for _, tc := range cases {
+		if r := f.apply(t, tc.tx); r.Success || r.Code != tc.code {
+			t.Fatalf("%s = %+v, want %s", tc.name, r, tc.code)
+		}
+	}
+	if err := f.state.CheckAll(); err != nil {
+		t.Fatal(err)
+	}
+	// A wrong-network delegate address is rejected.
+	if r := f.apply(t, f.tx(t, f.alice, protocol.TxBond, map[string]any{"amount": uint64(1_000_000)}, 0)); !r.Success {
+		t.Fatalf("bond: %s %s", r.Code, r.Error)
+	}
+	if r := f.apply(t, f.tx(t, f.alice, protocol.TxDelegate, map[string]any{"delegate": "arce-mainnet1qxyz"}, 1)); r.Success || r.Code != CodeDelegation {
+		t.Fatalf("wrong-network delegate = %+v", r)
+	}
+}

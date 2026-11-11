@@ -345,6 +345,7 @@ func ledgerVectors() map[string]any {
 		keys[name] = kp
 	}
 	params := ledger.DefaultParams()
+	params.UnbondingSeconds = 60
 	usdID := "usd:" + protocol.ShortNetwork(network)
 	native := protocol.NativeAsset(network)
 	genesis := ledger.Genesis{
@@ -541,6 +542,29 @@ func ledgerVectors() map[string]any {
 		mk("carol", protocol.TxTransfer, map[string]any{
 			"asset": native, "to": keys["alice"].Address, "amount": uint64(1_000), "max_arce_fee": uint64(1_000),
 		}, native),
+	)
+	// Bonding uses native ARCE only. Pin committed nonces before the staking
+	// steps because the failed transfers above consumed none.
+	for name, kp := range keys {
+		account, _ := st.Account(kp.Address)
+		nonces[name] = account.Nonce
+	}
+	run(16, 1_700_001_500, nil,
+		mk("alice", protocol.TxBond, map[string]any{"amount": uint64(10_000_000)}, native),
+		mk("bob", protocol.TxBond, map[string]any{"amount": uint64(5_000_000)}, native),
+		mk("carol", protocol.TxBond, map[string]any{"amount": uint64(2_000_000)}, native),
+		mk("carol", protocol.TxDelegate, map[string]any{"delegate": keys["alice"].Address}, native),
+	)
+	run(17, 1_700_001_600, nil,
+		mk("alice", protocol.TxUnbond, map[string]any{"amount": uint64(4_000_000)}, native),
+		mk("alice", protocol.TxUnbond, map[string]any{"amount": uint64(7_000_000)}, native),
+		mk("bob", protocol.TxDelegate, map[string]any{"delegate": keys["carol"].Address}, native),
+		mk("carol", protocol.TxDelegate, map[string]any{"delegate": keys["carol"].Address}, native),
+	)
+	run(18, 1_700_001_800, nil,
+		mk("alice", protocol.TxWithdrawUnbonded, map[string]any{}, native),
+		mk("bob", protocol.TxWithdrawUnbonded, map[string]any{}, native),
+		mk("carol", protocol.TxDelegate, map[string]any{"delegate": ""}, native),
 	)
 	return map[string]any{
 		"network": network, "chain": chain, "mnemonic": mnemonic,

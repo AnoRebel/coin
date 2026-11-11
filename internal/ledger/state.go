@@ -420,5 +420,5 @@ func (s *State) CheckAll() error {
 			return err
 		}
 	}
-	return nil
+	return s.CheckStake()
 }

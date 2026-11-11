@@ -861,6 +861,38 @@ node still gives CometBFT a static validator set. Wire `AdvanceEpoch` and
 `DistributeRewards` into `FinalizeBlock` before treating on-chain staking or
 rewards as live.
 
+### Ledger bonded stake
+
+`internal/ledger` also carries the ARCE bonded by ordinary holders for
+governance voting power. This is separate from validator staking: it is a
+ledger balance lock, not a consensus registration. Four transaction types
+exist:
+
+| Type | Payload | Effect |
+|------|---------|--------|
+| `bond` | `amount` | Moves native ARCE from the signer into the `staked` pool |
+| `unbond` | `amount` | Moves ARCE from `staked` into `unbonding` with a release time |
+| `delegate` | `delegate` | Points the signer's bonded ARCE at another account; `""` clears it |
+| `withdraw_unbonded` | none | Credits every matured unbonding claim back to the signer |
+
+Bonding is native-only. `unbond` never releases funds immediately: the claim
+matures after `unbonding_seconds` (21 days by default) and pays out on
+`withdraw_unbonded`. A withdrawal before maturity is a successful no-op, so a
+client can retry it. Self-delegation and delegation cycles are rejected with
+`DELEGATION_INVALID`; unbonding more than the bonded amount is
+`INSUFFICIENT_STAKE`.
+
+The `staked` and `unbonding` pools make the lock visible to
+`CheckConservation`, and `CheckStake` additionally requires the pools to equal
+the sum of per-account claims. `BondedStake()` and `Delegations()` are the read
+models `governance.VotingPower` consumes; a voter with delegated stake casts
+the delegate's ballot while the delegator stays attributed.
+
+`python/arne/ledger.py` mirrors the same keys, payloads, errors, and pool
+accounting, and `spec/vectors/ledger.json` drives both implementations through
+bonding, unbonding, failed withdrawals, delegation, cycles, and withdrawal
+after maturity.
+
 ## Slashing
 
 `internal/slashing` (mirrored by `python/arne/slashing.py`) accepts evidence,

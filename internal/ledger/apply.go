@@ -46,6 +46,8 @@ const (
 	CodeSubLimit          Code = "SUBSCRIPTION_LIMIT"
 	CodeAllowanceExceeded Code = "ALLOWANCE_EXCEEDED"
 	CodeLimitExceeded     Code = "LIMIT_EXCEEDED"
+	CodeInsufficientStake Code = "INSUFFICIENT_STAKE"
+	CodeDelegation        Code = "DELEGATION_INVALID"
 	CodeConservation      Code = "CONSERVATION_VIOLATION"
 	CodeInvariant         Code = "INVARIANT_VIOLATION"
 )
@@ -306,6 +308,14 @@ func (s *State) execute(tx protocol.Tx, now uint64, r *Receipt) error {
 		return s.execMint(tx, r)
 	case protocol.TxBurn:
 		return s.execBurn(tx, r)
+	case protocol.TxBond:
+		return s.execBond(tx, now, r)
+	case protocol.TxUnbond:
+		return s.execUnbond(tx, now, r)
+	case protocol.TxDelegate:
+		return s.execDelegate(tx, now, r)
+	case protocol.TxWithdrawUnbonded:
+		return s.execWithdrawUnbonded(tx, now, r)
 	default:
 		return txErr(CodeInvalidPayload, "unsupported tx type %q", tx.Type)
 	}

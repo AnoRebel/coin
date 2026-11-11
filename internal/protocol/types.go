@@ -505,21 +505,25 @@ func (s Signature) ToCBOR() map[string]any {
 
 // Transaction types.
 const (
-	TxTransfer        = "transfer"
-	TxBatch           = "batch"
-	TxRegisterAsset   = "register_asset"
-	TxCreateEscrow    = "create_escrow"
-	TxReleaseEscrow   = "release_escrow"
-	TxRefundEscrow    = "refund_escrow"
-	TxApprove         = "approve_allowance"
-	TxTransferFrom    = "transfer_from"
-	TxRevokeAllowance = "revoke_allowance"
-	TxMint            = "mint"
-	TxBurn            = "burn"
-	TxCreateIntent    = "create_intent"
-	TxCreateSub       = "create_subscription"
-	TxChargeSub       = "charge_subscription"
-	TxCancelSub       = "cancel_subscription"
+	TxTransfer         = "transfer"
+	TxBatch            = "batch"
+	TxRegisterAsset    = "register_asset"
+	TxCreateEscrow     = "create_escrow"
+	TxReleaseEscrow    = "release_escrow"
+	TxRefundEscrow     = "refund_escrow"
+	TxApprove          = "approve_allowance"
+	TxTransferFrom     = "transfer_from"
+	TxRevokeAllowance  = "revoke_allowance"
+	TxMint             = "mint"
+	TxBurn             = "burn"
+	TxCreateIntent     = "create_intent"
+	TxCreateSub        = "create_subscription"
+	TxChargeSub        = "charge_subscription"
+	TxCancelSub        = "cancel_subscription"
+	TxBond             = "bond"
+	TxUnbond           = "unbond"
+	TxDelegate         = "delegate"
+	TxWithdrawUnbonded = "withdraw_unbonded"
 )
 
 var txTypes = map[string]bool{
@@ -528,6 +532,7 @@ var txTypes = map[string]bool{
 	TxApprove: true, TxTransferFrom: true, TxRevokeAllowance: true,
 	TxMint: true, TxBurn: true, TxCreateIntent: true,
 	TxCreateSub: true, TxChargeSub: true, TxCancelSub: true,
+	TxBond: true, TxUnbond: true, TxDelegate: true, TxWithdrawUnbonded: true,
 }
 
 // Tx is the versioned transaction envelope. Signatures are excluded from the

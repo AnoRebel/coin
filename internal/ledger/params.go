@@ -10,31 +10,33 @@ import (
 // Params are consensus parameters. Defaults are governance-configurable and
 // pinned in the genesis file; changing them requires a network upgrade.
 type Params struct {
-	BaseFee         uint64 `json:"base_fee"`
-	MinFee          uint64 `json:"min_fee"`
-	MaxPriorityFee  uint64 `json:"max_priority_fee"`
-	FeeBurnBps      uint32 `json:"fee_burn_bps"`
-	FeeValidatorBps uint32 `json:"fee_validator_bps"`
-	FeeTreasuryBps  uint32 `json:"fee_treasury_bps"`
-	MaxMemoBytes    int    `json:"max_memo_bytes"`
-	MaxBatchItems   int    `json:"max_batch_items"`
-	NativeMaxSupply uint64 `json:"native_max_supply"`
-	MaxTxValidity   uint64 `json:"max_tx_validity"` // seconds, 0 = unlimited
+	BaseFee          uint64 `json:"base_fee"`
+	MinFee           uint64 `json:"min_fee"`
+	MaxPriorityFee   uint64 `json:"max_priority_fee"`
+	FeeBurnBps       uint32 `json:"fee_burn_bps"`
+	FeeValidatorBps  uint32 `json:"fee_validator_bps"`
+	FeeTreasuryBps   uint32 `json:"fee_treasury_bps"`
+	MaxMemoBytes     int    `json:"max_memo_bytes"`
+	MaxBatchItems    int    `json:"max_batch_items"`
+	NativeMaxSupply  uint64 `json:"native_max_supply"`
+	MaxTxValidity    uint64 `json:"max_tx_validity"` // seconds, 0 = unlimited
+	UnbondingSeconds uint64 `json:"unbonding_seconds"`
 }
 
 // DefaultParams returns mainnet-class defaults.
 func DefaultParams() Params {
 	return Params{
-		BaseFee:         1000,
-		MinFee:          1000,
-		MaxPriorityFee:  1_000_000_000_000,
-		FeeBurnBps:      5000,
-		FeeValidatorBps: 3000,
-		FeeTreasuryBps:  2000,
-		MaxMemoBytes:    256,
-		MaxBatchItems:   100,
-		NativeMaxSupply: 100_000_000_000_000_000, // 1e9 ARCE at 8 decimals
-		MaxTxValidity:   30 * 24 * 3600,
+		BaseFee:          1000,
+		MinFee:           1000,
+		MaxPriorityFee:   1_000_000_000_000,
+		FeeBurnBps:       5000,
+		FeeValidatorBps:  3000,
+		FeeTreasuryBps:   2000,
+		MaxMemoBytes:     256,
+		MaxBatchItems:    100,
+		NativeMaxSupply:  100_000_000_000_000_000, // 1e9 ARCE at 8 decimals
+		MaxTxValidity:    30 * 24 * 3600,
+		UnbondingSeconds: 21 * 24 * 3600,
 	}
 }
 
@@ -71,6 +73,10 @@ const (
 	kPool      = "pool/%s/%s"
 	kRoute     = "route/%s"
 	kMeta      = "meta/%s"
+	kStake     = "stake/%s"
+	kDelegate  = "delegation/%s"
+	kUnbond    = "unbonding/%s/%020d"
+	kUnbondSeq = "unbond_seq/%s"
 )
 
 // Pool names.
@@ -80,6 +86,8 @@ const (
 	PoolTreasury   = "treasury"
 	PoolFaucet     = "faucet"
 	PoolCommunity  = "community"
+	PoolStaked     = "staked"
+	PoolUnbonding  = "unbonding"
 )
 
 func accountAuth(b []byte) string { return string(b) }

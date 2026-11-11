@@ -601,3 +601,68 @@ def test_subscription_authorization_and_expiry(f: Fixture) -> None:
         invalid = f.apply_at(f.tx(f.alice, types.TX_CREATE_SUB, payload, 3), start + 300)
         assert invalid.code == "INVALID_PAYLOAD"
     f.state.check_all()
+
+
+def test_bond_unbond_withdraw(f: Fixture) -> None:
+    native = NATIVE
+    start = f.state.balance(f.alice.address, native)
+    receipt = f.apply(f.tx(f.alice, types.TX_BOND, {"amount": 50_000_000}, 0))
+    assert receipt.success
+    assert f.state.stake(f.alice.address) == 50_000_000
+    assert f.state.pool_balance(ledger.POOL_STAKED, native) == 50_000_000
+    assert f.state.balance(f.alice.address, native) == start - 50_000_000 - receipt.fee
+    f.state.check_all()
+
+    f.state.params.unbonding_seconds = 60
+    now = 1_700_000_200
+    receipt = f.apply_at(f.tx(f.alice, types.TX_UNBOND, {"amount": 20_000_000}, 1), now)
+    assert receipt.success
+    assert f.state.stake(f.alice.address) == 30_000_000
+    assert f.state.pool_balance(ledger.POOL_UNBONDING, native) == 20_000_000
+    claims = f.state.unbonding(f.alice.address)
+    assert [(c.amount, c.release) for c in claims] == [(20_000_000, now + 60)]
+    f.state.check_all()
+
+    receipt = f.apply_at(f.tx(f.alice, types.TX_WITHDRAW_UNBONDED, {}, 2), now + 59)
+    assert receipt.success and not receipt.events
+    assert f.state.pool_balance(ledger.POOL_UNBONDING, native) == 20_000_000
+
+    before = f.state.balance(f.alice.address, native)
+    receipt = f.apply_at(f.tx(f.alice, types.TX_WITHDRAW_UNBONDED, {}, 3), now + 60)
+    assert receipt.success
+    assert f.state.balance(f.alice.address, native) == before + 20_000_000 - receipt.fee
+    assert f.state.pool_balance(ledger.POOL_UNBONDING, native) == 0
+    assert f.state.unbonding(f.alice.address) == []
+    f.state.check_all()
+
+
+def test_delegation(f: Fixture) -> None:
+    assert f.apply(f.tx(f.alice, types.TX_BOND, {"amount": 10_000_000}, 0)).success
+    assert f.apply(f.tx(f.carol, types.TX_BOND, {"amount": 5_000_000}, 0)).success
+    receipt = f.apply(f.tx(f.carol, types.TX_DELEGATE, {"delegate": f.alice.address}, 1))
+    assert receipt.success
+    assert f.state.delegation(f.carol.address) == f.alice.address
+    assert f.state.delegations()[f.carol.address] == f.alice.address
+
+    receipt = f.apply(f.tx(f.alice, types.TX_DELEGATE, {"delegate": f.carol.address}, 1))
+    assert not receipt.success and receipt.code == ledger.DELEGATION
+    receipt = f.apply(f.tx(f.alice, types.TX_DELEGATE, {"delegate": f.alice.address}, 1))
+    assert not receipt.success and receipt.code == ledger.DELEGATION
+    receipt = f.apply(f.tx(f.carol, types.TX_DELEGATE, {"delegate": ""}, 2))
+    assert receipt.success and f.state.delegation(f.carol.address) == ""
+
+
+def test_bond_rejections(f: Fixture) -> None:
+    cases = [
+        (f.tx(f.alice, types.TX_BOND, {"amount": 0}, 0), ledger.INVALID_PAYLOAD),
+        (f.tx(f.alice, types.TX_BOND, {"amount": 2_000_000_000}, 0), ledger.INSUFFICIENT_FUNDS),
+        (f.tx(f.alice, types.TX_UNBOND, {"amount": 1}, 0), ledger.INSUFFICIENT_STAKE),
+        (f.tx(f.alice, types.TX_DELEGATE, {"delegate": f.bob.address}, 0), ledger.INSUFFICIENT_STAKE),
+    ]
+    for tx, code in cases:
+        receipt = f.apply(tx)
+        assert not receipt.success and receipt.code == code, receipt
+    f.state.check_all()
+    assert f.apply(f.tx(f.alice, types.TX_BOND, {"amount": 1_000_000}, 0)).success
+    receipt = f.apply(f.tx(f.alice, types.TX_DELEGATE, {"delegate": "arce-mainnet1qxyz"}, 1))
+    assert not receipt.success and receipt.code == ledger.DELEGATION
