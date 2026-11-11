@@ -1,0 +1,327 @@
+# Connectors and compliance
+
+The ISO 20022, ILPv4/Open Payments, EVM bridge, reconciliation, and compliance
+adapters are **libraries**, not a running connector. An embedding service calls
+them and carries state; the node does not yet route settlement through them, so
+nothing here changes ledger balances on its own. The OpenSpec change tracks the
+runtime in tasks 16.14 and 18.2.
+
+| Package | Purpose | Not implemented |
+| --- | --- | --- |
+| `internal/connector/iso20022` | build and parse `pain.001`, `pacs.008`, `camt.053` | message transport, bank connectivity |
+| `internal/connector/ilp` | addresses, prepare/fulfill, quotes, grants, escrow, STREAM | a connector daemon and routing |
+| `internal/connector/evm` | bridge message guard, finality, limits, pause, replay | an EVM client or relayer |
+| `internal/connector/reconcile` | match operations to external confirmations | durable storage |
+| `internal/connector/limits` | rolling exposure limits with governed changes | persistence |
+| `internal/compliance/*` | policy, sanctions, monitoring, travel rule, VC/KYB | provider credentials and a runtime hook |
+
+Python parity lives in `python/arne/iso20022.py`, `ilp.py`, `evm_bridge.py`,
+`connector*.py`, `policy.py`, `monitoring.py`, and `audit.py`. Shared fixtures
+are under `spec/vectors/`, and both implementations must reproduce them.
+
+Every JSON sample on this page is executed by `go test ./tests`, so a payload
+that no longer parses fails the build.
+
+## ISO 20022
+
+`pacs.008` (customer credit transfer), `pain.001` (payment initiation), and
+`camt.053` (bank statement) use pinned schema versions:
+
+| Message | Namespace |
+| --- | --- |
+| `pacs.008.001.13` | `urn:iso:std:iso:20022:tech:xsd:pacs.008.001.13` |
+| `pain.001.001.12` | `urn:iso:std:iso:20022:tech:xsd:pain.001.001.12` |
+| `camt.053.001.13` | `urn:iso:std:iso:20022:tech:xsd:camt.053.001.13` |
+
+The mapping is strict because a silent coercion in a payment message is a bug.
+It checks text limits in characters, ISO 4217 currency shape, 8- or 11-character
+BICs, 5–34 alphanumeric account identifiers, positive decimal amounts with at
+most five fraction digits, and RFC 3339 timestamps. Amounts stay decimal
+strings; no float is involved.
+
+A transfer maps to both `pacs.008` and `pain.001`:
+
+<!-- arne-sample=iso-transfer -->
+```json
+{
+  "message_id": "ARNE-MSG-0001",
+  "end_to_end_id": "ARNE-E2E-0001",
+  "created_at": "2026-11-03T10:00:00Z",
+  "amount": {"currency": "TZS", "value": "1500.50"},
+  "debtor": {
+    "name": "Amina Hassan",
+    "account": "DE89370400440532013000",
+    "agent": "DEUTDEFF",
+    "country": "TZ"
+  },
+  "creditor": {
+    "name": "John Mwangi",
+    "account": "DE89370400440532013001",
+    "agent": "DEUTDEFF500",
+    "country": "KE"
+  },
+  "remittance": "invoice 42"
+}
+```
+
+Go:
+
+```go
+transfer := iso20022.Transfer{ /* fields above */ }
+raw, err := iso20022.BuildPacs008(transfer)   // or BuildPain001
+parsed, err := iso20022.ParsePacs008(raw)    // or ParsePain001
+```
+
+`ParsePacs008` and `ParsePain001` reject a document whose root element or
+namespace is a different message type (`ErrMessageType`) rather than guessing.
+`CountTransactions` reports the number of credit transfers without a full
+parse, for routing decisions.
+
+A statement maps to `camt.053`. Balances use `OPBD`, `CLBD`, or `ITBD`; entries
+use `CRDT`/`DBIT`, `BOOK`/`PDNG`, and a `YYYY-MM-DD` booking date. Every amount
+must use the account currency, and an entry cannot name both a debtor and a
+creditor.
+
+<!-- arne-sample=iso-statement -->
+```json
+{
+  "message_id": "ARNE-STMT-0001",
+  "created_at": "2026-11-03T10:00:00Z",
+  "account": "DE89370400440532013000",
+  "currency": "TZS",
+  "balances": [
+    {"type": "OPBD", "amount": {"currency": "TZS", "value": "10000.00"}, "direction": "CRDT"}
+  ],
+  "entries": [
+    {
+      "amount": {"currency": "TZS", "value": "1500.50"},
+      "direction": "CRDT",
+      "status": "BOOK",
+      "booking_date": "2026-11-03",
+      "end_to_end_id": "ARNE-E2E-0001",
+      "debtor_name": "Amina Hassan"
+    }
+  ]
+}
+```
+
+Keep `message_id` and `end_to_end_id` stable across retries: they are the join
+keys when a bank confirms or replays a message. A 35-character cap applies to
+both.
+
+## ILPv4 and Open Payments
+
+Addresses are at most 1023 bytes, at least two dot-separated segments, each
+1–64 characters of `[A-Za-z0-9_~-]`; a single trailing dot is the address-prefix
+form. Times are unix seconds in the model and ISO 8601 on the wire, so adapters
+convert at the boundary and expiry comparisons stay exact.
+
+A prepare carries a 32-byte SHA-256 execution condition; the receiver fulfills
+it by revealing the preimage. Hex is shown here for readability; the Go and
+Python models carry bytes.
+
+<!-- arne-sample=ilp-prepare -->
+```json
+{
+  "prepare": {
+    "amount": 1500,
+    "expires_at": 200,
+    "condition": "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd",
+    "destination": "g.arne.testnet.amina"
+  },
+  "fulfillment": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "now": 100
+}
+```
+
+Go:
+
+```go
+prepare := ilp.Prepare{Amount: 1500, ExpiresAt: 200, Condition: condition,
+    Destination: "g.arne.testnet.amina"}
+if err := prepare.Validate(now); err != nil { /* expired or malformed */ }
+fulfillment, err := prepare.Fulfill(now, preimage)
+```
+
+`Fulfill` fails after expiry or when the preimage does not hash to the
+condition (`ErrCondition`). `NewReject` validates the three-character
+`F`/`T`/`R` code and the 512-character message. `Quote` requires positive
+amounts, an optional zero fee, and a future expiry; `Grant` requires a token,
+unique access types (`incoming-payment`, `quote`, `outgoing-payment`), known
+actions, and a future expiry, and `Check` enforces the action. `NewEscrow`
+builds an HTLC that can only be claimed with the fulfillment before expiry or
+refunded after it. `NewStream` totals receipts and rejects a replay.
+
+## EVM bridging
+
+The bridge guard is stateful and not safe for concurrent use: serialize
+submissions, because replay and rate-limit decisions depend on earlier ones. It
+expects an observed chain event; it has no client and signs nothing.
+
+<!-- arne-sample=evm-submission -->
+```json
+{
+  "config": {
+    "chain_id": 1,
+    "finality": 12,
+    "limits": [{"asset": "arce:testnet/arce", "max": 2000, "window": 60}]
+  },
+  "message": {
+    "id": "ac69a86fd83506132a6f884b2619e71a",
+    "direction": "inbound",
+    "chain_id": 1,
+    "block_number": 1000,
+    "tx_hash": "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "log_index": 0,
+    "asset": "arce:testnet/arce",
+    "amount": 1500,
+    "sender": "0x1111111111111111111111111111111111111111",
+    "recipient": "amina",
+    "confirmations": 12
+  },
+  "now": 100
+}
+```
+
+The ID is not free-form: the guard recomputes it from
+`chain_id`, `tx_hash`, and `log_index` and rejects a mismatch. It also enforces
+the configured chain, a 0x-prefixed 64-character lowercase hash, at least
+`finality` confirmations, a positive amount, and a rolling per-asset limit.
+`Pause(reason)` refuses every later submission without losing state;
+`Resume` clears it. `ErrReplay` means the same log was submitted twice, not
+that the transfer failed.
+
+Do not credit a recipient on one observation. Wait for finality, submit once
+under a durable idempotency key, and reconcile the ARNE leg as described below.
+
+## Reconciliation
+
+Matching is explicit. An operation has a retry identity (`key`) and a
+cross-rail identity (`correlation`); a replayed key returns the first operation
+unchanged. The first confirmation for a correlation settles it exactly once,
+an identical repeat is ignored, and a differing amount, asset, or reference
+turns it into a conflict for a human. `Reconcile` ages pending operations past
+their timeout according to policy and reports missing confirmations.
+
+<!-- arne-sample=reconcile-pair -->
+```json
+{
+  "operation": {
+    "key": "op-1",
+    "correlation": "corr-1",
+    "asset": "arce:testnet/arce",
+    "amount": 1500,
+    "created_at": 100,
+    "timeout": 200
+  },
+  "confirmation": {
+    "correlation": "corr-1",
+    "asset": "arce:testnet/arce",
+    "amount": 1500,
+    "reference": "ext-9",
+    "at": 110
+  },
+  "now": 110
+}
+```
+
+Go:
+
+```go
+ledger := reconcile.New(reconcile.Policy{})
+state, outcome := ledger.Submit(op)        // Accepted, Duplicate, Invalid
+state, outcome = ledger.Confirm(c, now)    // Settled, Conflict, Unknown
+report := ledger.Reconcile(now)            // matched, exceptions, totals
+```
+
+Treat `Conflict` and `Unknown` as manual work, not retries. The report's
+per-asset totals are the numbers to reconcile against the external statement.
+
+## Compliance providers
+
+Policies are versioned by activation height. The version with the highest
+activation height at or below the block height wins; ties go to the higher
+version number. **Before the first activation the decision is deny**
+(`no-active-policy`); there is no implicit allow. Rules are ordered by
+descending priority, then by ID, and a rule's empty match list matches anything.
+Amounts are base units and `max_amount: 0` is unbounded.
+
+<!-- arne-sample=policy-evaluation -->
+```json
+{
+  "policy": {
+    "network": "arne:devnet",
+    "versions": [
+      {
+        "version": 1,
+        "activation_height": 0,
+        "default": {"decision": "allow", "reason": "no restrictions", "requirements": []},
+        "rules": [
+          {
+            "id": "high-value-hold",
+            "priority": 100,
+            "decision": "hold",
+            "reason": "travel rule review",
+            "requirements": ["travel_rule"],
+            "match": {
+              "assets": [],
+              "originator_jurisdictions": [],
+              "beneficiary_jurisdictions": [],
+              "transfer_types": [],
+              "min_amount": 1000000000,
+              "max_amount": 0
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "height": 0,
+  "context": {
+    "asset": "arce:devnet",
+    "amount": 1000000000,
+    "originator_jurisdiction": "SE",
+    "beneficiary_jurisdiction": "SE",
+    "transfer_type": "transfer"
+  },
+  "expected": {"decision": "hold", "rule_id": "high-value-hold"}
+}
+```
+
+Go:
+
+```go
+set, err := policy.Parse(raw)         // unknown fields are rejected
+outcome := set.Evaluate(height, ctx)  // decision, rule, version, requirements
+```
+
+Sanctions screening fails closed. A provider error, an unknown result, or a
+missing provider yields `deny`; a potential match yields `hold` with
+`RequiresReview`; only a clear result allows. `ListProvider` screens against a
+versioned local list, and any other service implements the same `Provider`
+interface (`Name`, `Screen`). Record the provider name, list version, matches,
+and reason with the decision.
+
+The other packages follow the same pattern: `monitoring` evaluates
+threshold/velocity rules and freezes only rule IDs named in the freeze policy;
+`travelrule` carries originator and beneficiary data; `vc` verifies
+verifiable-credential presentations for issuer, subject, and expiry;
+`profile` implements the `fatf`, `mica`, and `iso20022` compliance profiles.
+See [security.md](security.md) for the threat model and what each control does
+not cover.
+
+## Wiring checklist
+
+If you embed these adapters in a settlement service:
+
+- Persist operations, confirmations, bridge windows, and sanctions decisions
+  before acting on them; every guard here is in memory.
+- Serialize bridge submissions and reconciliation per asset, and use a durable
+  idempotency key for both the EVM and ARNE legs.
+- Match on stable identifiers (`message_id`, `end_to_end_id`, bridge message
+  ID, correlation), never on amount alone.
+- Treat `hold`, `deny`, `conflict`, and provider-unavailable as manual review.
+- Reconcile the external statement against the report totals, not the sum of
+  operations you remember sending.
+- Do not describe a transfer as settled until the ARNE receipt is successful
+  and the external leg is confirmed; the reverse also holds.

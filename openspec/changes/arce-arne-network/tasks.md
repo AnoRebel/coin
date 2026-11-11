@@ -216,7 +216,7 @@
 - [x] 18.1 Write `README.md` with the project overview, naming, quickstart, architecture diagram, and status; verify every command runs
 - [ ] 18.2 Write user guides for wallets, payments, invoices, payroll, escrow, subscriptions, staking, governance, messaging, and recovery; verify examples against devnet
 - [ ] 18.3 Write developer guides for local setup, architecture, transaction lifecycle, state tree, API, SDKs, contracts, templates, and testing; verify code samples compile
-- [ ] 18.4 Write integration guides for ISO 20022, ILP/Open Payments, EVM bridging, webhooks, OIDC, and compliance providers; verify sample payloads
+- [x] 18.4 Write integration guides for ISO 20022, ILP/Open Payments, EVM bridging, webhooks, OIDC, and compliance providers; verify sample payloads (the integration guide covers webhooks, OIDC, intents, and reconciliation; `docs/connectors.md` documents the ISO 20022, ILP/Open Payments, EVM, reconciliation, and compliance libraries, and `tests/connector_docs_test.go` executes every published payload)
 - [x] 18.5 Write embedding guides for running a node, embedding the ledger in another service, and using the SDKs as libraries; verify embed examples
 - [x] 18.6 Write operator guides for deployment, validator setup, monitoring, backup/restore, upgrades, incident response, and security hardening; verify runbooks
 - [x] 18.7 Write the feature reference and API reference, including every capability and error code; verify OpenAPI and JSON-RPC coverage
