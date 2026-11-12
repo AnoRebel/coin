@@ -1,6 +1,6 @@
 module github.com/anorebel/coin
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/bytecodealliance/wasmtime-go/v50 v50.0.0

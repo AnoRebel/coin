@@ -35,3 +35,6 @@ crypto/core/target/
 
 # Retired code kept locally; it has its own git remotes.
 legacy/
+
+# Local planning workspace; not part of the public repository.
+openspec/
