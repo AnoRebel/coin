@@ -82,6 +82,47 @@ type Params struct {
 	ConstitutionalThresholdBps uint32 `json:"constitutional_threshold_bps"`
 	ConstitutionalTimelock     uint64 `json:"constitutional_timelock"`
 	MaxActions                 int    `json:"max_actions"`
+	MaxVoterBps                uint32 `json:"max_voter_bps"`
+}
+
+// DefaultParams returns governance defaults for a new network.
+func DefaultParams() Params {
+	return Params{
+		MinDeposit:                 100_000_000,
+		DepositPeriod:              3 * 24 * 3600,
+		VotingPeriod:               7 * 24 * 3600,
+		Timelock:                   2 * 24 * 3600,
+		QuorumBps:                  2000,
+		ThresholdBps:               5001,
+		ConstitutionalThresholdBps: 6667,
+		ConstitutionalTimelock:     7 * 24 * 3600,
+		MaxActions:                 16,
+		MaxVoterBps:                1000,
+	}
+}
+
+// Validate checks parameter consistency without touching network state.
+func (p Params) Validate() error {
+	if p.VotingPeriod == 0 {
+		return fmt.Errorf("%w: voting_period must be positive", ErrInvalid)
+	}
+	if p.MaxActions <= 0 {
+		return fmt.Errorf("%w: max_actions must be positive", ErrInvalid)
+	}
+	if p.QuorumBps > 10_000 || p.ThresholdBps > 10_000 ||
+		p.ConstitutionalThresholdBps > 10_000 {
+		return fmt.Errorf("%w: bps above 10000", ErrInvalid)
+	}
+	if p.MaxVoterBps > 10_000 {
+		return fmt.Errorf("%w: max_voter_bps above 10000", ErrInvalid)
+	}
+	if p.ConstitutionalThresholdBps < p.ThresholdBps {
+		return fmt.Errorf("%w: constitutional threshold below ordinary", ErrInvalid)
+	}
+	if p.ConstitutionalTimelock < p.Timelock {
+		return fmt.Errorf("%w: constitutional timelock below ordinary", ErrInvalid)
+	}
+	return nil
 }
 
 // Action is one state change an approved proposal performs.
@@ -174,21 +215,8 @@ func New(network string, params Params) (*State, error) {
 	if network == "" {
 		return nil, fmt.Errorf("%w: network is required", ErrInvalid)
 	}
-	if params.VotingPeriod == 0 {
-		return nil, fmt.Errorf("%w: voting_period must be positive", ErrInvalid)
-	}
-	if params.MaxActions <= 0 {
-		return nil, fmt.Errorf("%w: max_actions must be positive", ErrInvalid)
-	}
-	if params.QuorumBps > 10_000 || params.ThresholdBps > 10_000 ||
-		params.ConstitutionalThresholdBps > 10_000 {
-		return nil, fmt.Errorf("%w: bps above 10000", ErrInvalid)
-	}
-	if params.ConstitutionalThresholdBps < params.ThresholdBps {
-		return nil, fmt.Errorf("%w: constitutional threshold below ordinary", ErrInvalid)
-	}
-	if params.ConstitutionalTimelock < params.Timelock {
-		return nil, fmt.Errorf("%w: constitutional timelock below ordinary", ErrInvalid)
+	if err := params.Validate(); err != nil {
+		return nil, err
 	}
 	return &State{
 		Network: network, Params: params,

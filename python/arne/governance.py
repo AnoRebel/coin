@@ -73,6 +73,22 @@ class Params:
     constitutional_threshold_bps: int
     constitutional_timelock: int
     max_actions: int
+    max_voter_bps: int = 0
+
+
+def default_params() -> Params:
+    return Params(
+        min_deposit=100_000_000,
+        deposit_period=3 * 24 * 3600,
+        voting_period=7 * 24 * 3600,
+        timelock=2 * 24 * 3600,
+        quorum_bps=2000,
+        threshold_bps=5001,
+        constitutional_threshold_bps=6667,
+        constitutional_timelock=7 * 24 * 3600,
+        max_actions=16,
+        max_voter_bps=1000,
+    )
 
 
 @dataclass(frozen=True)
@@ -151,6 +167,8 @@ def new(network: str, params: Params) -> State:
         or params.constitutional_threshold_bps > 10_000
     ):
         _fail("invalid", "bps above 10000")
+    if params.max_voter_bps > 10_000:
+        _fail("invalid", "max_voter_bps above 10000")
     if params.constitutional_threshold_bps < params.threshold_bps:
         _fail("invalid", "constitutional threshold below ordinary")
     if params.constitutional_timelock < params.timelock:
