@@ -154,9 +154,7 @@ class State:
     proposals: dict[str, Proposal] = field(default_factory=dict)
 
 
-def new(network: str, params: Params) -> State:
-    if not network:
-        _fail("invalid", "network is required")
+def _validate_params(params: Params) -> None:
     if params.voting_period == 0:
         _fail("invalid", "voting_period must be positive")
     if params.max_actions <= 0:
@@ -173,6 +171,12 @@ def new(network: str, params: Params) -> State:
         _fail("invalid", "constitutional threshold below ordinary")
     if params.constitutional_timelock < params.timelock:
         _fail("invalid", "constitutional timelock below ordinary")
+
+
+def new(network: str, params: Params) -> State:
+    if not network:
+        _fail("invalid", "network is required")
+    _validate_params(params)
     return State(network=network, params=params)
 
 
@@ -589,3 +593,209 @@ def cast_vote(
     if weight == 0:
         _fail("power", f"voter {voter} has no voting power")
     _cast(state, pid, voter, option, weight, role, delegators, now)
+
+
+# --- canonical state encoding (mirrors internal/governance/cbor.go) ---
+
+STATE_VERSION = 1
+
+
+def _uint_field(mapping: dict[str, Any], key: str) -> int:
+    value = mapping.get(key)
+    if not isinstance(value, int) or isinstance(value, bool):
+        _fail("invalid", f"missing or non-integer {key}")
+    if value < 0:
+        _fail("invalid", f"{key} is negative")
+    return value
+
+
+def _str_field(mapping: dict[str, Any], key: str) -> str:
+    value = mapping.get(key)
+    if not isinstance(value, str):
+        _fail("invalid", f"missing or non-text {key}")
+    return value
+
+
+def _bool_field(mapping: dict[str, Any], key: str) -> bool:
+    value = mapping.get(key)
+    if not isinstance(value, bool):
+        _fail("invalid", f"missing or non-bool {key}")
+    return value
+
+
+def params_to_cbor(params: Params) -> dict[str, Any]:
+    return {
+        "min_deposit": params.min_deposit,
+        "deposit_period": params.deposit_period,
+        "voting_period": params.voting_period,
+        "timelock": params.timelock,
+        "quorum_bps": params.quorum_bps,
+        "threshold_bps": params.threshold_bps,
+        "constitutional_threshold_bps": params.constitutional_threshold_bps,
+        "constitutional_timelock": params.constitutional_timelock,
+        "max_actions": params.max_actions,
+        "max_voter_bps": params.max_voter_bps,
+    }
+
+
+def params_from_cbor(mapping: dict[str, Any]) -> Params:
+    params = Params(
+        min_deposit=_uint_field(mapping, "min_deposit"),
+        deposit_period=_uint_field(mapping, "deposit_period"),
+        voting_period=_uint_field(mapping, "voting_period"),
+        timelock=_uint_field(mapping, "timelock"),
+        quorum_bps=_uint_field(mapping, "quorum_bps"),
+        threshold_bps=_uint_field(mapping, "threshold_bps"),
+        constitutional_threshold_bps=_uint_field(mapping, "constitutional_threshold_bps"),
+        constitutional_timelock=_uint_field(mapping, "constitutional_timelock"),
+        max_actions=_uint_field(mapping, "max_actions"),
+        max_voter_bps=_uint_field(mapping, "max_voter_bps"),
+    )
+    _validate_params(params)
+    return params
+
+
+def action_to_cbor(action: Action) -> dict[str, Any]:
+    return {"type": action.type, "params": dict(action.params)}
+
+
+def action_from_cbor(mapping: dict[str, Any]) -> Action:
+    params = mapping.get("params")
+    if params is None:
+        params = {}
+    if not isinstance(params, dict):
+        _fail("invalid", "action params")
+    return Action(type=_str_field(mapping, "type"), params=params)
+
+
+def vote_to_cbor(vote_record: Vote) -> dict[str, Any]:
+    return {
+        "option": vote_record.option,
+        "weight": vote_record.weight,
+        "at": vote_record.at,
+        "role": vote_record.role,
+        "delegators": dict(vote_record.delegators or {}),
+    }
+
+
+def vote_from_cbor(mapping: dict[str, Any]) -> Vote:
+    option = _str_field(mapping, "option")
+    if option not in (YES, NO, ABSTAIN):
+        _fail("invalid", f"option {option!r}")
+    delegators = mapping.get("delegators")
+    if delegators is None:
+        delegators = {}
+    if not isinstance(delegators, dict):
+        _fail("invalid", "delegators")
+    return Vote(
+        option=option,
+        weight=_uint_field(mapping, "weight"),
+        at=_uint_field(mapping, "at"),
+        role=_str_field(mapping, "role"),
+        delegators={who: int(amount) for who, amount in delegators.items()},
+    )
+
+
+def proposal_to_cbor(proposal: Proposal) -> dict[str, Any]:
+    return {
+        "id": proposal.id,
+        "network": proposal.network,
+        "kind": proposal.kind,
+        "proposer": proposal.proposer,
+        "nonce": proposal.nonce,
+        "title": proposal.title,
+        "actions": [action_to_cbor(action) for action in proposal.actions],
+        "deposit": proposal.deposit,
+        "status": proposal.status,
+        "created_at": proposal.created_at,
+        "voting_start": proposal.voting_start,
+        "voting_end": proposal.voting_end,
+        "timelock_end": proposal.timelock_end,
+        "activation_height": proposal.activation_height,
+        "total_power": proposal.total_power,
+        "yes": proposal.yes,
+        "no": proposal.no,
+        "abstain": proposal.abstain,
+        "votes": {voter: vote_to_cbor(v) for voter, v in proposal.votes.items()},
+        "attributed": dict(proposal.attributed),
+        "refunded": proposal.refunded,
+        "execution_error": proposal.execution_error,
+    }
+
+
+def proposal_from_cbor(mapping: dict[str, Any]) -> Proposal:
+    kind = _str_field(mapping, "kind")
+    if kind not in KINDS:
+        _fail("invalid", f"kind {kind!r}")
+    raw_actions = mapping.get("actions")
+    if not isinstance(raw_actions, list):
+        _fail("invalid", "actions")
+    raw_votes = mapping.get("votes")
+    if raw_votes is None:
+        raw_votes = {}
+    if not isinstance(raw_votes, dict):
+        _fail("invalid", "votes")
+    raw_attributed = mapping.get("attributed")
+    if raw_attributed is None:
+        raw_attributed = {}
+    if not isinstance(raw_attributed, dict):
+        _fail("invalid", "attributed")
+    return Proposal(
+        kind=kind,
+        proposer=_str_field(mapping, "proposer"),
+        nonce=_uint_field(mapping, "nonce"),
+        actions=[action_from_cbor(item) for item in raw_actions],
+        deposit=_uint_field(mapping, "deposit"),
+        activation_height=_uint_field(mapping, "activation_height"),
+        title=_str_field(mapping, "title"),
+        network=_str_field(mapping, "network"),
+        id=_str_field(mapping, "id"),
+        status=_str_field(mapping, "status"),
+        created_at=_uint_field(mapping, "created_at"),
+        voting_start=_uint_field(mapping, "voting_start"),
+        voting_end=_uint_field(mapping, "voting_end"),
+        timelock_end=_uint_field(mapping, "timelock_end"),
+        total_power=_uint_field(mapping, "total_power"),
+        yes=_uint_field(mapping, "yes"),
+        no=_uint_field(mapping, "no"),
+        abstain=_uint_field(mapping, "abstain"),
+        votes={voter: vote_from_cbor(v) for voter, v in raw_votes.items()},
+        attributed={voter: str(by) for voter, by in raw_attributed.items()},
+        refunded=_bool_field(mapping, "refunded"),
+        execution_error=_str_field(mapping, "execution_error"),
+    )
+
+
+def state_to_cbor(state: State) -> dict[str, Any]:
+    return {
+        "v": STATE_VERSION,
+        "network": state.network,
+        "params": params_to_cbor(state.params),
+        "invariants": dict(state.invariants),
+        "proposals": {pid: proposal_to_cbor(p) for pid, p in state.proposals.items()},
+    }
+
+
+def state_from_cbor(mapping: dict[str, Any]) -> State:
+    version = _uint_field(mapping, "v")
+    if version != STATE_VERSION:
+        _fail("invalid", f"state version {version}")
+    state = State(network=_str_field(mapping, "network"), params=default_params())
+    raw_params = mapping.get("params")
+    if not isinstance(raw_params, dict):
+        _fail("invalid", "params")
+    state.params = params_from_cbor(raw_params)
+    invariants = mapping.get("invariants")
+    if invariants is not None:
+        if not isinstance(invariants, dict):
+            _fail("invalid", "invariants")
+        state.invariants = {str(name): bool(on) for name, on in invariants.items()}
+    proposals = mapping.get("proposals")
+    if proposals is not None:
+        if not isinstance(proposals, dict):
+            _fail("invalid", "proposals")
+        for pid, raw in proposals.items():
+            if not isinstance(raw, dict):
+                _fail("invalid", f"proposal {pid}")
+            state.proposals[pid] = proposal_from_cbor(raw)
+    return state

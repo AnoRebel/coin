@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/anorebel/coin/internal/governance"
 	"github.com/anorebel/coin/internal/protocol"
 	"github.com/anorebel/coin/internal/smt"
 )
@@ -41,7 +42,18 @@ func NewState(network, chain string, params Params) (*State, error) {
 	if err := params.Validate(); err != nil {
 		return nil, err
 	}
-	return &State{tree: smt.New(), Network: network, Chain: chain, Params: params}, nil
+	s := &State{tree: smt.New(), Network: network, Chain: chain, Params: params}
+	if err := s.persistParams(); err != nil {
+		return nil, err
+	}
+	gov, err := governance.New(network, governance.DefaultParams())
+	if err != nil {
+		return nil, err
+	}
+	if err := s.putGovernance(gov); err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 // StateFromSnapshot restores a state from a key/value snapshot.
@@ -51,7 +63,78 @@ func StateFromSnapshot(network, chain string, params Params, values map[string][
 		return nil, err
 	}
 	s.tree.Load(values)
+	if b, ok := s.get(kParams); ok {
+		m, err := protocol.DecodeMap(b)
+		if err != nil {
+			return nil, fmt.Errorf("restore params: %w", err)
+		}
+		if s.Params, err = paramsFromCBOR(m); err != nil {
+			return nil, fmt.Errorf("restore params: %w", err)
+		}
+	}
 	return s, nil
+}
+
+func (s *State) persistParams() error {
+	b, err := protocol.Encode(s.Params.toCBOR())
+	if err != nil {
+		return err
+	}
+	s.set(kParams, b)
+	return nil
+}
+
+// reloadParams re-reads committed parameters after a rollback so the in-memory
+// copy cannot drift from the tree.
+func (s *State) reloadParams() {
+	b, ok := s.get(kParams)
+	if !ok {
+		return
+	}
+	m, err := protocol.DecodeMap(b)
+	if err != nil {
+		return
+	}
+	if p, err := paramsFromCBOR(m); err == nil {
+		s.Params = p
+	}
+}
+
+// Governance returns the committed governance state. It is decoded fresh so a
+// rolled-back transaction can never leave mutated proposals behind.
+func (s *State) Governance() (*governance.State, error) {
+	b, ok := s.get(kGov)
+	if !ok {
+		return governance.New(s.Network, governance.DefaultParams())
+	}
+	m, err := protocol.DecodeMap(b)
+	if err != nil {
+		return nil, fmt.Errorf("governance state: %w", err)
+	}
+	return governance.FromCBOR(m)
+}
+
+func (s *State) putGovernance(st *governance.State) error {
+	b, err := protocol.Encode(st.ToCBOR())
+	if err != nil {
+		return err
+	}
+	s.set(kGov, b)
+	return nil
+}
+
+// setParams installs a validated parameter set and commits it to state.
+func (s *State) setParams(next Params) error {
+	if err := next.Validate(); err != nil {
+		return err
+	}
+	prev := s.Params
+	s.Params = next
+	if err := s.persistParams(); err != nil {
+		s.Params = prev
+		return err
+	}
+	return nil
 }
 
 // Tree exposes the underlying tree for proofs and snapshots.
@@ -92,6 +175,7 @@ func (s *State) Rollback() {
 		}
 	}
 	s.depth--
+	s.reloadParams()
 }
 
 // journalDepth reports whether writes are currently journaled.

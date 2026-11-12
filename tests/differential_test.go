@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/anorebel/coin/internal/governance"
 	"github.com/anorebel/coin/internal/ledger"
 	"github.com/anorebel/coin/internal/node"
 	"github.com/anorebel/coin/internal/protocol"
@@ -333,22 +334,54 @@ func stateTransitionCase(t *testing.T) (differentialRecord, []string, []stateRec
 	for key, value := range state.Snapshot() {
 		snapshot[key] = hex.EncodeToString(value)
 	}
-	encoded := make([]string, len(txs))
-	for i, tx := range txs {
+	var encoded []string
+	var roots []string
+	var receipts []stateReceipt
+	record := func(tx protocol.Tx) {
 		raw, err := protocol.Encode(tx.ToCBOR())
 		if err != nil {
 			t.Fatal(err)
 		}
-		encoded[i] = hex.EncodeToString(raw)
-	}
-	roots := make([]string, len(txs))
-	receipts := make([]stateReceipt, len(txs))
-	for i, tx := range txs {
+		encoded = append(encoded, hex.EncodeToString(raw))
 		r := state.ApplyTx(tx, now, height)
 		root := state.Root()
-		roots[i] = hex.EncodeToString(root[:])
-		receipts[i] = stateReceipt{Success: r.Success, Code: string(r.Code), Fee: r.Fee}
+		roots = append(roots, hex.EncodeToString(root[:]))
+		receipts = append(receipts, stateReceipt{Success: r.Success, Code: string(r.Code), Fee: r.Fee})
 	}
+	for _, tx := range txs {
+		record(tx)
+	}
+	// Governance transactions start from the committed nonce: the sequence
+	// above deliberately contains failures that do not consume one.
+	account, _ := state.Account(funder.Address)
+	govNonce := account.Nonce
+	govTx := func(typ string, payload map[string]any) protocol.Tx {
+		tx := sign(funder, typ, payload, govNonce)
+		govNonce++
+		return tx
+	}
+	bond := govTx(protocol.TxBond, map[string]any{"amount": uint64(5_000_000_000)})
+	submit := govTx(protocol.TxSubmitProposal, map[string]any{
+		"kind": "parameter", "title": "vector proposal", "deposit": uint64(100_000_000),
+		"activation_height": uint64(10),
+		"actions": []any{map[string]any{
+			"type":   "set_parameter",
+			"params": map[string]any{"name": "base_fee", "value": uint64(2000)},
+		}},
+	})
+	proposalID := governance.ProposalID(network, funder.Address, submit.Nonce)
+	for _, tx := range []protocol.Tx{
+		bond,
+		submit,
+		govTx(protocol.TxVoteProposal, map[string]any{
+			"id": proposalID, "option": "yes",
+		}), // still in the deposit period, so it is rejected
+	} {
+		record(tx)
+	}
+	// The rejected vote did not consume a nonce.
+	account, _ = state.Account(funder.Address)
+	record(sign(funder, protocol.TxCancelProposal, map[string]any{"id": proposalID}, account.Nonce))
 	return differentialRecord{
 		Kind: "state", Network: network, Chain: genesis.Chain,
 		Snapshot: snapshot, Txs: encoded, Now: now, Height: height,

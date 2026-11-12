@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/anorebel/coin/internal/governance"
 	"github.com/anorebel/coin/internal/protocol"
 )
 
@@ -24,6 +25,7 @@ type Genesis struct {
 	Assets      []protocol.Asset             `json:"assets,omitempty"`
 	Allocations []Allocation                 `json:"allocations,omitempty"`
 	Pools       map[string]map[string]uint64 `json:"pools,omitempty"`
+	Governance  *governance.Params           `json:"governance,omitempty"`
 }
 
 // NewGenesis builds the initial state. Supply is the sum of allocations and
@@ -107,10 +109,24 @@ func NewGenesis(g Genesis) (*State, error) {
 		return nil, fmt.Errorf("%w: genesis ARCE above cap", protocol.ErrValidation)
 	}
 	s.SetBlockTime(g.Time)
+	if g.Governance != nil {
+		if err := s.ConfigureGovernance(*g.Governance); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.CheckAll(); err != nil {
 		return nil, err
 	}
 	return s, nil
+}
+
+// ConfigureGovernance installs validated governance parameters at genesis.
+func (s *State) ConfigureGovernance(params governance.Params) error {
+	st, err := governance.New(s.Network, params)
+	if err != nil {
+		return err
+	}
+	return s.putGovernance(st)
 }
 
 // Block is a finalized block.
@@ -228,6 +244,9 @@ func (s *State) ApplyOrderedBlock(txs []protocol.Tx, now, height uint64, propose
 		b.TxHashes = append(b.TxHashes, r.Hash)
 		b.Txs = append(b.Txs, enc)
 		b.Receipts = append(b.Receipts, r)
+	}
+	if err := s.AdvanceGovernance(now); err != nil {
+		return Block{}, nil, err
 	}
 	if err := s.CheckAll(); err != nil {
 		return Block{}, nil, err

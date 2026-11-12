@@ -341,6 +341,12 @@ func (s *State) Vote(id, voter string, option Option, weight, now uint64) error 
 	return s.cast(id, voter, option, weight, "", nil, now)
 }
 
+// CastBallot records a ballot whose weight and delegated stake were derived
+// from bonded stake by the ledger. Callers never supply weight from a client.
+func (s *State) CastBallot(id, voter string, option Option, weight uint64, role string, delegators map[string]uint64, now uint64) error {
+	return s.cast(id, voter, option, weight, role, delegators, now)
+}
+
 func (s *State) cast(id, voter string, option Option, weight uint64, role string, delegators map[string]uint64, now uint64) error {
 	p, ok := s.Proposals[id]
 	if !ok {

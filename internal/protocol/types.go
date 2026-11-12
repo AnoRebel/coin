@@ -524,6 +524,11 @@ const (
 	TxUnbond           = "unbond"
 	TxDelegate         = "delegate"
 	TxWithdrawUnbonded = "withdraw_unbonded"
+	TxSubmitProposal   = "submit_proposal"
+	TxVoteProposal     = "vote_proposal"
+	TxQueueProposal    = "queue_proposal"
+	TxExecuteProposal  = "execute_proposal"
+	TxCancelProposal   = "cancel_proposal"
 )
 
 var txTypes = map[string]bool{
@@ -533,6 +538,8 @@ var txTypes = map[string]bool{
 	TxMint: true, TxBurn: true, TxCreateIntent: true,
 	TxCreateSub: true, TxChargeSub: true, TxCancelSub: true,
 	TxBond: true, TxUnbond: true, TxDelegate: true, TxWithdrawUnbonded: true,
+	TxSubmitProposal: true, TxVoteProposal: true, TxQueueProposal: true,
+	TxExecuteProposal: true, TxCancelProposal: true,
 }
 
 // Tx is the versioned transaction envelope. Signatures are excluded from the

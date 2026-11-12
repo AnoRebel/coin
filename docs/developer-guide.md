@@ -2032,6 +2032,38 @@ state.Execute(id, now, registry)
   with `execution_error`.
 - Only the proposer may cancel. The deposit is refunded only when nobody voted.
 
+### On-chain proposals
+
+`internal/ledger` wires the engine into consensus state, so proposals are
+transactions rather than library calls:
+
+| Transaction | Payload | Effect |
+| --- | --- | --- |
+| `submit_proposal` | `kind`, `title?`, `deposit`, `activation_height`, `actions[]` | Moves `deposit` native ARCE from the proposer into the `governance` pool and records the proposal under `gov/state` |
+| `vote_proposal` | `id`, `option` | Derives weight from `BondedStake` and `Delegations`, then records the ballot |
+| `queue_proposal` | `id` | Starts the timelock once the proposal has passed |
+| `execute_proposal` | `id` | Runs the stored actions through the ledger registry after the timelock |
+| `cancel_proposal` | `id` | Proposer only; refunds the deposit when nobody voted |
+
+- The governance state lives at the `gov/state` key and is decoded fresh for
+  every operation, so a rolled-back transaction cannot leave a half-mutated
+  proposal behind. Deposits are recorded per proposal at `gov/deposit/<id>`.
+- Vote weight is never taken from the transaction. `BondedStake()` supplies the
+  stake, `Delegations()` points it, and `MaxVoterBps` caps one ballot, so a
+  client cannot vote with more power than it holds.
+- `AdvanceGovernance` runs at each block boundary and closes deposit and voting
+  periods. A rejected proposal refunds its deposit to the proposer.
+- `execute_proposal` supports `set_parameter` (a whitelisted ledger parameter;
+  `native_max_supply` may not drop below the current supply) and
+  `treasury_spend` (`asset`, `to`, `amount`, `category`, journaled at
+  `gov/treasury/<hash>`). A failed action undoes every earlier action, commits
+  the proposal as `failed`, and emits `proposal_failed`; the transaction still
+  succeeds so the outcome is observable on chain.
+- Genesis may pin governance parameters through `Genesis.Governance`;
+  otherwise the node persists `governance.DefaultParams()`.
+- Error codes: `PROPOSAL_NOT_FOUND`, `PROPOSAL_EXISTS`, `PROPOSAL_STATE`,
+  `PROPOSAL_VOTED`, and `PROPOSAL_POWER`.
+
 ### Voting power
 
 `governance.VotingPower` turns bonded stake or consortium roles into ballots:
@@ -2169,8 +2201,8 @@ double voting, role weights, cycles, abstention, upgrade plans including hash
 mismatch, treasury overspend, budget, report reconciliation, and emergency
 thresholds, expiry, revocation, ratification and audit.
 
-`shortcut:` governance is a library: proposals are not yet submitted through
-the ledger, and no API or CLI exposes them.
+`shortcut:` governance runs on chain, but no API or CLI exposes it yet:
+proposals are submitted with `submit_proposal` transactions directly.
 
 ## External signers
 

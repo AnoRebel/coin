@@ -48,6 +48,11 @@ const (
 	CodeLimitExceeded     Code = "LIMIT_EXCEEDED"
 	CodeInsufficientStake Code = "INSUFFICIENT_STAKE"
 	CodeDelegation        Code = "DELEGATION_INVALID"
+	CodeProposalNotFound  Code = "PROPOSAL_NOT_FOUND"
+	CodeProposalExists    Code = "PROPOSAL_EXISTS"
+	CodeProposalState     Code = "PROPOSAL_STATE"
+	CodeProposalVoted     Code = "PROPOSAL_VOTED"
+	CodeProposalPower     Code = "PROPOSAL_POWER"
 	CodeConservation      Code = "CONSERVATION_VIOLATION"
 	CodeInvariant         Code = "INVARIANT_VIOLATION"
 )
@@ -316,6 +321,16 @@ func (s *State) execute(tx protocol.Tx, now uint64, r *Receipt) error {
 		return s.execDelegate(tx, now, r)
 	case protocol.TxWithdrawUnbonded:
 		return s.execWithdrawUnbonded(tx, now, r)
+	case protocol.TxSubmitProposal:
+		return s.execSubmitProposal(tx, now, r)
+	case protocol.TxVoteProposal:
+		return s.execVoteProposal(tx, now, r)
+	case protocol.TxQueueProposal:
+		return s.execQueueProposal(tx, now, r)
+	case protocol.TxExecuteProposal:
+		return s.execExecuteProposal(tx, now, r)
+	case protocol.TxCancelProposal:
+		return s.execCancelProposal(tx, now, r)
 	default:
 		return txErr(CodeInvalidPayload, "unsupported tx type %q", tx.Type)
 	}

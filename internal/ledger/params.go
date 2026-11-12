@@ -56,27 +56,31 @@ func (p Params) Validate() error {
 
 // State key layout. Every key is consensus-critical and mirrored in Python.
 const (
-	kNonce     = "account/%s/nonce"
-	kAuth      = "account/%s/auth"
-	kBalance   = "balance/%s/%s"
-	kAsset     = "asset/%s"
-	kSupply    = "supply/%s"
-	kBurned    = "burned/%s"
-	kEscrow    = "escrow/%s"
-	kEscrowAmt = "escrow_held/%s"
-	kIntent    = "intent/%s"
-	kSub       = "subscription/%s"
-	kTransfer  = "transfer/%s"
-	kRefunded  = "refunded/%s"
-	kAllowance = "allowance/%s/%s/%s"
-	kAllowExp  = "allowance_expiry/%s/%s/%s"
-	kPool      = "pool/%s/%s"
-	kRoute     = "route/%s"
-	kMeta      = "meta/%s"
-	kStake     = "stake/%s"
-	kDelegate  = "delegation/%s"
-	kUnbond    = "unbonding/%s/%020d"
-	kUnbondSeq = "unbond_seq/%s"
+	kNonce       = "account/%s/nonce"
+	kAuth        = "account/%s/auth"
+	kBalance     = "balance/%s/%s"
+	kAsset       = "asset/%s"
+	kSupply      = "supply/%s"
+	kBurned      = "burned/%s"
+	kEscrow      = "escrow/%s"
+	kEscrowAmt   = "escrow_held/%s"
+	kIntent      = "intent/%s"
+	kSub         = "subscription/%s"
+	kTransfer    = "transfer/%s"
+	kRefunded    = "refunded/%s"
+	kAllowance   = "allowance/%s/%s/%s"
+	kAllowExp    = "allowance_expiry/%s/%s/%s"
+	kPool        = "pool/%s/%s"
+	kRoute       = "route/%s"
+	kMeta        = "meta/%s"
+	kStake       = "stake/%s"
+	kDelegate    = "delegation/%s"
+	kUnbond      = "unbonding/%s/%020d"
+	kUnbondSeq   = "unbond_seq/%s"
+	kParams      = "meta/params"
+	kGov         = "gov/state"
+	kGovDeposit  = "gov/deposit/%s"
+	kGovTreasury = "gov/treasury/%s"
 )
 
 // Pool names.
@@ -88,6 +92,7 @@ const (
 	PoolCommunity  = "community"
 	PoolStaked     = "staked"
 	PoolUnbonding  = "unbonding"
+	PoolGovernance = "governance"
 )
 
 func accountAuth(b []byte) string { return string(b) }
@@ -97,4 +102,75 @@ func decodeUint(b []byte) uint64 {
 		return 0
 	}
 	return binary.BigEndian.Uint64(b)
+}
+
+// toCBOR returns the canonical state representation. Every field is always
+// present so a parameter change has one deterministic encoding.
+func (p Params) toCBOR() map[string]any {
+	return map[string]any{
+		"base_fee": p.BaseFee, "min_fee": p.MinFee,
+		"max_priority_fee": p.MaxPriorityFee,
+		"fee_burn_bps":     uint64(p.FeeBurnBps), "fee_validator_bps": uint64(p.FeeValidatorBps),
+		"fee_treasury_bps": uint64(p.FeeTreasuryBps),
+		"max_memo_bytes":   uint64(p.MaxMemoBytes), "max_batch_items": uint64(p.MaxBatchItems),
+		"native_max_supply": p.NativeMaxSupply, "max_tx_validity": p.MaxTxValidity,
+		"unbonding_seconds": p.UnbondingSeconds,
+	}
+}
+
+func paramsFromCBOR(m map[string]any) (Params, error) {
+	var p Params
+	var err error
+	if p.BaseFee, err = paramUint(m, "base_fee"); err != nil {
+		return p, err
+	}
+	if p.MinFee, err = paramUint(m, "min_fee"); err != nil {
+		return p, err
+	}
+	if p.MaxPriorityFee, err = paramUint(m, "max_priority_fee"); err != nil {
+		return p, err
+	}
+	var n uint64
+	if n, err = paramUint(m, "fee_burn_bps"); err != nil {
+		return p, err
+	}
+	p.FeeBurnBps = uint32(n)
+	if n, err = paramUint(m, "fee_validator_bps"); err != nil {
+		return p, err
+	}
+	p.FeeValidatorBps = uint32(n)
+	if n, err = paramUint(m, "fee_treasury_bps"); err != nil {
+		return p, err
+	}
+	p.FeeTreasuryBps = uint32(n)
+	if n, err = paramUint(m, "max_memo_bytes"); err != nil {
+		return p, err
+	}
+	p.MaxMemoBytes = int(n)
+	if n, err = paramUint(m, "max_batch_items"); err != nil {
+		return p, err
+	}
+	p.MaxBatchItems = int(n)
+	if p.NativeMaxSupply, err = paramUint(m, "native_max_supply"); err != nil {
+		return p, err
+	}
+	if p.MaxTxValidity, err = paramUint(m, "max_tx_validity"); err != nil {
+		return p, err
+	}
+	if p.UnbondingSeconds, err = paramUint(m, "unbonding_seconds"); err != nil {
+		return p, err
+	}
+	return p, p.Validate()
+}
+
+func paramUint(m map[string]any, key string) (uint64, error) {
+	v, ok := m[key]
+	if !ok {
+		return 0, fmt.Errorf("%w: params missing %s", protocol.ErrValidation, key)
+	}
+	n, ok := v.(uint64)
+	if !ok {
+		return 0, fmt.Errorf("%w: params %s is not unsigned", protocol.ErrValidation, key)
+	}
+	return n, nil
 }

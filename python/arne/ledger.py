@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
 from . import cbor, smt, types
+from . import governance as gov
 from . import memo as memo_codec
 from .address import validate_address
 from .types import Tx
@@ -46,6 +47,11 @@ ALLOWANCE_EXCEEDED = "ALLOWANCE_EXCEEDED"
 LIMIT_EXCEEDED = "LIMIT_EXCEEDED"
 INSUFFICIENT_STAKE = "INSUFFICIENT_STAKE"
 DELEGATION = "DELEGATION_INVALID"
+PROPOSAL_NOT_FOUND = "PROPOSAL_NOT_FOUND"
+PROPOSAL_EXISTS = "PROPOSAL_EXISTS"
+PROPOSAL_STATE = "PROPOSAL_STATE"
+PROPOSAL_VOTED = "PROPOSAL_VOTED"
+PROPOSAL_POWER = "PROPOSAL_POWER"
 CONSERVATION = "CONSERVATION_VIOLATION"
 INVARIANT = "INVARIANT_VIOLATION"
 
@@ -98,6 +104,47 @@ class Params:
         if self.min_fee > self.base_fee:
             raise types.ValidationError("min_fee above base_fee")
 
+    def to_cbor(self) -> dict[str, Any]:
+        return {
+            "base_fee": self.base_fee, "min_fee": self.min_fee,
+            "max_priority_fee": self.max_priority_fee,
+            "fee_burn_bps": self.fee_burn_bps,
+            "fee_validator_bps": self.fee_validator_bps,
+            "fee_treasury_bps": self.fee_treasury_bps,
+            "max_memo_bytes": self.max_memo_bytes,
+            "max_batch_items": self.max_batch_items,
+            "native_max_supply": self.native_max_supply,
+            "max_tx_validity": self.max_tx_validity,
+            "unbonding_seconds": self.unbonding_seconds,
+        }
+
+
+def _param_uint(mapping: dict[str, Any], key: str) -> int:
+    value = mapping.get(key)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise types.ValidationError(f"params {key} is not unsigned")
+    if value < 0:
+        raise types.ValidationError(f"params {key} is negative")
+    return value
+
+
+def params_from_cbor(mapping: dict[str, Any]) -> Params:
+    params = Params(
+        base_fee=_param_uint(mapping, "base_fee"),
+        min_fee=_param_uint(mapping, "min_fee"),
+        max_priority_fee=_param_uint(mapping, "max_priority_fee"),
+        fee_burn_bps=_param_uint(mapping, "fee_burn_bps"),
+        fee_validator_bps=_param_uint(mapping, "fee_validator_bps"),
+        fee_treasury_bps=_param_uint(mapping, "fee_treasury_bps"),
+        max_memo_bytes=_param_uint(mapping, "max_memo_bytes"),
+        max_batch_items=_param_uint(mapping, "max_batch_items"),
+        native_max_supply=_param_uint(mapping, "native_max_supply"),
+        max_tx_validity=_param_uint(mapping, "max_tx_validity"),
+        unbonding_seconds=_param_uint(mapping, "unbonding_seconds"),
+    )
+    params.validate()
+    return params
+
 
 def default_params() -> Params:
     return Params()
@@ -126,6 +173,10 @@ K_STAKE = "stake/%s"
 K_DELEGATE = "delegation/%s"
 K_UNBOND = "unbonding/%s/%020d"
 K_UNBOND_SEQ = "unbond_seq/%s"
+K_PARAMS = "meta/params"
+K_GOV = "gov/state"
+K_GOV_DEPOSIT = "gov/deposit/%s"
+K_GOV_TREASURY = "gov/treasury/%s"
 
 POOL_FEE_SWAP = "fee_swap"
 POOL_VALIDATORS = "validators"
@@ -134,6 +185,7 @@ POOL_FAUCET = "faucet"
 POOL_COMMUNITY = "community"
 POOL_STAKED = "staked"
 POOL_UNBONDING = "unbonding"
+POOL_GOVERNANCE = "governance"
 
 CHECK_TX_WINDOW = 64
 
@@ -199,6 +251,8 @@ class State:
         self.tree = smt.Tree()
         self._journal: list[tuple[str, bytes | None, str]] = []
         self._depth = 0
+        self._persist_params()
+        self._put_governance(gov.new(network, gov.default_params()))
 
     @classmethod
     def from_snapshot(
@@ -206,6 +260,7 @@ class State:
     ) -> State:
         state = cls(network, chain, params)
         state.tree.load(values)
+        state._reload_params()
         return state
 
     # --- journal ---
@@ -230,6 +285,7 @@ class State:
             else:
                 self.tree.set(key, prev)
         self._depth -= 1
+        self._reload_params()
 
     def _set(self, key: str, value: bytes) -> None:
         if self._depth > 0:
@@ -252,6 +308,29 @@ class State:
 
     def _get_uint(self, key: str) -> int:
         return _decode_uint(self._get(key))
+
+    # --- params and governance ---
+
+    def _persist_params(self) -> None:
+        self._set(K_PARAMS, cbor.encode(self.params.to_cbor()))
+
+    def _reload_params(self) -> None:
+        raw = self._get(K_PARAMS)
+        if raw is None:
+            return
+        try:
+            self.params = params_from_cbor(cbor.decode_map(raw))
+        except (types.ValidationError, ValueError):
+            return
+
+    def governance(self) -> gov.State:
+        raw = self._get(K_GOV)
+        if raw is None:
+            return gov.new(self.network, gov.default_params())
+        return gov.state_from_cbor(cbor.decode_map(raw))
+
+    def _put_governance(self, state: gov.State) -> None:
+        self._set(K_GOV, cbor.encode(gov.state_to_cbor(state)))
 
     # --- meta ---
 
@@ -622,13 +701,18 @@ class State:
             types.TX_UNBOND: lambda t, r: self._exec_unbond(t, now, r),
             types.TX_DELEGATE: lambda t, r: self._exec_delegate(t, r),
             types.TX_WITHDRAW_UNBONDED: lambda t, r: self._exec_withdraw_unbonded(t, now, r),
+            types.TX_SUBMIT_PROPOSAL: lambda t, r: self._exec_submit_proposal(t, now, r),
+            types.TX_VOTE_PROPOSAL: lambda t, r: self._exec_vote_proposal(t, now, r),
+            types.TX_QUEUE_PROPOSAL: lambda t, r: self._exec_queue_proposal(t, now, r),
+            types.TX_EXECUTE_PROPOSAL: lambda t, r: self._exec_execute_proposal(t, now, r),
+            types.TX_CANCEL_PROPOSAL: lambda t, r: self._exec_cancel_proposal(t, now, r),
         }.get(tx.tx_type)
         if handler is None:
             raise _err(INVALID_PAYLOAD, f"unsupported tx type {tx.tx_type!r}")
         handler(tx, receipt)
 
-    def _event(self, receipt: Receipt, kind: str, **attrs: Any) -> None:
-        receipt.events.append({"type": kind, "attrs": {k: str(v) for k, v in attrs.items()}})
+    def _event(self, receipt: Receipt, event_type: str, /, **attrs: Any) -> None:
+        receipt.events.append({"type": event_type, "attrs": {k: str(v) for k, v in attrs.items()}})
 
     def _require_address(self, addr: str) -> None:
         try:
@@ -1108,6 +1192,255 @@ class State:
                 f" != claims {unbonding}"
             )
 
+    # --- governance ---
+
+    def _voting_power(self) -> gov.VotingPower:
+        power = gov.new_voting_power()
+        for addr, amount in self.bonded_stake().items():
+            gov.set_stake(power, addr, amount)
+        for addr, delegate in self.delegations().items():
+            if addr in power.stake:
+                try:
+                    gov.set_delegation(power, addr, delegate)
+                except gov.GovernanceError:
+                    continue
+        power.max_voter_bps = self.governance().params.max_voter_bps
+        return power
+
+    def _refund_deposit(self, pid: str, proposer: str) -> None:
+        key = K_GOV_DEPOSIT % pid
+        amount = self._get_uint(key)
+        if amount == 0:
+            return
+        native = types.native_asset(self.network)
+        self._sub_pool(POOL_GOVERNANCE, native, amount)
+        self._ensure_account(proposer)
+        self._add_balance(proposer, native, amount)
+        self._del(key)
+
+    def advance_governance(self, now: int) -> None:
+        state = self.governance()
+        changed = gov.advance(state, now)
+        if not changed:
+            return
+        for pid in changed:
+            proposal = state.proposals.get(pid)
+            if proposal is None or proposal.status not in (gov.REJECTED, gov.PASSED):
+                continue
+            self._refund_deposit(pid, proposal.proposer)
+        self._put_governance(state)
+
+    def _exec_submit_proposal(self, tx: Tx, now: int, receipt: Receipt) -> None:
+        kind = _payload_str(tx.payload, "kind")
+        deposit = _payload_uint(tx.payload, "deposit")
+        activation = _payload_uint(tx.payload, "activation_height")
+        title = ""
+        if "title" in tx.payload:
+            value = tx.payload["title"]
+            if not isinstance(value, str):
+                raise _err(INVALID_PAYLOAD, "title must be text")
+            title = value
+        actions = _payload_actions(tx.payload)
+        state = self.governance()
+        power = self._voting_power()
+        proposal = gov.Proposal(
+            kind=kind, proposer=tx.signer, nonce=tx.nonce, actions=actions,
+            deposit=deposit, activation_height=activation, title=title,
+        )
+        try:
+            gov.submit(state, proposal, gov.total(power), now)
+        except gov.GovernanceError as exc:
+            raise _gov_error(exc) from exc
+        native = types.native_asset(self.network)
+        self._sub_balance(tx.signer, native, deposit)
+        self._add_pool(POOL_GOVERNANCE, native, deposit)
+        pid = gov.proposal_id(self.network, tx.signer, tx.nonce)
+        self._set_uint(K_GOV_DEPOSIT % pid, deposit)
+        self._put_governance(state)
+        stored = state.proposals[pid]
+        self._event(
+            receipt, "proposal_submitted", id=pid, proposer=tx.signer, kind=kind,
+            deposit=deposit, voting_start=stored.voting_start,
+            voting_end=stored.voting_end,
+        )
+
+    def _exec_vote_proposal(self, tx: Tx, now: int, receipt: Receipt) -> None:
+        pid = _payload_str(tx.payload, "id")
+        option = _payload_str(tx.payload, "option")
+        state = self.governance()
+        power = self._voting_power()
+        try:
+            gov.cast_vote(state, pid, tx.signer, option, power, now)
+        except gov.GovernanceError as exc:
+            raise _gov_error(exc) from exc
+        self._put_governance(state)
+        weight = state.proposals[pid].votes[tx.signer].weight
+        self._event(
+            receipt, "proposal_vote", id=pid, voter=tx.signer, option=option, weight=weight
+        )
+
+    def _exec_queue_proposal(self, tx: Tx, now: int, receipt: Receipt) -> None:
+        pid = _payload_str(tx.payload, "id")
+        state = self.governance()
+        try:
+            gov.queue(state, pid, now)
+        except gov.GovernanceError as exc:
+            raise _gov_error(exc) from exc
+        self._put_governance(state)
+        self._event(
+            receipt, "proposal_queued", id=pid,
+            timelock_end=state.proposals[pid].timelock_end,
+        )
+
+    def _exec_execute_proposal(self, tx: Tx, now: int, receipt: Receipt) -> None:
+        pid = _payload_str(tx.payload, "id")
+        state = self.governance()
+        proposal = state.proposals.get(pid)
+        if proposal is None:
+            raise _err(PROPOSAL_NOT_FOUND, f"proposal {pid}")
+        if proposal.status != gov.TIMELOCK:
+            raise _err(PROPOSAL_STATE, f"proposal is {proposal.status}")
+        if now < proposal.timelock_end:
+            raise _err(PROPOSAL_STATE, f"timelock ends at {proposal.timelock_end}")
+        try:
+            gov.execute(state, pid, now, self._governance_registry())
+        except Exception as exc:  # noqa: BLE001 - a failed action is committed
+            self._put_governance(state)
+            self._event(receipt, "proposal_failed", id=pid, error=str(exc))
+            return
+        self._put_governance(state)
+        self._event(receipt, "proposal_executed", id=pid)
+
+    def _exec_cancel_proposal(self, tx: Tx, now: int, receipt: Receipt) -> None:
+        pid = _payload_str(tx.payload, "id")
+        state = self.governance()
+        try:
+            gov.cancel(state, pid, tx.signer, now)
+        except gov.GovernanceError as exc:
+            raise _gov_error(exc) from exc
+        proposal = state.proposals.get(pid)
+        if proposal is not None and proposal.refunded:
+            self._refund_deposit(pid, proposal.proposer)
+        self._put_governance(state)
+        self._event(
+            receipt, "proposal_cancelled", id=pid,
+            refunded=bool(proposal is not None and proposal.refunded),
+        )
+
+    def _governance_registry(self) -> gov.Registry:
+        registry = gov.Registry()
+        registry.register("set_parameter", self._action_set_parameter)
+        registry.register("treasury_spend", self._action_treasury_spend)
+        return registry
+
+    def _action_set_parameter(
+        self, action: gov.Action, proposal: gov.Proposal
+    ) -> Callable[[], None] | None:
+        name = _payload_str(action.params, "name")
+        value = _payload_uint(action.params, "value")
+        previous = self.params
+        updated = Params(**previous.to_cbor())
+        if name == "base_fee":
+            updated.base_fee = value
+        elif name == "min_fee":
+            updated.min_fee = value
+        elif name == "max_priority_fee":
+            updated.max_priority_fee = value
+        elif name in ("fee_burn_bps", "fee_validator_bps", "fee_treasury_bps"):
+            if value > 10_000:
+                raise _err(INVALID_PAYLOAD, f"{name} above 10000")
+            setattr(updated, name, value)
+        elif name == "max_memo_bytes":
+            updated.max_memo_bytes = value
+        elif name == "max_batch_items":
+            updated.max_batch_items = value
+        elif name == "native_max_supply":
+            if value < self.supply(types.native_asset(self.network)):
+                raise _err(SUPPLY_LIMIT, "cap below current supply")
+            updated.native_max_supply = value
+        elif name == "max_tx_validity":
+            updated.max_tx_validity = value
+        elif name == "unbonding_seconds":
+            updated.unbonding_seconds = value
+        else:
+            raise _err(INVALID_PAYLOAD, f"unknown parameter {name!r}")
+        try:
+            updated.validate()
+        except types.ValidationError as exc:
+            raise _err(INVALID_PAYLOAD, str(exc)) from exc
+        self.params = updated
+        self._persist_params()
+
+        def undo() -> None:
+            self.params = previous
+            self._persist_params()
+
+        return undo
+
+    def _action_treasury_spend(
+        self, action: gov.Action, proposal: gov.Proposal
+    ) -> Callable[[], None]:
+        asset = _payload_str(action.params, "asset")
+        to = _payload_str(action.params, "to")
+        amount = _payload_uint(action.params, "amount")
+        category = _payload_str(action.params, "category")
+        if amount <= 0:
+            raise _err(INVALID_PAYLOAD, "amount must be positive")
+        if not category.strip():
+            raise _err(INVALID_PAYLOAD, "category is required")
+        self._require_asset(asset)
+        self._require_address(to)
+        self._sub_pool(POOL_TREASURY, asset, amount)
+        self._ensure_account(to)
+        self._add_balance(to, asset, amount)
+        entry = cbor.encode({
+            "v": 1, "proposal": proposal.id, "asset": asset, "to": to,
+            "amount": amount, "category": category,
+            "activation_height": proposal.activation_height,
+        })
+        key = K_GOV_TREASURY % types.hash_hex(entry)[:32]
+        self._set(key, entry)
+
+        def undo() -> None:
+            self._del(key)
+            self._add_pool(POOL_TREASURY, asset, amount)
+            self._sub_balance(to, asset, amount)
+
+        return undo
+
+
+def _gov_error(exc: gov.GovernanceError) -> LedgerError:
+    code = {
+        "unknown": PROPOSAL_NOT_FOUND,
+        "duplicate": PROPOSAL_EXISTS,
+        "voted": PROPOSAL_VOTED,
+        "power": PROPOSAL_POWER,
+        "status": PROPOSAL_STATE,
+        "unauthorized": UNAUTHORIZED,
+        "constitutional": UNAUTHORIZED,
+    }.get(exc.code, INVALID_PAYLOAD)
+    return _err(code, str(exc))
+
+
+def _payload_actions(payload: dict[str, Any]) -> list[gov.Action]:
+    raw = payload.get("actions")
+    if not isinstance(raw, list) or not raw:
+        raise _err(INVALID_PAYLOAD, "actions must be a non-empty array")
+    actions: list[gov.Action] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise _err(INVALID_PAYLOAD, f"action {index} must be a map")
+        action_type = item.get("type")
+        if not isinstance(action_type, str):
+            raise _err(INVALID_PAYLOAD, f"action {index} type must be text")
+        params = item.get("params")
+        if params is None:
+            params = {}
+        if not isinstance(params, dict):
+            raise _err(INVALID_PAYLOAD, f"action {index} params must be a map")
+        actions.append(gov.Action(type=action_type, params=params))
+    return actions
+
 
 def _payload_str(payload: dict[str, Any], key: str) -> str:
     value = payload.get(key)
@@ -1159,10 +1492,13 @@ class Genesis:
     assets: list[types.Asset] = field(default_factory=list)
     allocations: list[Allocation] = field(default_factory=list)
     pools: dict[str, dict[str, int]] = field(default_factory=dict)
+    governance: gov.Params | None = None
 
 
 def new_genesis(genesis: Genesis) -> State:
     state = State(genesis.network, genesis.chain, genesis.params)
+    if genesis.governance is not None:
+        state._put_governance(gov.new(genesis.network, genesis.governance))
     native = types.native_asset(genesis.network)
     arce = types.Asset(
         id=native, asset_class="native", symbol=types.NATIVE_ASSET_SYMBOL,
@@ -1283,6 +1619,7 @@ def apply_ordered_block(state: State, txs: list[Tx], now: int, height: int,
         block.tx_hashes.append(receipt.hash)
         block.txs.append(cbor.encode(tx.to_cbor()))
         block.receipts.append(receipt)
+    state.advance_governance(now)
     state.check_all()
     block.state_root = state.root().hex()
     block.tx_root = tx_root(block.tx_hashes)
