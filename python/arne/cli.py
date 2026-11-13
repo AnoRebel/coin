@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from . import __version__, cbor, ledger, paymenturi, preview, types
+from . import __version__, cbor, governance, ledger, paymenturi, preview, types
 from . import memo as memo_codec
 from .address import validate_address
 from .keys import keypair_from_mnemonic, new_keypair
@@ -515,6 +515,100 @@ def _fetch_escrow(url: str, network: str, escrow_id: str) -> dict[str, Any]:
     return escrow
 
 
+def _fetch_proposal(url: str, network: str, proposal_id: str) -> dict[str, Any]:
+    if re.fullmatch(r"[0-9a-f]{32}", proposal_id) is None:
+        raise ValueError("proposal ID must be 32 lowercase hex characters")
+    actual = _get(url, "/v1/status")["network"]
+    if actual != network:
+        raise ValueError(f"API network {actual} conflicts with {network}")
+    proposal = _get(url, f"/v1/governance/proposals/{proposal_id}")
+    if proposal.get("id") != proposal_id:
+        raise ValueError("API returned a malformed proposal")
+    return proposal
+
+
+def cmd_stake_amount(args: argparse.Namespace) -> int:
+    decimals = _get(args.url, f"/v1/assets/{types.native_asset(args.network)}")["decimals"]
+    payload = {"amount": parse_amount(args.amount, decimals)}
+    tx_type = {"bond": types.TX_BOND, "unbond": types.TX_UNBOND}[args.stake_command]
+    return _submit(args.url, _signed_tx(args, tx_type, payload), args.wait)
+
+
+def cmd_stake_delegate(args: argparse.Namespace) -> int:
+    tx = _signed_tx(args, types.TX_DELEGATE, {"delegate": args.delegate})
+    return _submit(args.url, tx, args.wait)
+
+
+def cmd_stake_withdraw(args: argparse.Namespace) -> int:
+    return _submit(args.url, _signed_tx(args, types.TX_WITHDRAW_UNBONDED, {}), args.wait)
+
+
+def cmd_governance_params(args: argparse.Namespace) -> int:
+    print(json.dumps(_get(args.url, "/v1/governance/params"), indent=2))
+    return 0
+
+
+def cmd_governance_proposals(args: argparse.Namespace) -> int:
+    from urllib.parse import urlencode
+
+    query = {"limit": args.limit, "order": args.order}
+    if args.status:
+        query["status"] = args.status
+    if args.cursor:
+        query["cursor"] = args.cursor
+    print(json.dumps(_get(args.url, "/v1/governance/proposals?" + urlencode(query)), indent=2))
+    return 0
+
+
+def cmd_governance_show(args: argparse.Namespace) -> int:
+    print(json.dumps(_fetch_proposal(args.url, args.network, args.id), indent=2))
+    return 0
+
+
+def cmd_governance_submit(args: argparse.Namespace) -> int:
+    actions = []
+    for raw in args.action:
+        try:
+            action = json.loads(raw)
+        except ValueError as exc:
+            raise ValueError(f"--action must be JSON: {exc}") from exc
+        if not isinstance(action, dict) or not isinstance(action.get("type"), str):
+            raise ValueError("--action must have a string type")
+        actions.append(action)
+    if not actions:
+        raise ValueError("--action is required at least once")
+    decimals = _get(args.url, f"/v1/assets/{types.native_asset(args.network)}")["decimals"]
+    payload: dict[str, Any] = {
+        "kind": args.kind, "deposit": parse_amount(args.deposit, decimals),
+        "activation_height": args.activation_height, "actions": actions,
+    }
+    if args.title:
+        payload["title"] = args.title
+    tx = _signed_tx(args, types.TX_SUBMIT_PROPOSAL, payload)
+    print(f"proposal: {governance.proposal_id(args.network, tx.signer, tx.nonce)}")
+    return _submit(args.url, tx, args.wait)
+
+
+def cmd_governance_vote(args: argparse.Namespace) -> int:
+    if args.option not in ("yes", "no", "abstain"):
+        raise ValueError("--option must be yes, no, or abstain")
+    if re.fullmatch(r"[0-9a-f]{32}", args.id) is None:
+        raise ValueError("proposal ID must be 32 lowercase hex characters")
+    tx = _signed_tx(args, types.TX_VOTE_PROPOSAL, {"id": args.id, "option": args.option})
+    return _submit(args.url, tx, args.wait)
+
+
+def cmd_governance_lifecycle(args: argparse.Namespace) -> int:
+    if re.fullmatch(r"[0-9a-f]{32}", args.id) is None:
+        raise ValueError("proposal ID must be 32 lowercase hex characters")
+    tx_type = {
+        "queue": types.TX_QUEUE_PROPOSAL,
+        "execute": types.TX_EXECUTE_PROPOSAL,
+        "cancel": types.TX_CANCEL_PROPOSAL,
+    }[args.governance_command]
+    return _submit(args.url, _signed_tx(args, tx_type, {"id": args.id}), args.wait)
+
+
 def cmd_escrow_create(args: argparse.Namespace) -> int:
     if args.timeout <= int(time.time()):
         raise ValueError("--timeout must be a future Unix timestamp")
@@ -992,6 +1086,67 @@ def build_parser() -> argparse.ArgumentParser:
     faucet.add_argument("--url", default=DEFAULT_URL)
     faucet.add_argument("--wait", action="store_true")
     faucet.set_defaults(func=cmd_faucet)
+
+    stake_parser = sub.add_parser("stake", help="bond, unbond, and delegate native ARCE")
+    stake_sub = stake_parser.add_subparsers(dest="stake_command", required=True)
+    for name, help_text in (
+        ("bond", "lock native ARCE to gain voting power"),
+        ("unbond", "start unbonding native ARCE"),
+    ):
+        command = stake_sub.add_parser(name, help=help_text)
+        command.add_argument("--amount", required=True, help="human amount")
+        write_flags(command)
+        command.set_defaults(func=cmd_stake_amount)
+    stake_delegate = stake_sub.add_parser("delegate", help="point your stake at another voter")
+    stake_delegate.add_argument("--delegate", default="", help="address to vote for (empty clears)")
+    write_flags(stake_delegate)
+    stake_delegate.set_defaults(func=cmd_stake_delegate)
+    stake_withdraw = stake_sub.add_parser("withdraw", help="claim released unbonded stake")
+    write_flags(stake_withdraw)
+    stake_withdraw.set_defaults(func=cmd_stake_withdraw)
+
+    gov_parser = sub.add_parser("governance", help="read and drive on-chain proposals")
+    gov_sub = gov_parser.add_subparsers(dest="governance_command", required=True)
+    gov_params = gov_sub.add_parser("params", help="print governance parameters")
+    gov_params.add_argument("--url", default=DEFAULT_URL)
+    gov_params.set_defaults(func=cmd_governance_params)
+    gov_list = gov_sub.add_parser("proposals", help="list proposals")
+    gov_list.add_argument("--status", default="", help="filter by lifecycle state")
+    gov_list.add_argument("--limit", type=int, default=50)
+    gov_list.add_argument("--cursor", default="")
+    gov_list.add_argument("--order", default="desc")
+    gov_list.add_argument("--url", default=DEFAULT_URL)
+    gov_list.set_defaults(func=cmd_governance_proposals)
+    gov_show = gov_sub.add_parser("show", help="inspect one proposal")
+    gov_show.add_argument("--id", required=True)
+    gov_show.add_argument("--network", default="arne:devnet")
+    gov_show.add_argument("--url", default=DEFAULT_URL)
+    gov_show.set_defaults(func=cmd_governance_show)
+    gov_submit = gov_sub.add_parser("submit", help="open a proposal as its proposer")
+    gov_submit.add_argument("--kind", default="parameter")
+    gov_submit.add_argument("--title", default="")
+    gov_submit.add_argument("--deposit", required=True, help="human deposit amount")
+    gov_submit.add_argument("--activation-height", type=int, default=0)
+    gov_submit.add_argument(
+        "--action", action="append", default=[],
+        help='action JSON, e.g. \'{"type":"set_parameter","params":{"name":"base_fee","value":2}}\'',
+    )
+    write_flags(gov_submit)
+    gov_submit.set_defaults(func=cmd_governance_submit)
+    gov_vote = gov_sub.add_parser("vote", help="cast a ballot as a bonded voter")
+    gov_vote.add_argument("--id", required=True)
+    gov_vote.add_argument("--option", default="yes")
+    write_flags(gov_vote)
+    gov_vote.set_defaults(func=cmd_governance_vote)
+    for name, help_text in (
+        ("queue", "start the timelock of a passed proposal"),
+        ("execute", "execute a timelocked proposal"),
+        ("cancel", "cancel your own proposal"),
+    ):
+        command = gov_sub.add_parser(name, help=help_text)
+        command.add_argument("--id", required=True)
+        write_flags(command)
+        command.set_defaults(func=cmd_governance_lifecycle)
 
     asset = sub.add_parser("asset", help="asset registry")
     asset_sub = asset.add_subparsers(dest="asset_command", required=True)

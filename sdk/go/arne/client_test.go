@@ -53,6 +53,26 @@ func server(t *testing.T) *httptest.Server {
 		}
 		json.NewEncoder(w).Encode(arne.ChannelPage{Items: []arne.ChannelMessage{{ID: "m2", Seq: 2, Text: "next"}}, NextCursor: 2})
 	})
+	mux.HandleFunc("/v1/governance/params", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(arne.GovernanceParams{QuorumBps: 2000, MaxVoterBps: 1000})
+	})
+	mux.HandleFunc("/v1/governance/proposals", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("status") != "voting" || r.URL.Query().Get("limit") != "5" {
+			http.Error(w, "{}", 400)
+			return
+		}
+		json.NewEncoder(w).Encode(arne.ProposalPage{
+			Items:  []arne.Proposal{{ID: "ab", Title: "raise fee", Status: "voting"}},
+			Cursor: "ab",
+		})
+	})
+	mux.HandleFunc("/v1/governance/proposals/", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/governance/proposals/ab" {
+			http.Error(w, `{"error":{"code":"PROPOSAL_NOT_FOUND","message":"missing"}}`, 404)
+			return
+		}
+		json.NewEncoder(w).Encode(arne.Proposal{ID: "ab", Title: "raise fee", Deposit: 100})
+	})
 	mux.HandleFunc("/v1/faucet", func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":{"code":"UNAUTHORIZED","message":"faucet is only available on devnet"}}`, 403)
 	})

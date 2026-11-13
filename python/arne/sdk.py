@@ -146,6 +146,24 @@ class Client:
             "GET", f"/v1/channels/{quote(channel, safe='')}/messages", params=params or None,
         )
 
+    def governance_params(self) -> dict[str, Any]:
+        return self._request("GET", "/v1/governance/params")
+
+    def proposals(
+        self, status: str = "", limit: int = 0, cursor: str = "",
+    ) -> dict[str, Any]:
+        params: dict[str, Any] = {}
+        if status:
+            params["status"] = status
+        if limit:
+            params["limit"] = limit
+        if cursor:
+            params["cursor"] = cursor
+        return self._request("GET", "/v1/governance/proposals", params=params or None)
+
+    def proposal(self, proposal_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/v1/governance/proposals/{proposal_id}")
+
     def submit_raw(self, raw: bytes) -> str:
         body = self._request("POST", "/v1/transactions", content=raw, content_type="application/cbor")
         return body["hash"]
@@ -450,9 +468,60 @@ class Batch:
         }
 
 
+@dataclass
+class ProposalAction:
+    type: str
+    params: dict[str, Any] = field(default_factory=dict)
+
+    def to_payload(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {"type": self.type}
+        if self.params:
+            payload["params"] = self.params
+        return payload
+
+
+@dataclass
+class ProposalSubmit:
+    """Open a proposal; the deposit is escrowed until it settles or is cancelled."""
+
+    kind: str
+    deposit: int
+    activation_height: int
+    actions: list[ProposalAction] = field(default_factory=list)
+    title: str = ""
+
+    def to_payload(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "kind": self.kind, "deposit": self.deposit,
+            "activation_height": self.activation_height,
+            "actions": [action.to_payload() for action in self.actions],
+        }
+        if self.title:
+            payload["title"] = self.title
+        return payload
+
+
+@dataclass
+class ProposalVote:
+    id: str
+    option: str
+
+    def to_payload(self) -> dict[str, Any]:
+        return {"id": self.id, "option": self.option}
+
+
+@dataclass
+class ProposalRef:
+    id: str
+
+    def to_payload(self) -> dict[str, Any]:
+        return {"id": self.id}
+
+
 __all__ = [
     "Allowance", "AllowanceRevoke", "AllowanceTransfer", "ApiError", "AssetRegister",
     "Batch", "BatchItem", "Burn", "Client", "EscrowClose", "EscrowCreate", "IntentCreate",
-    "Mint", "Payment", "SubscriptionCancel", "SubscriptionCharge", "SubscriptionCreate",
+    "Mint", "Payment", "ProposalAction", "ProposalRef", "ProposalSubmit", "ProposalVote",
+    "SubscriptionCancel", "SubscriptionCharge", "SubscriptionCreate",
     "Wallet", "is_code",
 ]

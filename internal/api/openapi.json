@@ -50,6 +50,10 @@
     },
     {
       "name": "Messaging"
+    },
+    {
+      "name": "Governance",
+      "description": "On-chain proposals, votes, timelocks, and execution."
     }
   ],
   "paths": {
@@ -2606,6 +2610,173 @@
           }
         }
       }
+    },
+    "/v1/governance/params": {
+      "get": {
+        "tags": [
+          "Governance"
+        ],
+        "summary": "Fetch governance parameters",
+        "description": "Parameters pinned at genesis or changed by an executed `set_parameter` proposal.",
+        "responses": {
+          "200": {
+            "description": "Governance parameters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GovernanceParams"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/governance/proposals": {
+      "get": {
+        "tags": [
+          "Governance"
+        ],
+        "summary": "List proposals",
+        "description": "Proposals are ordered by creation time, newest first by default. Submit, vote, queue, execute, and cancel with signed transactions; there is no write route.",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Proposal ID returned as `cursor` by the previous page.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "required": false,
+            "description": "Sort direction. Default `desc`.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "description": "Only proposals in this lifecycle state.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "deposit",
+                "voting",
+                "passed",
+                "rejected",
+                "timelock",
+                "executed",
+                "cancelled",
+                "failed"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/governance/proposals/{id}": {
+      "get": {
+        "tags": [
+          "Governance"
+        ],
+        "summary": "Fetch a proposal",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "32 lowercase hex proposal ID.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Proposal record.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proposal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3115,6 +3286,262 @@
           "message",
           "duplicate"
         ]
+      },
+      "GovernanceParams": {
+        "type": "object",
+        "required": [
+          "min_deposit",
+          "deposit_period",
+          "voting_period",
+          "timelock",
+          "quorum_bps",
+          "threshold_bps",
+          "constitutional_threshold_bps",
+          "constitutional_timelock",
+          "max_actions",
+          "max_voter_bps"
+        ],
+        "properties": {
+          "min_deposit": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "deposit_period": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "voting_period": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "timelock": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "quorum_bps": {
+            "type": "integer"
+          },
+          "threshold_bps": {
+            "type": "integer"
+          },
+          "constitutional_threshold_bps": {
+            "type": "integer"
+          },
+          "constitutional_timelock": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "max_actions": {
+            "type": "integer"
+          },
+          "max_voter_bps": {
+            "type": "integer"
+          }
+        }
+      },
+      "ProposalAction": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Action handler name, e.g. `set_parameter` or `treasury_spend`."
+          },
+          "params": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "ProposalVote": {
+        "type": "object",
+        "required": [
+          "option",
+          "weight",
+          "at"
+        ],
+        "properties": {
+          "option": {
+            "type": "string",
+            "enum": [
+              "yes",
+              "no",
+              "abstain"
+            ]
+          },
+          "weight": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "at": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "role": {
+            "type": "string"
+          },
+          "delegators": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "uint64"
+            }
+          }
+        }
+      },
+      "Proposal": {
+        "type": "object",
+        "required": [
+          "id",
+          "network",
+          "kind",
+          "proposer",
+          "nonce",
+          "title",
+          "actions",
+          "deposit",
+          "status",
+          "created_at",
+          "voting_start",
+          "voting_end",
+          "timelock_end",
+          "activation_height",
+          "total_power",
+          "yes",
+          "no",
+          "abstain",
+          "votes",
+          "attributed",
+          "refunded",
+          "execution_error"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "parameter",
+              "code_upgrade",
+              "treasury",
+              "validator_admission",
+              "asset_policy",
+              "compliance_policy",
+              "suite_change",
+              "constitutional"
+            ]
+          },
+          "proposer": {
+            "type": "string"
+          },
+          "nonce": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "title": {
+            "type": "string"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProposalAction"
+            }
+          },
+          "deposit": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "deposit",
+              "voting",
+              "passed",
+              "rejected",
+              "timelock",
+              "executed",
+              "cancelled",
+              "failed"
+            ]
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "voting_start": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "voting_end": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "timelock_end": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "activation_height": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "total_power": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "yes": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "no": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "abstain": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "votes": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ProposalVote"
+            }
+          },
+          "attributed": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "refunded": {
+            "type": "boolean"
+          },
+          "execution_error": {
+            "type": "string"
+          }
+        }
+      },
+      "ProposalPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Proposal"
+            }
+          },
+          "cursor": {
+            "type": "string"
+          }
+        }
       }
     },
     "securitySchemes": {

@@ -121,6 +121,9 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.GET("/v1/webhooks/key", s.webhookKey)
 	e.GET("/v1/proofs/*", s.keyProof)
 	e.GET("/v1/channels/:channel/messages", s.listMessages, s.workspaceAction(workspace.ActionChannelRead))
+	e.GET("/v1/governance/params", s.governanceParams)
+	e.GET("/v1/governance/proposals", s.listProposals)
+	e.GET("/v1/governance/proposals/:id", s.getProposal)
 
 	e.POST("/v1/transactions", s.submitTx, s.require("write"), s.workspaceAction(workspace.ActionPaymentWrite))
 	e.POST("/v1/transactions/simulate", s.simulateTx, s.workspaceAction(workspace.ActionPaymentRead))

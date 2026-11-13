@@ -17,6 +17,10 @@ from arne.sdk import (
     EscrowCreate,
     IntentCreate,
     Payment,
+    ProposalAction,
+    ProposalRef,
+    ProposalSubmit,
+    ProposalVote,
     SubscriptionCharge,
     SubscriptionCreate,
     Wallet,
@@ -160,3 +164,44 @@ def test_sdk_channel_messages(sdk) -> None:
     page = client.messages("team", after=0, limit=10)
     assert [item["text"] for item in page["items"]] == ["hi"]
     assert page["next_cursor"] == 1
+
+
+def test_governance_sdk(sdk) -> None:
+    node, client = sdk
+    payer = Wallet.from_mnemonic(MNEMONIC, network=NETWORK, index=0)
+    height = int(time.time())
+
+    client.faucet(payer.address)
+    node.produce_block(height)
+    height += 1
+
+    assert client.governance_params()["quorum_bps"] == 2000
+
+    bond_hash = payer.send(client, types.TX_BOND, {"amount": 50_000_000})
+    node.produce_block(height)
+    height += 1
+    assert client.wait_receipt(bond_hash)["success"]
+
+    submit_hash = payer.send(client, types.TX_SUBMIT_PROPOSAL, ProposalSubmit(
+        kind="parameter", title="raise fee", deposit=100_000_000, activation_height=10,
+        actions=[ProposalAction(
+            type="set_parameter", params={"name": "base_fee", "value": 2_000},
+        )],
+    ).to_payload())
+    node.produce_block(height)
+    receipt = client.wait_receipt(submit_hash)
+    assert receipt["success"], receipt
+    pid = event_attr(receipt, "proposal_submitted", "id")
+
+    page = client.proposals(status="deposit", limit=10)
+    assert [item["id"] for item in page["items"]] == [pid]
+    assert page["items"][0]["title"] == "raise fee"
+    one = client.proposal(pid)
+    assert one["deposit"] == 100_000_000 and one["actions"][0]["type"] == "set_parameter"
+
+    with pytest.raises(ApiError) as caught:
+        client.proposal("0" * 32)
+    assert is_code(caught.value, "PROPOSAL_NOT_FOUND") and caught.value.status == 404
+
+    assert ProposalVote(id=pid, option="yes").to_payload() == {"id": pid, "option": "yes"}
+    assert ProposalRef(id=pid).to_payload() == {"id": pid}

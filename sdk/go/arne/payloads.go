@@ -215,3 +215,50 @@ func (b Batch) Payload() map[string]any {
 	}
 	return map[string]any{"items": items, "mode": mode}
 }
+
+// ProposalSubmit opens a proposal. The proposer must have a bonded stake; the
+// deposit is escrowed until the proposal passes, is rejected, or is cancelled
+// before any vote.
+type ProposalSubmit struct {
+	Kind             string
+	Title            string
+	Deposit          uint64
+	ActivationHeight uint64
+	Actions          []ProposalAction
+}
+
+func (p ProposalSubmit) Payload() map[string]any {
+	actions := make([]any, len(p.Actions))
+	for i, a := range p.Actions {
+		item := map[string]any{"type": a.Type}
+		if a.Params != nil {
+			item["params"] = a.Params
+		}
+		actions[i] = item
+	}
+	m := map[string]any{
+		"kind": p.Kind, "deposit": p.Deposit,
+		"activation_height": p.ActivationHeight, "actions": actions,
+	}
+	if p.Title != "" {
+		m["title"] = p.Title
+	}
+	return m
+}
+
+// ProposalVote casts one ballot. Option is "yes", "no", or "abstain".
+type ProposalVote struct {
+	ID     string
+	Option string
+}
+
+func (p ProposalVote) Payload() map[string]any {
+	return map[string]any{"id": p.ID, "option": p.Option}
+}
+
+// ProposalRef references a proposal for queue, execute, or cancel.
+type ProposalRef struct {
+	ID string
+}
+
+func (p ProposalRef) Payload() map[string]any { return map[string]any{"id": p.ID} }

@@ -15,7 +15,7 @@ import re
 import threading
 import time
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from queue import Empty
 from typing import Any
 
@@ -32,6 +32,10 @@ API_VERSION = "v1"
 IDEMPOTENCY_TTL = 24 * 3600
 IDEMPOTENCY_LIMIT = 10_000
 _IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+_PROPOSAL_ID = re.compile(r"[0-9a-f]{32}")
+GOVERNANCE_STATUSES = {
+    "deposit", "voting", "passed", "rejected", "timelock", "executed", "cancelled", "failed",
+}
 
 
 class ApiError(Exception):
@@ -505,6 +509,50 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             "remaining": node.state.allowance(owner, spender, asset_id),
             "expires_at": node.state.allowance_expiry(owner, spender, asset_id),
         }
+
+    @app.get("/v1/governance/params")
+    def governance_params() -> dict[str, Any]:
+        return asdict(node.state.governance().params)
+
+    @app.get("/v1/governance/proposals")
+    def list_proposals(
+        limit: int = 50, cursor: str = "", order: str = "desc", status: str = "",
+    ) -> dict[str, Any]:
+        if not 1 <= limit <= 500:
+            raise ApiError(400, "INVALID_ARGUMENT", "limit must be between 1 and 500")
+        if order not in ("asc", "desc"):
+            raise ApiError(400, "INVALID_ARGUMENT", "order must be one of: asc, desc")
+        if status and status not in GOVERNANCE_STATUSES:
+            raise ApiError(400, "INVALID_ARGUMENT", "status must be a proposal lifecycle state")
+        if cursor and not _PROPOSAL_ID.fullmatch(cursor):
+            raise ApiError(400, "INVALID_ARGUMENT", "cursor must be a proposal id")
+        items = [
+            p for p in node.state.governance().proposals.values()
+            if not status or p.status == status
+        ]
+        items.sort(key=lambda p: (p.created_at, p.id), reverse=order == "desc")
+        start = 0
+        if cursor:
+            for i, proposal in enumerate(items):
+                if proposal.id == cursor:
+                    start = i + 1
+                    break
+        page = items[start:start + limit]
+        body: dict[str, Any] = {"items": [asdict(p) for p in page]}
+        if page and start + limit < len(items):
+            body["cursor"] = page[-1].id
+        return body
+
+    @app.get("/v1/governance/proposals/{proposal_id}")
+    def get_proposal(proposal_id: str) -> dict[str, Any]:
+        if not _PROPOSAL_ID.fullmatch(proposal_id):
+            raise ApiError(
+                400, "INVALID_ARGUMENT", "proposal id must be 32 lowercase hex characters"
+            )
+        proposal = node.state.governance().proposals.get(proposal_id)
+        if proposal is None:
+            raise ApiError(404, "PROPOSAL_NOT_FOUND", f"proposal {proposal_id} not found")
+        return asdict(proposal)
 
     @app.get("/v1/blocks")
     def list_blocks(limit: int = 50, before: int = 0) -> dict[str, Any]:
