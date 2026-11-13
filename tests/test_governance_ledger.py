@@ -129,13 +129,24 @@ def test_treasury_spend_and_failure_rollback() -> None:
     f = Fixture(treasury=500_000_000)
     f.bond(f.alice)
     f.bond(f.bob)
+    # A category without a budget cannot spend at all.
+    unbudgeted = f.run_proposal(f.alice, "treasury", [{
+        "type": "treasury_spend",
+        "params": {"asset": NATIVE, "to": f.bob.address, "amount": 1, "category": "unbudgeted"},
+    }])
+    assert f.state.governance().proposals[unbudgeted].status == gov.FAILED
+
+    f.run_proposal(f.alice, "treasury", [{
+        "type": "set_treasury_budget",
+        "params": {"category": "grants", "asset": NATIVE, "limit": 100_000_000},
+    }], now=NOW + 500_000)
+
     before = f.state.balance(f.bob.address, NATIVE)
     treasury_before = f.state.pool_balance(ledger.POOL_TREASURY, NATIVE)
-
     f.run_proposal(f.alice, "treasury", [{
         "type": "treasury_spend",
         "params": {"asset": NATIVE, "to": f.bob.address, "amount": 50_000_000, "category": "grants"},
-    }])
+    }], now=NOW + 1_000_000)
 
     # Bob signs only the vote inside run_proposal, so his fee is the base fee.
     assert f.state.balance(f.bob.address, NATIVE) == before + 50_000_000 - f.state.params.base_fee

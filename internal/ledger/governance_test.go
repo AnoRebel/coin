@@ -178,9 +178,37 @@ func TestGovernanceTreasurySpendAndFailureRollback(t *testing.T) {
 	native := protocol.NativeAsset(testNet)
 	f.ensureBonded(t, f.alice, 1_700_000_100)
 	f.ensureBonded(t, f.bob, 1_700_000_100)
+	// A category without a budget cannot spend at all.
+	failed := f.runProposal(t, f.alice, proposalInput{
+		kind: "treasury",
+		actions: []any{map[string]any{
+			"type": "treasury_spend",
+			"params": map[string]any{
+				"asset": native, "to": f.bob.Address, "amount": uint64(1),
+				"category": "unbudgeted",
+			},
+		}},
+	}, 1_700_000_100)
+	st, err := f.state.Governance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Get(failed); p.Status != governance.Failed {
+		t.Fatalf("unbudgeted spend status = %s", p.Status)
+	}
+
+	f.runProposal(t, f.alice, proposalInput{
+		kind: "treasury",
+		actions: []any{map[string]any{
+			"type": "set_treasury_budget",
+			"params": map[string]any{
+				"category": "grants", "asset": native, "limit": uint64(100_000_000),
+			},
+		}},
+	}, 1_700_500_000)
+
 	before := f.state.Balance(f.bob.Address, native)
 	treasuryBefore := f.state.PoolBalance(PoolTreasury, native)
-
 	f.runProposal(t, f.alice, proposalInput{
 		kind: "treasury",
 		actions: []any{map[string]any{
@@ -190,7 +218,7 @@ func TestGovernanceTreasurySpendAndFailureRollback(t *testing.T) {
 				"category": "grants",
 			},
 		}},
-	}, 1_700_000_100)
+	}, 1_701_000_000)
 
 	// Bob signs only the vote inside runProposal, so his fee is the base fee.
 	if got, want := f.state.Balance(f.bob.Address, native), before+50_000_000-f.state.Params.BaseFee; got != want {
@@ -219,7 +247,7 @@ func TestGovernanceTreasurySpendAndFailureRollback(t *testing.T) {
 				},
 			},
 		},
-	}, 1_701_000_000)
+	}, 1_701_500_000)
 
 	if f.state.Params.BaseFee != baseFee {
 		t.Fatalf("base_fee changed to %d after failed proposal", f.state.Params.BaseFee)
@@ -227,10 +255,13 @@ func TestGovernanceTreasurySpendAndFailureRollback(t *testing.T) {
 	if got := f.state.PoolBalance(PoolTreasury, native); got < 400_000_000 {
 		t.Fatalf("failed 999M spend drained treasury to %d", got)
 	}
-	st, _ := f.state.Governance()
-	p, _ := st.Get(id)
-	if p.Status != governance.Failed {
-		t.Fatalf("status = %s", p.Status)
+	st, err = f.state.Governance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	proposal, _ := st.Get(id)
+	if proposal.Status != governance.Failed {
+		t.Fatalf("status = %s", proposal.Status)
 	}
 	if err := f.state.CheckAll(); err != nil {
 		t.Fatal(err)

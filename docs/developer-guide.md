@@ -52,6 +52,7 @@ Point the SDKs and CLI at that address for local work.
 | `internal/compliance/vc` | W3C VC 2.0/SD-JWT selective disclosure and revocation |
 | `internal/connector` | Connector handshake: versions, assets, health |
 | `internal/connector/iso20022` | pacs.008, pain.001, camt.053 mapping and validation |
+| `internal/connector/settle` | pacs.008 to signed ledger transfer: asset map, limits, submit |
 | `internal/connector/ilp` | ILPv4 prepare/fulfill, Open Payments quotes and grants, HTLC, STREAM |
 | `internal/connector/evm` | EVM bridge guard: finality, replay, limits, pause |
 | `internal/connector/assetmap` | Versioned external-to-canonical asset mapping |
@@ -1298,6 +1299,43 @@ amount, over-long ID, control-sum mismatch, bad balance type, direction, status,
 date, currency mismatch, both parties on one entry, empty statement, wrong
 message type); both suites apply the same edit and expect the same error text.
 
+## ISO 20022 settlement
+
+`internal/connector/settle` closes the gap between parsing and moving money. It
+is the only connector package that submits a ledger transaction:
+
+1. `ParsePacs008` validates the message.
+2. `assetmap.Registry.Resolve` maps the ISO currency to a registered asset, and
+   the mapping's `decimals` convert the decimal string to base units.
+3. `Resolver` maps the creditor's ISO account to a ledger address.
+4. `limits.Book.Submit` reserves the amount, so concurrent messages cannot
+   overshoot a cap while transactions are in flight.
+5. The connector's wallet signs a `transfer` with the `end_to_end_id` as its
+   memo, and `Node.SubmitTx` submits it.
+
+```go
+cfg, err := settle.LoadConfig(rawConfig)       // unknown fields rejected
+pipeline, err := cfg.Pipeline(wallet, client)  // *arne.Client implements Node
+result, err := pipeline.Settle(ctx, pacs008XML)
+```
+
+- `Node` is an interface (`Account`, `SubmitTx`), so the pipeline can be driven
+  by `*arne.Client`, an in-process ledger, or a test double.
+- `BaseUnits` refuses more fraction digits than the asset supports instead of
+  rounding; trailing zeros beyond the precision are accepted.
+- A rejected message holds no exposure. A signing or submit failure releases
+  the reservation and returns the original error, so a retry is safe.
+- The reservation is held after a successful submit; release it when the
+  external leg reconciles.
+- `shortcut:` reservations are in memory and the pipeline is one message per
+  call. Persist the reservation ID and add a durable queue before running a
+  connector as a service.
+
+```sh
+arned connector settle --file pacs008.xml --config connector.json \
+  --mnemonic "$CONNECTOR_MNEMONIC" --network arne:devnet --max-fee 10000 --wait
+```
+
 `shortcut:` the mapping is a pure translation layer: it does not choose which
 canonical asset backs a fiat currency, does not persist messages, and each
 message is single-transaction. Wire it to `internal/connector` asset mapping and
@@ -2052,11 +2090,19 @@ transactions rather than library calls:
 - `AdvanceGovernance` runs at each block boundary and closes deposit and voting
   periods. A rejected proposal refunds its deposit to the proposer.
 - `execute_proposal` supports `set_parameter` (a whitelisted ledger parameter;
-  `native_max_supply` may not drop below the current supply) and
-  `treasury_spend` (`asset`, `to`, `amount`, `category`, journaled at
-  `gov/treasury/<hash>`). A failed action undoes every earlier action, commits
-  the proposal as `failed`, and emits `proposal_failed`; the transaction still
-  succeeds so the outcome is observable on chain.
+  `native_max_supply` may not drop below the current supply),
+  `set_treasury_budget` (`category`, `asset`, `limit`), and `treasury_spend`
+  (`asset`, `to`, `amount`, `category`, journaled at `gov/treasury/<hash>`).
+  A failed action undoes every earlier action, commits the proposal as
+  `failed`, and emits `proposal_failed`; the transaction still succeeds so the
+  outcome is observable on chain.
+- Both treasury actions require a `treasury` proposal. The cumulative limit is
+  stored at `gov/treasury_limit/<category>/<asset>`; a spend sums the journal
+  for that category and asset and is refused with `LIMIT_EXCEEDED` when the
+  category has no budget or the spend would cross it, and with
+  `INSUFFICIENT_FUNDS` when the pool cannot cover it. Budgets are set on chain
+  for the same reason spends are: a category limit must be a timelocked
+  decision, not a node setting.
 - Genesis may pin governance parameters through `Genesis.Governance`;
   otherwise the node persists `governance.DefaultParams()`.
 - Error codes: `PROPOSAL_NOT_FOUND`, `PROPOSAL_EXISTS`, `PROPOSAL_STATE`,

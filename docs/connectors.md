@@ -1,21 +1,23 @@
 # Connectors and compliance
 
 The ISO 20022, ILPv4/Open Payments, EVM bridge, reconciliation, and compliance
-adapters are **libraries**, not a running connector. An embedding service calls
-them and carries state; the node does not yet route settlement through them, so
-nothing here changes ledger balances on its own.
+adapters are **libraries**. `internal/connector/settle` is the one pipeline that
+wires an adapter to the ledger: it turns a `pacs.008` message into a signed
+transfer from the connector's own account, bounded by that connector's exposure
+limits. Everything else still expects an embedding service to carry state.
 
 | Package | Purpose | Not implemented |
 | --- | --- | --- |
 | `internal/connector/iso20022` | build and parse `pain.001`, `pacs.008`, `camt.053` | message transport, bank connectivity |
+| `internal/connector/settle` | settle a `pacs.008` into a signed ledger transfer | inbound message transport, durable reservations |
 | `internal/connector/ilp` | addresses, prepare/fulfill, quotes, grants, escrow, STREAM | a connector daemon and routing |
 | `internal/connector/evm` | bridge message guard, finality, limits, pause, replay | an EVM client or relayer |
 | `internal/connector/reconcile` | match operations to external confirmations | durable storage |
 | `internal/connector/limits` | rolling exposure limits with governed changes | persistence |
 | `internal/compliance/*` | policy, sanctions, monitoring, travel rule, VC/KYB | provider credentials and a runtime hook |
 
-Python parity lives in `python/arne/iso20022.py`, `ilp.py`, `evm_bridge.py`,
-`connector*.py`, `policy.py`, `monitoring.py`, and `audit.py`. Shared fixtures
+Python parity lives in `python/arne/iso20022.py`, `settle.py`, `ilp.py`,
+`evm_bridge.py`, `connector*.py`, `policy.py`, `monitoring.py`, and `audit.py`. Shared fixtures
 are under `spec/vectors/`, and both implementations must reproduce them.
 
 Every JSON sample on this page is executed by `go test ./tests`, so a payload
@@ -107,6 +109,74 @@ creditor.
 Keep `message_id` and `end_to_end_id` stable across retries: they are the join
 keys when a bank confirms or replays a message. A 35-character cap applies to
 both.
+
+## Settlement
+
+`internal/connector/settle` is the wiring the ISO 20022 package deliberately
+leaves out. One call parses a `pacs.008`, maps its currency to a registered
+asset, converts the decimal amount to base units, resolves the creditor's ISO
+account to a ledger address, reserves the amount against the connector's
+exposure limits, signs a `transfer` from the connector's own account, and
+submits it. If signing or submitting fails, the reservation is released.
+
+The connector holds a pre-funded settlement account and its own key, never a
+customer's. A compromised connector can therefore only move its float, and
+every payment it makes is capped by the limits it was started with.
+
+The configuration file is not secret and can live next to the connector code:
+
+<!-- arne-sample=settle-config -->
+```json
+{
+  "assets": {
+    "version": 1,
+    "mappings": [
+      {
+        "external": {"rail": "fiat", "scheme": "iso4217", "code": "TZS"},
+        "canonical": "tzs:devnet",
+        "decimals": 2,
+        "since": 1700000000
+      }
+    ]
+  },
+  "limits": [
+    {
+      "asset": "tzs:devnet",
+      "max_exposure": 100000000,
+      "max_counterparty_exposure": 10000000,
+      "max_transfer": 10000000,
+      "rate_count": 60,
+      "rate_window": 60
+    }
+  ],
+  "accounts": {"DE89370400440532013001": "arce-devnet1q8t23v9987ns9qmtrxqxs4cqqsqjll0pz5n0e0dx"}
+}
+```
+
+Run one message through it:
+
+```sh
+export ARNE_API=http://127.0.0.1:8080
+./bin/arned connector settle --file pacs008.xml --config connector.json \
+  --mnemonic "$CONNECTOR_MNEMONIC" --network arne:devnet --max-fee 10000 --wait
+```
+
+The command prints the ledger hash, the mapped asset, the base-unit amount, the
+creditor address, and the reservation ID. Amounts with more precision than the
+asset's `decimals` are refused rather than rounded, because rounding silently
+changes a payment; trailing zeros are fine.
+
+Go:
+
+```go
+cfg, err := settle.LoadConfig(rawConfig)         // rejects unknown fields
+pipeline, err := cfg.Pipeline(wallet, client)   // wallet holds the connector key
+result, err := pipeline.Settle(ctx, pacs008XML) // parses, limits, signs, submits
+```
+
+The pipeline is stateless: reservations live in `limits.Book` in memory, so a
+restart forgets them. Persist the reservation ID with the message before you
+submit, and reconcile both legs as described below.
 
 ## ILPv4 and Open Payments
 

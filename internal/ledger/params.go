@@ -81,6 +81,7 @@ const (
 	kGov         = "gov/state"
 	kGovDeposit  = "gov/deposit/%s"
 	kGovTreasury = "gov/treasury/%s"
+	kGovBudget   = "gov/treasury_limit/%s/%s"
 )
 
 // Pool names.

@@ -9,10 +9,12 @@ import (
 	"testing"
 
 	"github.com/anorebel/coin/internal/compliance/policy"
+	"github.com/anorebel/coin/internal/connector/assetmap"
 	"github.com/anorebel/coin/internal/connector/evm"
 	"github.com/anorebel/coin/internal/connector/ilp"
 	"github.com/anorebel/coin/internal/connector/iso20022"
 	"github.com/anorebel/coin/internal/connector/reconcile"
+	"github.com/anorebel/coin/internal/connector/settle"
 )
 
 // sampleBlock matches a fenced JSON block preceded by an arne-sample marker.
@@ -35,6 +37,8 @@ func TestConnectorDocSamples(t *testing.T) {
 				checkISOMessages(t, body)
 			case "iso-statement":
 				checkISOStatement(t, body)
+			case "settle-config":
+				checkSettleConfig(t, body)
 			case "ilp-prepare":
 				checkILPPrepare(t, body)
 			case "evm-submission":
@@ -48,8 +52,8 @@ func TestConnectorDocSamples(t *testing.T) {
 			}
 		})
 	}
-	if found != 6 {
-		t.Fatalf("found %d samples in docs/connectors.md, want 6", found)
+	if found != 7 {
+		t.Fatalf("found %d samples in docs/connectors.md, want 7", found)
 	}
 }
 
@@ -78,6 +82,22 @@ func checkISOMessages(t *testing.T, body string) {
 			parsed.Debtor != transfer.Debtor || parsed.Creditor != transfer.Creditor {
 			t.Fatalf("%s round trip = %+v", name, parsed)
 		}
+	}
+}
+
+func checkSettleConfig(t *testing.T, body string) {
+	cfg, err := settle.LoadConfig([]byte(body))
+	if err != nil {
+		t.Fatalf("config: %v", err)
+	}
+	registry, err := assetmap.New(cfg.Assets.Version, cfg.Assets.Mappings)
+	if err != nil {
+		t.Fatalf("assets: %v", err)
+	}
+	if _, err := registry.Resolve(assetmap.External{
+		Rail: assetmap.Fiat, Scheme: "iso4217", Code: "TZS",
+	}); err != nil {
+		t.Fatalf("TZS mapping: %v", err)
 	}
 }
 

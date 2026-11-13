@@ -220,8 +220,9 @@ JSON
 
 The ISO 20022, ILPv4/Open Payments, EVM bridge, reconciliation, and compliance
 adapters are libraries an embedding service calls. They do not move ledger
-balances on their own; see [connectors.md](connectors.md) for what each one
-covers.
+balances on their own; `arned connector settle` is the one command that turns a
+`pacs.008` into a ledger transfer. See [connectors.md](connectors.md) for what
+each one covers.
 
 ## 12. Backup, restore, and snapshots
 

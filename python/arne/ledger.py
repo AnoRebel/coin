@@ -177,6 +177,7 @@ K_PARAMS = "meta/params"
 K_GOV = "gov/state"
 K_GOV_DEPOSIT = "gov/deposit/%s"
 K_GOV_TREASURY = "gov/treasury/%s"
+K_GOV_BUDGET = "gov/treasury_limit/%s/%s"
 
 POOL_FEE_SWAP = "fee_swap"
 POOL_VALIDATORS = "validators"
@@ -1334,6 +1335,7 @@ class State:
         registry = gov.Registry()
         registry.register("set_parameter", self._action_set_parameter)
         registry.register("treasury_spend", self._action_treasury_spend)
+        registry.register("set_treasury_budget", self._action_treasury_budget)
         return registry
 
     def _action_set_parameter(
@@ -1380,6 +1382,47 @@ class State:
 
         return undo
 
+    def _action_treasury_budget(
+        self, action: gov.Action, proposal: gov.Proposal
+    ) -> Callable[[], None]:
+        category = _payload_str(action.params, "category")
+        asset = _payload_str(action.params, "asset")
+        limit = _payload_uint(action.params, "limit")
+        if not category.strip():
+            raise _err(INVALID_PAYLOAD, "category is required")
+        self._require_asset(asset)
+        if proposal.kind != gov.TREASURY:
+            raise _err(UNAUTHORIZED, "treasury actions require a treasury proposal")
+        key = K_GOV_BUDGET % (category, asset)
+        previous = self._get(key)
+        self._set_uint(key, limit)
+
+        def undo() -> None:
+            if previous is None:
+                self._del(key)
+            else:
+                self._set(key, previous)
+
+        return undo
+
+    def _treasury_spent(self, category: str, asset: str) -> int:
+        total = 0
+        for key in self.tree.keys():
+            if not key.startswith("gov/treasury/"):
+                continue
+            raw = self._get(key)
+            if raw is None:
+                continue
+            entry = cbor.decode(raw)
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("category") != category or entry.get("asset") != asset:
+                continue
+            amount = entry.get("amount")
+            if isinstance(amount, int) and not isinstance(amount, bool):
+                total += amount
+        return total
+
     def _action_treasury_spend(
         self, action: gov.Action, proposal: gov.Proposal
     ) -> Callable[[], None]:
@@ -1393,6 +1436,20 @@ class State:
             raise _err(INVALID_PAYLOAD, "category is required")
         self._require_asset(asset)
         self._require_address(to)
+        if proposal.kind != gov.TREASURY:
+            raise _err(UNAUTHORIZED, "treasury actions require a treasury proposal")
+        # Budgets are cumulative per category and asset, and a category without
+        # one cannot spend at all.
+        limit_raw = self._get(K_GOV_BUDGET % (category, asset))
+        if limit_raw is None:
+            raise _err(LIMIT_EXCEEDED, f"category {category} has no budget in {asset}")
+        limit = _decode_uint(limit_raw)
+        spent = self._treasury_spent(category, asset)
+        if spent + amount > limit:
+            raise _err(
+                LIMIT_EXCEEDED,
+                f"category {category} would spend {spent + amount} of {limit} in {asset}",
+            )
         self._sub_pool(POOL_TREASURY, asset, amount)
         self._ensure_account(to)
         self._add_balance(to, asset, amount)

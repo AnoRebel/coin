@@ -613,6 +613,22 @@ period, and a 2-day timelock, so plan for waits. A ballot is capped at 10% of
 total power (`max_voter_bps`) and a quorum of 20% must participate. A one-person
 network cannot pass anything until the parameters change.
 
+Treasury spending needs a budget first. A treasury proposal sets one, then a
+second treasury proposal spends inside it:
+
+```sh
+arned governance submit --mnemonic "$MNEMONIC" --kind treasury \
+  --title "grants budget" --deposit 1 --activation-height 900 \
+  --action '{"type":"set_treasury_budget","params":{"category":"grants","asset":"arce:devnet","limit":50000000000}}'
+arned governance submit --mnemonic "$MNEMONIC" --kind treasury \
+  --title "first grant" --deposit 1 --activation-height 900 \
+  --action '{"type":"treasury_spend","params":{"category":"grants","asset":"arce:devnet","to":"arce-devnet1...","amount":10000000000}}'
+```
+
+Budgets are cumulative per category and asset, so the second spend counts
+against the first. A category with no budget, or a spend that would cross its
+limit, fails with `LIMIT_EXCEEDED` and moves nothing.
+
 `execute_proposal` succeeds even when an action fails: the proposal is recorded
 as `failed` with `execution_error`, partial changes are rolled back, and a
 `proposal_failed` event is emitted.

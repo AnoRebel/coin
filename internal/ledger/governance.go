@@ -297,6 +297,7 @@ func (s *State) governanceRegistry() *governance.Registry {
 	registry := governance.NewRegistry()
 	_ = registry.Register("set_parameter", s.actionSetParameter)
 	_ = registry.Register("treasury_spend", s.actionTreasurySpend)
+	_ = registry.Register("set_treasury_budget", s.actionTreasuryBudget)
 	return registry
 }
 
@@ -357,6 +358,66 @@ func (s *State) actionSetParameter(action governance.Action, _ *governance.Propo
 	return func() { _ = s.setParams(previous) }, nil
 }
 
+// actionTreasuryBudget sets or replaces one cumulative category limit. The
+// previous limit is restored when the proposal is rolled back.
+func (s *State) actionTreasuryBudget(action governance.Action, proposal *governance.Proposal) (func(), error) {
+	category, err := payloadString(action.Params, "category")
+	if err != nil {
+		return nil, txErr(CodeInvalidPayload, "%v", err)
+	}
+	asset, err := payloadString(action.Params, "asset")
+	if err != nil {
+		return nil, txErr(CodeInvalidPayload, "%v", err)
+	}
+	limit, err := payloadUint(action.Params, "limit")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(category) == "" {
+		return nil, txErr(CodeInvalidPayload, "category is required")
+	}
+	if err := s.requireAsset(asset); err != nil {
+		return nil, err
+	}
+	if proposal.Kind != governance.Treasury {
+		return nil, txErr(CodeUnauthorized, "treasury actions require a treasury proposal")
+	}
+	key := fmt.Sprintf(kGovBudget, category, asset)
+	previous, had := s.get(key)
+	s.setUint(key, limit)
+	return func() {
+		if had {
+			s.set(key, previous)
+		} else {
+			s.del(key)
+		}
+	}, nil
+}
+
+// treasurySpent sums the journal for one category and asset.
+func (s *State) treasurySpent(category, asset string) uint64 {
+	var total uint64
+	for _, key := range s.tree.Keys() {
+		if !strings.HasPrefix(key, "gov/treasury/") {
+			continue
+		}
+		raw, _ := s.get(key)
+		entry, err := protocol.DecodeMap(raw)
+		if err != nil {
+			continue
+		}
+		if entry["category"] != category || entry["asset"] != asset {
+			continue
+		}
+		amount, err := payloadUint(entry, "amount")
+		if err != nil {
+			continue
+		}
+		total += amount
+	}
+	return total
+}
+
 // actionTreasurySpend moves treasury funds to a recipient and journals the
 // spend under gov/treasury.
 func (s *State) actionTreasurySpend(action governance.Action, proposal *governance.Proposal) (func(), error) {
@@ -387,6 +448,19 @@ func (s *State) actionTreasurySpend(action governance.Action, proposal *governan
 	}
 	if err := s.requireAddress(to); err != nil {
 		return nil, err
+	}
+	if proposal.Kind != governance.Treasury {
+		return nil, txErr(CodeUnauthorized, "treasury actions require a treasury proposal")
+	}
+	// Budgets are set by a treasury proposal and are cumulative per category
+	// and asset. A category without a budget cannot spend at all.
+	limit, ok := s.get(fmt.Sprintf(kGovBudget, category, asset))
+	if !ok {
+		return nil, txErr(CodeLimitExceeded, "category %s has no budget in %s", category, asset)
+	}
+	if spent := s.treasurySpent(category, asset); spent+amount > decodeUint(limit) {
+		return nil, txErr(CodeLimitExceeded, "category %s would spend %d of %d in %s",
+			category, spent+amount, decodeUint(limit), asset)
 	}
 	if err := s.subPool(PoolTreasury, asset, amount); err != nil {
 		return nil, err

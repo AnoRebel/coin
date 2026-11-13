@@ -15,7 +15,17 @@ from typing import Any
 
 import httpx
 
-from . import __version__, cbor, governance, ledger, paymenturi, preview, types
+from . import (
+    __version__,
+    assetmap,
+    cbor,
+    connector_limits,
+    governance,
+    ledger,
+    paymenturi,
+    preview,
+    types,
+)
 from . import memo as memo_codec
 from .address import validate_address
 from .keys import keypair_from_mnemonic, new_keypair
@@ -825,6 +835,30 @@ def cmd_connector_negotiate(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_connector_settle(args: argparse.Namespace) -> int:
+    from . import sdk
+    from . import settle as settle_codec
+
+    with open(args.config, encoding="utf-8") as handle:
+        config = settle_codec.Config.load(handle.read())
+    with open(args.file, "rb") as handle:
+        raw = handle.read()
+    wallet = sdk.Wallet.from_mnemonic(args.mnemonic, "", args.network, args.index)
+    with sdk.Client(args.url) as client:
+        pipeline = settle_codec.Pipeline(config, wallet, client, max_fee=args.max_fee)
+        try:
+            result = pipeline.settle(raw)
+        except (settle_codec.SettleError, assetmap.AssetMapError,
+                connector_limits.LimitsError) as exc:
+            raise ValueError(str(exc)) from exc
+    print(json.dumps({
+        "hash": result.hash, "end_to_end_id": result.end_to_end_id,
+        "asset": result.asset, "amount": result.amount, "to": result.to,
+        "reservation": result.reservation,
+    }, indent=2))
+    return _wait_for_receipt(args.url, result.hash) if args.wait else 0
+
+
 def cmd_faucet(args: argparse.Namespace) -> int:
     result = _post(args.url, "/v1/faucet", {"address": args.address})
     print(result["hash"])
@@ -1034,6 +1068,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     connector_negotiate.add_argument("--file", required=True, help="handshake JSON file")
     connector_negotiate.set_defaults(func=cmd_connector_negotiate)
+    connector_settle = connector_sub.add_parser(
+        "settle", help="settle one ISO 20022 pacs.008 message as a ledger transfer"
+    )
+    connector_settle.add_argument("--file", required=True, help="pacs.008 XML file")
+    connector_settle.add_argument("--config", required=True, help="connector settlement config JSON")
+    connector_settle.add_argument("--network", default="arne:devnet")
+    connector_settle.add_argument("--mnemonic", required=True)
+    connector_settle.add_argument("--index", type=int, default=0)
+    connector_settle.add_argument("--max-fee", type=int, default=0)
+    connector_settle.add_argument("--url", default=DEFAULT_URL)
+    connector_settle.add_argument("--wait", action="store_true")
+    connector_settle.set_defaults(func=cmd_connector_settle)
 
     migrate = sub.add_parser("migrate", help="inspect or migrate the on-disk schema")
     migrate.add_argument("--data-dir", required=True)

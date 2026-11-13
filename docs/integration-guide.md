@@ -337,10 +337,20 @@ transaction is a payment.
 
 ISO 20022 (`pacs.008`, `camt.053`, `pain.001`), ILPv4/Open Payments, EVM
 bridging, reconciliation, and the compliance providers are implemented as
-libraries under `internal/connector` and `internal/compliance`. They do not
-settle through the node yet: your service calls them and carries the state.
-[connectors.md](connectors.md) documents each mapping with payloads that
-`go test ./tests` executes.
+libraries under `internal/connector` and `internal/compliance`.
+`internal/connector/settle` is the exception: it does settle through the node.
+It parses a `pacs.008`, maps the currency, checks the connector's exposure
+limits, and signs a transfer from the connector's own pre-funded account:
+
+```sh
+arned connector settle --file pacs008.xml --config connector.json \
+  --mnemonic "$CONNECTOR_MNEMONIC" --network arne:devnet --wait
+```
+
+The config holds the asset map, the limits, and the ISO account to ledger
+address table; it holds no keys. Everything else still expects your service to
+call it and carry the state. [connectors.md](connectors.md) documents each
+mapping with payloads that `go test ./tests` executes.
 
 For text notifications without webhooks, poll or use SSE and reconcile by
 transaction hash. A transaction hash is unique per signed transaction and is the

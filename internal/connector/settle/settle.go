@@ -1,0 +1,231 @@
+// Package settle turns an inbound ISO 20022 payment into a signed ledger
+// transfer. It is the wiring the iso20022 package deliberately does not do:
+// parse the message, map its currency to a registered asset, check the
+// connector's exposure limits, sign a transfer from the connector's
+// settlement account, and submit it.
+//
+// The connector holds a pre-funded settlement account and its own key. It does
+// not hold customer keys, so a compromised connector can only move its float,
+// and every payment it makes is bounded by the limits it was given.
+package settle
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/anorebel/coin/internal/connector/assetmap"
+	"github.com/anorebel/coin/internal/connector/iso20022"
+	"github.com/anorebel/coin/internal/connector/limits"
+	"github.com/anorebel/coin/sdk/go/arne"
+)
+
+// ErrUnresolved means no ledger address is known for an ISO account.
+var ErrUnresolved = errors.New("settle: unresolved account")
+
+// Node is the slice of *arne.Client the pipeline needs.
+type Node interface {
+	Account(ctx context.Context, address string) (arne.Account, error)
+	SubmitTx(ctx context.Context, tx arne.Tx) (string, error)
+}
+
+// Resolver maps an ISO 20022 account identifier to the ledger address that
+// receives the payment.
+type Resolver interface {
+	Resolve(account string) (string, error)
+}
+
+// Static is a fixed account map for tests and small deployments.
+type Static map[string]string
+
+// Resolve returns the address for one ISO account.
+func (s Static) Resolve(account string) (string, error) {
+	address, ok := s[strings.TrimSpace(account)]
+	if !ok || address == "" {
+		return "", fmt.Errorf("%w: %q", ErrUnresolved, account)
+	}
+	return address, nil
+}
+
+// Result is one settled payment.
+type Result struct {
+	Hash        string `json:"hash"`
+	EndToEndID  string `json:"end_to_end_id"`
+	Asset       string `json:"asset"`
+	Amount      uint64 `json:"amount"`
+	To          string `json:"to"`
+	Reservation string `json:"reservation"`
+}
+
+// Pipeline settles inbound pacs.008 messages from one connector account.
+type Pipeline struct {
+	Assets   *assetmap.Registry
+	Limits   *limits.Book
+	Wallet   *arne.Wallet
+	Node     Node
+	Accounts Resolver
+	// Now defaults to time.Now.
+	Now func() time.Time
+	// MaxFee and TTL override the wallet defaults when non-zero.
+	MaxFee uint64
+	TTL    time.Duration
+}
+
+// Settle parses one pacs.008 document and pays its creditor on the ledger.
+// A rejected payment holds no exposure; a payment that fails to submit
+// releases the exposure it reserved.
+func (p *Pipeline) Settle(ctx context.Context, raw []byte) (Result, error) {
+	if p.Assets == nil || p.Limits == nil || p.Wallet == nil || p.Node == nil || p.Accounts == nil {
+		return Result{}, errors.New("settle: pipeline is not configured")
+	}
+	transfer, err := iso20022.ParsePacs008(raw)
+	if err != nil {
+		return Result{}, err
+	}
+	mapping, err := p.Assets.Resolve(assetmap.External{
+		Rail: assetmap.Fiat, Scheme: "iso4217", Code: transfer.Amount.Currency,
+	})
+	if err != nil {
+		return Result{}, fmt.Errorf("settle: currency %s: %w", transfer.Amount.Currency, err)
+	}
+	amount, err := BaseUnits(transfer.Amount.Value, mapping.Decimals)
+	if err != nil {
+		return Result{}, fmt.Errorf("settle: amount %s: %w", transfer.Amount.Value, err)
+	}
+	to, err := p.Accounts.Resolve(transfer.Creditor.Account)
+	if err != nil {
+		return Result{}, err
+	}
+	now := time.Now
+	if p.Now != nil {
+		now = p.Now
+	}
+	// Exposure is reserved before signing, so a burst of messages cannot
+	// overshoot a limit while transactions are in flight.
+	reservation, err := p.Limits.Submit(mapping.Canonical, to, amount, now().Unix())
+	if err != nil {
+		return Result{}, err
+	}
+	wallet := *p.Wallet
+	if p.MaxFee > 0 {
+		wallet.MaxFee = p.MaxFee
+	}
+	if p.TTL > 0 {
+		wallet.TTL = p.TTL
+	}
+	payload := map[string]any{
+		"asset": mapping.Canonical, "to": to, "amount": amount,
+	}
+	if ref := strings.TrimSpace(transfer.EndToEndID); ref != "" {
+		payload["memo"] = ref
+	}
+	account, err := p.Node.Account(ctx, wallet.Address)
+	if err != nil {
+		return Result{}, release(p.Limits, reservation.ID, err)
+	}
+	tx, err := wallet.BuildNonce(arne.TxTransfer, payload, account.Nonce, now())
+	if err != nil {
+		return Result{}, release(p.Limits, reservation.ID, err)
+	}
+	hash, err := p.Node.SubmitTx(ctx, tx)
+	if err != nil {
+		return Result{}, release(p.Limits, reservation.ID, err)
+	}
+	return Result{
+		Hash: hash, EndToEndID: transfer.EndToEndID, Asset: mapping.Canonical,
+		Amount: amount, To: to, Reservation: reservation.ID,
+	}, nil
+}
+
+// Config is the on-disk settlement configuration: which external currencies
+// map to which ledger assets, the connector's exposure limits, and the ISO
+// account to ledger address table. It holds no secrets, so it can live in a
+// repository next to the connector's code.
+type Config struct {
+	Assets   assetmap.Set    `json:"assets"`
+	Limits   []limits.Policy `json:"limits"`
+	Accounts Static          `json:"accounts"`
+}
+
+// LoadConfig parses a configuration file and validates every part of it.
+// Unknown fields are rejected so a typo cannot silently drop a limit.
+func LoadConfig(raw []byte) (*Config, error) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var cfg Config
+	if err := dec.Decode(&cfg); err != nil {
+		return nil, fmt.Errorf("settle: config: %w", err)
+	}
+	if len(cfg.Accounts) == 0 {
+		return nil, errors.New("settle: config: accounts map is empty")
+	}
+	if _, err := assetmap.New(cfg.Assets.Version, cfg.Assets.Mappings); err != nil {
+		return nil, fmt.Errorf("settle: config: assets: %w", err)
+	}
+	// Limits are applied in order, so their ordering rules are checked here
+	// rather than at the first payment.
+	if _, err := cfg.Pipeline(nil, nil); err != nil {
+		return nil, fmt.Errorf("settle: config: limits: %w", err)
+	}
+	return &cfg, nil
+}
+
+// Pipeline builds the pipeline for one connector wallet and node. The wallet
+// must belong to the account the limits were written for; the caller decides
+// that, because the config file carries no keys.
+func (c *Config) Pipeline(wallet *arne.Wallet, node Node) (*Pipeline, error) {
+	assets, err := assetmap.New(c.Assets.Version, c.Assets.Mappings)
+	if err != nil {
+		return nil, err
+	}
+	book := limits.New()
+	for _, policy := range c.Limits {
+		if _, err := book.Govern(policy, "config", "startup policy", time.Now().Unix()); err != nil {
+			return nil, err
+		}
+	}
+	return &Pipeline{
+		Assets: assets, Limits: book, Wallet: wallet, Node: node,
+		Accounts: c.Accounts,
+	}, nil
+}
+
+// release frees the reservation and keeps the original error visible.
+func release(book *limits.Book, id string, cause error) error {
+	if _, err := book.Release(id); err != nil {
+		return fmt.Errorf("%w (releasing reservation: %v)", cause, err)
+	}
+	return cause
+}
+
+// BaseUnits converts an ISO 20022 decimal string to ledger base units. A
+// value with more precision than the asset supports is refused instead of
+// being rounded, because rounding a payment silently changes its amount.
+func BaseUnits(value string, decimals uint8) (uint64, error) {
+	if decimals > 18 {
+		return 0, fmt.Errorf("settle: decimals %d above 18", decimals)
+	}
+	whole, frac, _ := strings.Cut(strings.TrimSpace(value), ".")
+	if whole == "" || strings.TrimLeft(whole, "0123456789") != "" {
+		return 0, fmt.Errorf("settle: %q is not a positive decimal", value)
+	}
+	if strings.TrimLeft(frac, "0123456789") != "" {
+		return 0, fmt.Errorf("settle: %q is not a positive decimal", value)
+	}
+	if len(frac) > int(decimals) {
+		if strings.Trim(frac[decimals:], "0") != "" {
+			return 0, fmt.Errorf("settle: %s needs more than %d decimals", value, decimals)
+		}
+		frac = frac[:decimals]
+	}
+	units, err := strconv.ParseUint(whole+frac+strings.Repeat("0", int(decimals)-len(frac)), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("settle: %s is out of range", value)
+	}
+	return units, nil
+}
