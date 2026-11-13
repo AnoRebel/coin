@@ -3,8 +3,7 @@
 The ISO 20022, ILPv4/Open Payments, EVM bridge, reconciliation, and compliance
 adapters are **libraries**, not a running connector. An embedding service calls
 them and carries state; the node does not yet route settlement through them, so
-nothing here changes ledger balances on its own. The OpenSpec change tracks the
-runtime in tasks 16.14 and 18.2.
+nothing here changes ledger balances on its own.
 
 | Package | Purpose | Not implemented |
 | --- | --- | --- |

@@ -92,7 +92,6 @@ Point the SDKs and CLI at that address for local work.
 | `apps/docs` | Docus documentation site for `coin.anorebel.net` |
 | `spec/vectors` | Cross-language conformance anchors |
 | `tests` | Go vector tests, Python vector/ledger/API tests |
-| `openspec/changes/arce-arne-network` | Requirements, design, task tracker |
 
 ## Canonical encoding
 
@@ -656,8 +655,7 @@ publish it. Non-consensus services can still roll or canary independently.
 4. Add Go and Python tests for success and every failure path.
 5. Add a vector in `cmd/genvectors`, run `make generate`, then `make conformance`.
 6. Document the payload and error codes in `docs/api-reference.md`.
-7. Update `openspec/changes/arce-arne-network/tasks.md` only if the whole task
-   is actually complete.
+7. Run `make check` and the Python suite before committing the change.
 
 ## SDKs
 
@@ -2064,6 +2062,29 @@ transactions rather than library calls:
 - Error codes: `PROPOSAL_NOT_FOUND`, `PROPOSAL_EXISTS`, `PROPOSAL_STATE`,
   `PROPOSAL_VOTED`, and `PROPOSAL_POWER`.
 
+Read proposals with `GET /v1/governance/{params,proposals,proposals/:id}` or
+drive the full lifecycle from the CLI:
+
+```sh
+arned governance params
+arned governance proposals --status voting
+arned governance show --id <proposal-id>
+arned governance submit --mnemonic "$MNEMONIC" --kind parameter \
+  --title "lower the base fee" --deposit 1 --activation-height 900 \
+  --action '{"type":"set_parameter","params":{"name":"base_fee","value":1000}}'
+arned governance vote --mnemonic "$MNEMONIC" --id <proposal-id> --option yes
+arned governance queue --mnemonic "$MNEMONIC" --id <proposal-id>
+arned governance execute --mnemonic "$MNEMONIC" --id <proposal-id>
+arned governance cancel --mnemonic "$MNEMONIC" --id <proposal-id>
+```
+
+The Go SDK exposes `GovernanceParams`, `Proposals`, and `Proposal` reads plus
+`ProposalSubmit`, `ProposalVote`, and `ProposalRef` payload helpers. The Python
+SDK mirrors them as `governance_params`, `proposals`, `proposal`, and the
+`ProposalSubmit`, `ProposalVote`, and `ProposalRef` dataclasses. `arned
+governance submit` prints the proposal ID before submitting, because the ID is
+derived from the signer and transaction nonce.
+
 ### Voting power
 
 `governance.VotingPower` turns bonded stake or consortium roles into ballots:
@@ -2580,13 +2601,3 @@ Search the tree for `shortcut:`:
 
 Each is a documented limit, not an accident. Upgrade it deliberately with tests.
 
-## OpenSpec
-
-The change `openspec/changes/arce-arne-network` holds capability requirements,
-design decisions, and the task list. Validate it with:
-
-```sh
-openspec validate "arce-arne-network" --strict
-```
-
-Only tick a task when its verification step is true and tested.

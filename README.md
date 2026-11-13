@@ -130,7 +130,6 @@ spec/openapi/     OpenAPI export          (planned)
 tests/            cross-language + HTTP + ledger tests
 deploy/           Docker Compose
 docs/             user, developer, integration, operator, API, security docs
-openspec/         specification change and capability requirements
 legacy/           retired RebelCoin code, not part of the build
 ```
 

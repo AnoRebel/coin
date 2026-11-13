@@ -44,7 +44,7 @@ or the embedded/spec OpenAPI copies are stale; CI runs it on every push.
 ## Commits
 
 Use conventional-style subjects: `feat:`, `fix:`, `docs:`, `test:`, `chore:`.
-Reference the OpenSpec task or change when one applies.
+Keep the subject focused on what changed and why.
 
 ## License
 

@@ -556,6 +556,62 @@ What the log guarantees today:
   retrieval pointer are stored.
 - Retention is per channel. Expired messages are no longer returned.
 
-Channels are **not end-to-end encrypted** yet: MLS group state (task 10.6) is
-not implemented, and the log is in memory. Do not send sensitive content or
+Channels are **not end-to-end encrypted** yet: MLS group state is not
+implemented, and the log is in memory. Do not send sensitive content or
 treat channels as durable until that work lands.
+
+## 15. Governance
+
+ARCE holders with bonded stake can propose, vote on, and execute parameter,
+treasury, asset-policy, and code-upgrade changes. Proposals are ordinary signed
+transactions, so the CLI and either SDK drive them.
+
+Start by bonding stake; voting power comes from bonded stake plus any stake
+delegated to you:
+
+```sh
+arned stake bond --mnemonic "$MNEMONIC" --amount 50
+```
+
+Open a proposal. The deposit is escrowed and returned when the proposal passes,
+is rejected, or is cancelled before anyone votes:
+
+```sh
+arned governance submit --mnemonic "$MNEMONIC" --kind parameter \
+  --title "lower the base fee" --deposit 1 --activation-height 900 \
+  --action '{"type":"set_parameter","params":{"name":"base_fee","value":1000}}'
+```
+
+The command prints the proposal ID. Inspect proposals at any time:
+
+```sh
+arned governance params
+arned governance proposals --status voting
+arned governance show --id <proposal-id>
+```
+
+When the deposit period ends, voting opens. Cast one ballot:
+
+```sh
+arned governance vote --mnemonic "$MNEMONIC" --id <proposal-id> --option yes
+```
+
+After the voting period, a passed proposal enters a timelock; anyone may queue
+and then execute it once the timelock ends:
+
+```sh
+arned governance queue --mnemonic "$MNEMONIC" --id <proposal-id>
+arned governance execute --mnemonic "$MNEMONIC" --id <proposal-id>
+```
+
+The proposer may cancel before execution. The deposit is refunded only if
+nobody voted.
+
+Defaults are a 1 ARCE minimum deposit, a 3-day deposit period, a 7-day voting
+period, and a 2-day timelock, so plan for waits. A ballot is capped at 10% of
+total power (`max_voter_bps`) and a quorum of 20% must participate. A one-person
+network cannot pass anything until the parameters change.
+
+`execute_proposal` succeeds even when an action fails: the proposal is recorded
+as `failed` with `execution_error`, partial changes are rolled back, and a
+`proposal_failed` event is emitted.

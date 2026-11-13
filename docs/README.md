@@ -19,9 +19,8 @@ Published at <https://coin.anorebel.net>. Start where you fit:
 These docs separate what ships from what is specified:
 
 - **Implemented** — covered by tests in `go test ./...` and `uv run pytest tests`.
-- **Planned** — present in the OpenSpec change
-  (`openspec/changes/arce-arne-network/`) but not in the code. Never rely on a
-  planned feature in production.
+- **Planned** — described in the guides as a documented limit, but not in the
+  code. Never rely on a planned feature in production.
 
 If a command or response here disagrees with the code, the code wins; please
 open an issue.

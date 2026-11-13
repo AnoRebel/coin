@@ -245,6 +245,42 @@ proves absence at the returned `state_root`.
 
 `status` is `open`, `released`, or `refunded`.
 
+### Governance
+
+| Method | Path | Query | Description |
+| --- | --- | --- | --- |
+| GET | `/v1/governance/params` | — | Live governance parameters |
+| GET | `/v1/governance/proposals` | `limit`, `cursor`, `order`, `status` | Proposals, newest first by default |
+| GET | `/v1/governance/proposals/{id}` | — | One proposal, or `404 PROPOSAL_NOT_FOUND` |
+
+Reads are open; there is no write route. Submit, vote, queue, execute, and
+cancel with the signed transactions `submit_proposal`, `vote_proposal`,
+`queue_proposal`, `execute_proposal`, and `cancel_proposal`.
+
+`limit` is 1–500 (default 50), `cursor` is the exclusive proposal ID from the
+previous page, and `status` is one of `deposit`, `voting`, `passed`, `rejected`,
+`timelock`, `executed`, `cancelled`, or `failed`. A proposal ID is always 32
+lowercase hex characters.
+
+Proposal object:
+
+```json
+{
+  "id": "6f1c…32-hex", "network": "arne:devnet", "kind": "parameter",
+  "proposer": "arce-devnet1…", "nonce": 3, "title": "lower the base fee",
+  "actions": [{"type": "set_parameter", "params": {"name": "base_fee", "value": 1000}}],
+  "deposit": 100000000, "status": "voting",
+  "created_at": 1760000000, "voting_start": 1760259200, "voting_end": 1760864000,
+  "timelock_end": 0, "activation_height": 900,
+  "total_power": 6000000000, "yes": 3000000000, "no": 0, "abstain": 0,
+  "votes": {"arce-devnet1…": {"option": "yes", "weight": 3000000000, "at": 1760300000}},
+  "refunded": false
+}
+```
+
+Vote weight is derived on chain from bonded stake and delegations, never from
+the transaction.
+
 ### Blocks and transactions
 
 | Method | Path | Query | Description |
