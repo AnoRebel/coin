@@ -21,7 +21,8 @@ const groups = coin.groups
       title="AnoRebelCoin"
       description="The native asset of AnoRebelNetwork: a currency-agnostic settlement network for small teams and interconnected organizations, with encrypted memos and opt-in compliance."
       :links="[
-        { label: 'User guide', to: '/user-guide', icon: 'i-lucide-arrow-right', trailing: true },
+        { label: 'Try it', to: '/demo', icon: 'i-lucide-play', trailing: true },
+        { label: 'User guide', to: '/user-guide', color: 'neutral', variant: 'subtle' },
         { label: 'Developer guide', to: '/developer-guide', color: 'neutral', variant: 'subtle' },
       ]"
     >

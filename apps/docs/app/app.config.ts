@@ -44,6 +44,12 @@ export default defineAppConfig({
     ],
     pages: [
       {
+        slug: "demo",
+        group: "use",
+        title: "Try it",
+        description: "Copy-paste recipes for every feature, plus a live node panel.",
+      },
+      {
         slug: "user-guide",
         group: "use",
         title: "User guide",
