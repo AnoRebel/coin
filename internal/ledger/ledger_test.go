@@ -305,6 +305,37 @@ func TestWrongNetworkRejected(t *testing.T) {
 	}
 }
 
+func TestEscrowWithoutArbiter(t *testing.T) {
+	f := newFixture(t)
+	native := protocol.NativeAsset(testNet)
+	r := f.apply(t, f.tx(t, f.alice, protocol.TxCreateEscrow, map[string]any{
+		"asset": native, "amount": uint64(2_000_000), "beneficiary": f.bob.Address,
+		"arbiter": "", "timeout": uint64(1_800_000_000),
+	}, 0))
+	if !r.Success {
+		t.Fatalf("create escrow: %+v", r)
+	}
+	var id string
+	for _, e := range r.Events {
+		if e.Type == "escrow_created" {
+			id = e.Attrs["id"]
+		}
+	}
+	if id == "" {
+		t.Fatal("no escrow id")
+	}
+	// With no arbiter, a third party cannot close it; the payer still releases.
+	if rr := f.apply(t, f.tx(t, f.carol, protocol.TxReleaseEscrow, map[string]any{"id": id}, 0)); rr.Success || rr.Code != CodeUnauthorized {
+		t.Fatalf("stranger closed escrow: %+v", rr)
+	}
+	if rr := f.apply(t, f.tx(t, f.alice, protocol.TxReleaseEscrow, map[string]any{"id": id}, 1)); !rr.Success {
+		t.Fatalf("payer release: %+v", rr)
+	}
+	if err := f.state.CheckAll(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestEscrowLifecycle(t *testing.T) {
 	f := newFixture(t)
 	native := protocol.NativeAsset(testNet)

@@ -1,6 +1,8 @@
 services:
   node:
-    build: .
+    build:
+      context: ..
+      dockerfile: Dockerfile
     command:
       - devnet
       - --listen
@@ -23,7 +25,7 @@ services:
   python:
     profiles: ["python"]
     build:
-      context: .
+      context: ..
       dockerfile: Dockerfile.python
     command:
       - devnet

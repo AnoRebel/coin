@@ -985,7 +985,10 @@ class State:
             raise _err(INVALID_PAYLOAD, "timeout must be in the future")
         self._require_asset(asset)
         self._require_address(beneficiary)
-        self._require_address(arbiter)
+        # An empty arbiter means nobody can arbitrate; the field is still
+        # required so the payload shape stays fixed.
+        if arbiter:
+            self._require_address(arbiter)
         escrow_id = _escrow_id(tx.signer, asset, amount, timeout, tx.nonce, beneficiary)
         self._sub_balance(tx.signer, asset, amount)
         key = K_ESCROW_AMT % asset

@@ -525,7 +525,7 @@ transaction; unknown payload keys are currently ignored.
 | `cancel_subscription` | `id` — signed by the payer |
 | `batch` | `items`: 1–100 × `{asset, to, amount}`, optional `mode`: `atomic` (default) or `best_effort` |
 | `register_asset` | `asset`: full asset map without supply |
-| `create_escrow` | `asset`, `beneficiary`, `arbiter`, `amount`, `timeout` |
+| `create_escrow` | `asset`, `beneficiary`, `arbiter` (may be empty), `amount`, `timeout` |
 | `release_escrow` | `id` — payer or arbiter anytime, beneficiary after `timeout` |
 | `refund_escrow` | `id` — payer after `timeout`, arbiter anytime |
 | `approve_allowance` | `spender`, `asset`, `amount`, optional `expires_at` |

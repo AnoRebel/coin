@@ -26,6 +26,7 @@ import (
 
 	"github.com/anorebel/coin/internal/api"
 	"github.com/anorebel/coin/internal/backup"
+	"github.com/anorebel/coin/internal/channel"
 	"github.com/anorebel/coin/internal/compliance/access"
 	"github.com/anorebel/coin/internal/ledger"
 	"github.com/anorebel/coin/internal/logging"
@@ -234,10 +235,14 @@ func devnetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			messages, err := channel.New(channel.Config{Retention: 24 * time.Hour})
+			if err != nil {
+				return err
+			}
 			apiCfg := api.Config{
 				Devnet: true, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
-				Log: logger,
+				Messages: messages, Log: logger,
 				Metrics: metrics.New(metrics.Options{
 					Height:         func() uint64 { return n.Status().Height },
 					LastBlockTime:  func() uint64 { return n.Status().Time },
@@ -1071,6 +1076,7 @@ func waitForReceipt(hash string) error {
 
 func faucetCmd() *cobra.Command {
 	var network, mnemonic, address string
+	var wait bool
 	cmd := &cobra.Command{
 		Use:   "faucet",
 		Short: "Request devnet funds",
@@ -1086,13 +1092,18 @@ func faucetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Println(out["hash"])
+			hash, _ := out["hash"].(string)
+			fmt.Println(hash)
+			if wait {
+				return waitForReceipt(hash)
+			}
 			return nil
 		},
 	}
 	cmd.Flags().StringVar(&network, "network", "arne:devnet", "network id")
 	cmd.Flags().StringVar(&mnemonic, "mnemonic", "", "mnemonic")
 	cmd.Flags().StringVar(&address, "address", "", "address")
+	cmd.Flags().BoolVar(&wait, "wait", false, "wait for the receipt")
 	return cmd
 }
 

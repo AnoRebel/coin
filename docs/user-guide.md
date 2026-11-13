@@ -352,8 +352,9 @@ An escrow locks funds until released to the beneficiary, refunded, or expired.
 The ID is deterministic:
 `esc_` plus the first 16 bytes of the SHA-256 of the canonical escrow fields.
 
-Create one with the CLI. `--timeout` is a Unix timestamp, and `--arbiter`
-defaults to the payer:
+Create one with the CLI. `--timeout` is a Unix timestamp. `--arbiter` is
+optional: omit it and nobody can arbitrate, so only the payer and beneficiary
+rules below apply.
 
 ```sh
 arned escrow create --mnemonic "$MNEMONIC" \
@@ -380,7 +381,7 @@ Rules:
 - The payer may release to the beneficiary at any time, but may only refund
   after `timeout`.
 - The beneficiary may release after `timeout`.
-- The arbiter may release or refund at any time.
+- The arbiter, when one is set, may release or refund at any time.
 - Anyone else, or any of these actions before its allowed time, gets
   `UNAUTHORIZED` and no state change.
 - The closer must hold ARCE for the transaction fee. With no ARCE, the attempt

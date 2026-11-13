@@ -874,8 +874,13 @@ func (s *State) execCreateEscrow(tx protocol.Tx, now uint64, r *Receipt) error {
 	if err := s.requireAsset(asset); err != nil {
 		return err
 	}
-	for _, a := range []string{beneficiary, arbiter} {
-		if err := s.requireAddress(a); err != nil {
+	if err := s.requireAddress(beneficiary); err != nil {
+		return err
+	}
+	// An empty arbiter means nobody can arbitrate; the field is still required
+	// so the payload shape stays fixed.
+	if arbiter != "" {
+		if err := s.requireAddress(arbiter); err != nil {
 			return err
 		}
 	}

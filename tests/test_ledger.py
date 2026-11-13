@@ -213,6 +213,19 @@ def test_escrow_lifecycle(f: Fixture) -> None:
     f.state.check_all()
 
 
+def test_escrow_without_arbiter(f: Fixture) -> None:
+    receipt = f.apply(f.tx(f.alice, types.TX_CREATE_ESCROW, {
+        "asset": NATIVE, "amount": 2_000_000, "beneficiary": f.bob.address,
+        "arbiter": "", "timeout": 1_800_000_000,
+    }, 0))
+    assert receipt.success, receipt.error
+    escrow_id = receipt.events[0]["attrs"]["id"]
+    # No arbiter: the payer still releases, and nobody else can.
+    assert f.apply(f.tx(f.carol, types.TX_RELEASE_ESCROW, {"id": escrow_id}, 0)).code == ledger.UNAUTHORIZED
+    assert f.apply(f.tx(f.alice, types.TX_RELEASE_ESCROW, {"id": escrow_id}, 1)).success
+    f.state.check_all()
+
+
 def test_escrow_timeout(f: Fixture) -> None:
     timeout = 1_700_000_200
     receipt = f.apply(f.tx(f.alice, types.TX_CREATE_ESCROW, {

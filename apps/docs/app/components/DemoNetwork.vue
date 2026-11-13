@@ -28,11 +28,9 @@ const error = ref("");
 
 function defaultApi(): string {
   if (typeof window === "undefined") return "http://127.0.0.1:8080";
-  const saved = window.localStorage.getItem("arne-demo-api");
-  if (saved) return saved;
-  const { protocol, hostname } = window.location;
-  if (hostname === "coin.anorebel.net") return `${protocol}//demo.anorebel.net`;
-  return `${protocol}//${hostname}:8080`;
+  // Browsers allow http://127.0.0.1 from an https page, so the local default
+  // works on the published site too.
+  return window.localStorage.getItem("arne-demo-api") || "http://127.0.0.1:8080";
 }
 
 onMounted(() => {

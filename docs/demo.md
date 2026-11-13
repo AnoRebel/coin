@@ -6,7 +6,7 @@ blocks, assets, and governance parameters change as you work through the
 recipes.
 
 <ClientOnly>
-  <DemoNetwork />
+  <demo-network />
 </ClientOnly>
 
 Nothing here is audited or suitable for real money.
@@ -40,8 +40,10 @@ Set these shell variables once so the rest of the page works unchanged:
 
 ```sh
 export MNEMONIC="<the devnet mnemonic>"
-export ALICE=$(./bin/arned wallet address --mnemonic "$MNEMONIC" --index 0)
-export BOB=$(./bin/arned wallet address --mnemonic "$MNEMONIC" --index 2)
+export ALICE=$(./bin/arned wallet address --mnemonic "$MNEMONIC")
+# A second organisation with its own keys, funded from the faucet below.
+export BOB_MNEMONIC=$(./bin/arned wallet new --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["mnemonic"])')
+export BOB=$(./bin/arned wallet address --mnemonic "$BOB_MNEMONIC")
 export API=http://127.0.0.1:8080
 ```
 
@@ -74,9 +76,9 @@ sibling hashes from the leaf to the root. Compare the state root with
 ## 4. Private memos
 
 ```sh
-./bin/arned memo pub --mnemonic "$MNEMONIC" --index 2
+./bin/arned memo pub --mnemonic "$BOB_MNEMONIC"
 ./bin/arned memo seal --recipient <bob-memo-public-key> --text "wire reference 9981"
-./bin/arned memo open --mnemonic "$MNEMONIC" --index 2 --sealed <sealed-hex>
+./bin/arned memo open --mnemonic "$BOB_MNEMONIC" --sealed <sealed-hex>
 ```
 
 Memos are opt-in: attach the sealed value with `--memo-to <bob-public-key>` on
@@ -101,7 +103,7 @@ A payee requests money with a signed intent; the payer pays it by ID, so the
 recipient, asset, and amount cannot drift:
 
 ```sh
-./bin/arned intent create --mnemonic "$MNEMONIC" --index 2 \
+./bin/arned intent create --mnemonic "$BOB_MNEMONIC" \
   --asset arce:devnet --amount 4 --reference invoice-1001 --wait
 ./bin/arned intent link --id <intent-id>
 ./bin/arned pay --mnemonic "$MNEMONIC" --intent <intent-id> --wait
@@ -112,22 +114,25 @@ Recurring charges are authorized by the payer and pulled by the payee:
 ```sh
 ./bin/arned subscription create --mnemonic "$MNEMONIC" --payee "$BOB" \
   --asset arce:devnet --amount-per-period 2 --period 2592000 --total-cap 12 --wait
-./bin/arned subscription charge --mnemonic "$MNEMONIC" --index 2 --id <subscription-id> --wait
+./bin/arned subscription charge --mnemonic "$BOB_MNEMONIC" --id <subscription-id> --wait
 ./bin/arned subscription cancel --mnemonic "$MNEMONIC" --id <subscription-id> --wait
 ```
 
 ## 6. Allowances and batch payments
 
-An allowance lets another key spend up to a limit until an expiry:
+An allowance lets another key spend up to a limit until an expiry, and a batch
+submits many transfers as one transaction. Both are signed payloads with no CLI
+command yet, so they run from the SDK:
 
-```sh
-./bin/arned pay --mnemonic "$MNEMONIC" --to "$BOB" --asset arce:devnet \
-  --amount 0.00000001 --memo "allowance smoke test"
+```go
+approve := arne.Allowance{Spender: bob, Asset: "arce:devnet", Amount: 500_000_000,
+    ExpiresAt: uint64(time.Now().Add(24 * time.Hour).Unix())}
 ```
 
-Allowances and atomic batches are SDK-level today; see
-[developer-guide.md](developer-guide.md#sdks) for `Allowance`,
-`AllowanceTransfer`, and `Batch` payloads in Go and Python.
+See [developer-guide.md](developer-guide.md#sdks) for the `Allowance`,
+`AllowanceTransfer`, and `Batch` payloads in Go and Python. A batch is either
+`atomic` (all items apply or none) or `best_effort` with one `batch_item` event
+per item.
 
 ## 7. Your own asset
 
@@ -161,7 +166,7 @@ to reach quorum because one ballot is capped at 10% of total power:
 ```sh
 ./bin/arned stake bond --mnemonic "$MNEMONIC" --amount 50 --wait
 ./bin/arned faucet --address "$BOB" --wait
-./bin/arned stake bond --mnemonic "$MNEMONIC" --index 2 --amount 50 --wait
+./bin/arned stake bond --mnemonic "$BOB_MNEMONIC" --amount 50 --wait
 ./bin/arned governance params
 ```
 
@@ -197,8 +202,20 @@ events with an Ed25519 signature over `<timestamp>\n<body>`; see
 
 ## 11. Interoperability and compliance
 
+A connector describes its versions, assets, and health in a handshake file;
+`negotiate` picks the highest common version and returns the session:
+
 ```sh
-./bin/arned connector negotiate --file spec/vectors/<connector-handshake>.json
+cat > handshake.json <<'JSON'
+{
+  "adapter": {
+    "name": "iso20022", "versions": [1, 2],
+    "assets": ["arce:devnet", "eur:devnet"], "health": "healthy"
+  },
+  "request": { "versions": [2], "assets": ["eur:devnet"], "network": "arne:devnet" }
+}
+JSON
+./bin/arned connector negotiate --file handshake.json
 ```
 
 The ISO 20022, ILPv4/Open Payments, EVM bridge, reconciliation, and compliance
