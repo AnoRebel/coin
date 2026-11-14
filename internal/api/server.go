@@ -94,6 +94,7 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	})
 
 	e.GET("/explorer", s.explorer)
+	e.GET("/explorer/theme.css", s.explorerCSS)
 	e.GET("/", func(c *echo.Context) error {
 		return c.Redirect(http.StatusFound, "/explorer")
 	})
@@ -844,10 +845,16 @@ func blockView(b ledger.Block) map[string]any {
 	if b.Height > 1 {
 		next = b.Height - 1
 	}
+	// The schema promises an array; a block with no transactions serializes
+	// nil as null, which breaks clients that read .length.
+	txHashes := b.TxHashes
+	if txHashes == nil {
+		txHashes = []string{}
+	}
 	return map[string]any{
 		"height": b.Height, "hash": h, "time": b.Time, "proposer": b.Proposer,
 		"prev_root": b.PrevRoot, "state_root": b.StateRoot, "tx_root": b.TxRoot,
-		"tx_hashes": b.TxHashes, "cursor": next,
+		"tx_hashes": txHashes, "cursor": next,
 	}
 }
 

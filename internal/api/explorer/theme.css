@@ -1,0 +1,1375 @@
+/* Vendored from crystal-neuo v4 (packages/tokens/dist/tokens.css + packages/css/src/base.css).
+   Do not edit: re-copy from the package when the design system changes.
+   Regenerate with: cat packages/tokens/dist/tokens.css packages/css/src/base.css > theme.css */
+
+/* AUTO-GENERATED — DO NOT EDIT. Source: packages/tokens/src/tokens.json. Run `bun run build:tokens`. */
+
+:root {
+  --_cn-theme-light: initial;
+  --_cn-theme-dark:  ;
+  --_cn-theme-high-contrast:  ;
+  --_cn-material-refraction: initial;
+  --_cn-material-tactile:  ;
+  --_cn-material-signal:  ;
+  --_cn-material-folio:  ;
+  --_cn-material-bloom:  ;
+  --_cn-material-hybrid:  ;
+  --_cn-density-compact:  ;
+  --_cn-density-comfortable: initial;
+  --_cn-density-spacious:  ;
+  --_cn-platform-web: initial;
+  --_cn-platform-ios:  ;
+  --_cn-platform-android:  ;
+  --_cn-platform-windows:  ;
+  --_cn-platform-macos:  ;
+  --surface-app: #EEF0F5;
+  --surface-raised: #F5F6FA;
+  --surface-glass-base: rgba(255, 255, 255, 0.62);
+  --surface-glass-strong: rgba(255, 255, 255, 0.84);
+  --surface-overlay: #FFFFFF;
+  --surface-scrim: rgba(10, 12, 20, 0.38);
+  --surface-raised-1: #FFFFFF;
+  --surface-raised-2: #F5F6FA;
+  --surface-raised-3: #E8EBF2;
+  --surface-glass-highlight: rgba(255, 255, 255, 0.85);
+  --content-primary: #11131A;
+  --content-secondary: #4B5262;
+  --content-tertiary: #5F6676;
+  --content-on-accent: #FFFFFF;
+  --content-disabled: #9AA0AD;
+  --content-on-glass: #11131A;
+  --border-subtle: #DDE0E8;
+  --border-default: #7C8392;
+  --border-strong: #565D6C;
+  --border-glass-rim: rgba(255, 255, 255, 0.78);
+  --border-width-hairline: 1px;
+  --border-width-default: 1px;
+  --border-width-dashed: 1.5px;
+  --border-width-strong: 2px;
+  --border-width-accent: 3px;
+  --border-width-focus: 2px;
+  --accent-primary-base: #4A46D6;
+  --accent-primary-strong: #3A35B8;
+  --accent-primary-subtle: #4440C9;
+  --accent-primary-soft: #E6E5FB;
+  --accent-secondary-base: #0F766E;
+  --accent-secondary-strong: #0B5E57;
+  --state-success-base: #13784A;
+  --state-warning-base: #985800;
+  --state-danger-base: #C42B36;
+  --state-success-content: #0F6B41;
+  --state-warning-content: #8A5000;
+  --state-danger-content: #B4232F;
+  --state-danger-strong: #A81F2A;
+  --state-danger-on: #FFFFFF;
+  --state-on: #FFFFFF;
+  --state-layer-hover: rgba(17, 19, 26, 0.06);
+  --state-layer-pressed: rgba(17, 19, 26, 0.1);
+  --focus-ring: #4A46D6;
+  --focus-ring-width: var(--border-width-focus);
+  --focus-ring-offset: 2px;
+  --radius-xs: calc(6px * var(--platform-radius-scale));
+  --radius-sm: calc(10px * var(--platform-radius-scale));
+  --radius-md: calc(14px * var(--platform-radius-scale));
+  --radius-lg: calc(18px * var(--platform-radius-scale));
+  --radius-xl: calc(24px * var(--platform-radius-scale));
+  --radius-2xl: calc(32px * var(--platform-radius-scale));
+  --radius-round: 999px;
+  --radius-primary: var(--radius-md);
+  --radius-press-scale: 1;
+  --space-0: 0;
+  --space-1: calc(4px * var(--density-scale));
+  --space-2: calc(8px * var(--density-scale));
+  --space-3: calc(12px * var(--density-scale));
+  --space-4: calc(16px * var(--density-scale));
+  --space-5: calc(20px * var(--density-scale));
+  --space-6: calc(24px * var(--density-scale));
+  --space-8: calc(32px * var(--density-scale));
+  --space-10: calc(40px * var(--density-scale));
+  --space-12: calc(48px * var(--density-scale));
+  --space-16: calc(64px * var(--density-scale));
+  --size-control-sm: calc(var(--platform-control-sm) * var(--density-scale));
+  --size-control-md: calc(var(--platform-control-md) * var(--density-scale));
+  --size-control-lg: calc(var(--platform-control-lg) * var(--density-scale));
+  --size-touch-min: max(var(--density-touch-min), var(--platform-touch-min));
+  --size-icon-sm: 16px;
+  --size-icon-md: 20px;
+  --size-icon-lg: 24px;
+  --platform-radius-scale: 1;
+  --platform-control-sm: 32px;
+  --platform-control-md: 40px;
+  --platform-control-lg: 48px;
+  --platform-touch-min: 24px;
+  --font-family-display: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-family-text: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-family-numeric: var(--font-family-display);
+  --font-family-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-family-ui: var(--font-family-text);
+  --type-display: calc(3.5rem * var(--density-type-scale));
+  --type-h1: calc(2.5rem * var(--density-type-scale));
+  --type-h2: calc(2rem * var(--density-type-scale));
+  --type-h3: calc(1.5rem * var(--density-type-scale));
+  --type-h4: calc(1.25rem * var(--density-type-scale));
+  --type-h5: calc(1.125rem * var(--density-type-scale));
+  --type-h6: calc(1rem * var(--density-type-scale));
+  --type-body-lg: calc(1.125rem * var(--density-type-scale));
+  --type-body-base: calc(1rem * var(--density-type-scale));
+  --type-body-sm: calc(0.875rem * var(--density-type-scale));
+  --type-caption: calc(0.75rem * var(--density-type-scale));
+  --type-label-transform: none;
+  --leading-tight: 1.1;
+  --leading-snug: 1.3;
+  --leading-normal: 1.55;
+  --leading-relaxed: 1.75;
+  --tracking-tight: -0.02em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.04em;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --shadow-xs: 0 1px 2px rgba(17, 19, 26, 0.06), 0 1px 2px -1px rgba(17, 19, 26, 0.16);
+  --shadow-sm: 0 1px 2px rgba(17, 19, 26, 0.06), 0 4px 12px -6px rgba(17, 19, 26, 0.16);
+  --shadow-md: 0 1px 2px rgba(17, 19, 26, 0.06), 0 10px 28px -14px rgba(17, 19, 26, 0.16);
+  --shadow-lg: 0 2px 4px rgba(17, 19, 26, 0.06), 0 24px 48px -24px rgba(17, 19, 26, 0.16);
+  --shadow-inset-pressed: inset 0 1px 3px rgba(17, 19, 26, 0.16);
+  --shadow-neu-raised: 0 1px 3px rgba(17, 19, 26, 0.16);
+  --shadow-neu-pressed: inset 0 1px 2px rgba(17, 19, 26, 0.06);
+  --shadow-offset-sm: none;
+  --shadow-offset-md: none;
+  --shadow-offset-pressed: none;
+  --shadow-offset-travel: 0px 0px;
+  --blur-glass: 18px;
+  --blur-glass-strong: 28px;
+  --glass-saturation: 160%;
+  --glass-refraction-thickness: 0.5;
+  --motion-duration-instant: 0ms;
+  --motion-duration-fast: 120ms;
+  --motion-duration-base: 200ms;
+  --motion-duration-slow: 280ms;
+  --motion-duration-slower: 360ms;
+  --motion-easing-standard: cubic-bezier(0.4, 0.1, 0.2, 1);
+  --motion-easing-emphasized: cubic-bezier(0.2, 0, 0, 1);
+  --motion-easing-decelerated: cubic-bezier(0, 0, 0.2, 1);
+  --motion-easing-accelerated: cubic-bezier(0.4, 0, 1, 1);
+  --motion-easing-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --motion-duration-spring: 420ms;
+  --motion-easing-linear: linear;
+  --density-scale: 1;
+  --density-type-scale: 1;
+  --density-touch-min: 44px;
+}
+
+[data-theme="light"] {
+  --_cn-theme-light: initial;
+  --_cn-theme-dark:  ;
+  --_cn-theme-high-contrast:  ;
+  --surface-app: var(--_cn-material-refraction, #EEF0F5)var(--_cn-material-tactile, #E9EDF3)var(--_cn-material-signal, #DCDBD8)var(--_cn-material-folio, #F6F7F7)var(--_cn-material-bloom, #FBF3F8)var(--_cn-material-hybrid, #EEF0F5);
+  --surface-raised: var(--_cn-material-refraction, #F5F6FA)var(--_cn-material-tactile, #F4F6F9)var(--_cn-material-signal, #E3E2DF)var(--_cn-material-folio, #F1F3F3)var(--_cn-material-bloom, #F6E6F0)var(--_cn-material-hybrid, #F5F6FA);
+  --surface-glass-base: var(--_cn-material-refraction, rgba(255, 255, 255, 0.62))var(--_cn-material-tactile, #FFFFFF)var(--_cn-material-signal, #EBEAE7)var(--_cn-material-folio, #FFFFFF)var(--_cn-material-bloom, rgba(255, 255, 255, 0.72))var(--_cn-material-hybrid, rgba(255, 255, 255, 0.62));
+  --surface-glass-strong: var(--_cn-material-refraction, rgba(255, 255, 255, 0.84))var(--_cn-material-tactile, #FFFFFF)var(--_cn-material-signal, #F1F0ED)var(--_cn-material-folio, #FFFFFF)var(--_cn-material-bloom, rgba(255, 255, 255, 0.88))var(--_cn-material-hybrid, rgba(255, 255, 255, 0.84));
+  --surface-overlay: var(--_cn-material-refraction, #FFFFFF)var(--_cn-material-tactile, #FFFFFF)var(--_cn-material-signal, #F1F0ED)var(--_cn-material-folio, #FFFFFF)var(--_cn-material-bloom, #FFFFFF)var(--_cn-material-hybrid, #FFFFFF);
+  --surface-scrim: var(--_cn-material-refraction, rgba(10, 12, 20, 0.38))var(--_cn-material-tactile, rgba(14, 17, 22, 0.5))var(--_cn-material-signal, rgba(22, 22, 22, 0.45))var(--_cn-material-folio, rgba(18, 22, 21, 0.42))var(--_cn-material-bloom, rgba(36, 16, 29, 0.4))var(--_cn-material-hybrid, rgba(10, 12, 20, 0.38));
+  --surface-raised-1: var(--_cn-material-refraction, #FFFFFF)var(--_cn-material-tactile, #FFFFFF)var(--_cn-material-signal, #EBEAE7)var(--_cn-material-folio, #FFFFFF)var(--_cn-material-bloom, #FFFFFF)var(--_cn-material-hybrid, #FFFFFF);
+  --surface-raised-2: var(--_cn-material-refraction, #F5F6FA)var(--_cn-material-tactile, #F4F6F9)var(--_cn-material-signal, #E3E2DF)var(--_cn-material-folio, #F1F3F3)var(--_cn-material-bloom, #F6E6F0)var(--_cn-material-hybrid, #F5F6FA);
+  --surface-raised-3: var(--_cn-material-refraction, #E8EBF2)var(--_cn-material-tactile, #E1E6EE)var(--_cn-material-signal, #D1D0CC)var(--_cn-material-folio, #E6E9E9)var(--_cn-material-bloom, #EED6E4)var(--_cn-material-hybrid, #E8EBF2);
+  --surface-glass-highlight: var(--_cn-material-refraction, rgba(255, 255, 255, 0.85))var(--_cn-material-tactile, transparent)var(--_cn-material-signal, rgba(255, 255, 255, 0.7))var(--_cn-material-folio, transparent)var(--_cn-material-bloom, rgba(255, 255, 255, 0.7))var(--_cn-material-hybrid, rgba(255, 255, 255, 0.85));
+  --content-primary: var(--_cn-material-refraction, #11131A)var(--_cn-material-tactile, #0E1116)var(--_cn-material-signal, #161616)var(--_cn-material-folio, #121615)var(--_cn-material-bloom, #24101D)var(--_cn-material-hybrid, #11131A);
+  --content-secondary: var(--_cn-material-refraction, #4B5262)var(--_cn-material-tactile, #3D4452)var(--_cn-material-signal, #45433F)var(--_cn-material-folio, #465050)var(--_cn-material-bloom, #5C3D50)var(--_cn-material-hybrid, #4B5262);
+  --content-tertiary: var(--_cn-material-refraction, #5F6676)var(--_cn-material-tactile, #535B69)var(--_cn-material-signal, #56544F)var(--_cn-material-folio, #58625F)var(--_cn-material-bloom, #6C4D60)var(--_cn-material-hybrid, #5F6676);
+  --content-on-accent: #FFFFFF;
+  --content-disabled: var(--_cn-material-refraction, #9AA0AD)var(--_cn-material-tactile, #9097A3)var(--_cn-material-signal, #97948F)var(--_cn-material-folio, #99A2A0)var(--_cn-material-bloom, #B29AA8)var(--_cn-material-hybrid, #9AA0AD);
+  --content-on-glass: var(--_cn-material-refraction, #11131A)var(--_cn-material-tactile, #0E1116)var(--_cn-material-signal, #161616)var(--_cn-material-folio, #121615)var(--_cn-material-bloom, #24101D)var(--_cn-material-hybrid, #11131A);
+  --border-subtle: var(--_cn-material-refraction, #DDE0E8)var(--_cn-material-tactile, #C5CCD7)var(--_cn-material-signal, #C6C4BF)var(--_cn-material-folio, #E0E4E3)var(--_cn-material-bloom, #EAD2E1)var(--_cn-material-hybrid, #DDE0E8);
+  --border-default: var(--_cn-material-refraction, #7C8392)var(--_cn-material-tactile, #0E1116)var(--_cn-material-signal, #75726C)var(--_cn-material-folio, #838D8B)var(--_cn-material-bloom, #A07A90)var(--_cn-material-hybrid, #11131A);
+  --border-strong: var(--_cn-material-refraction, #565D6C)var(--_cn-material-tactile, #0E1116)var(--_cn-material-signal, #5A5752)var(--_cn-material-folio, #5E6866)var(--_cn-material-bloom, #7A5A6D)var(--_cn-material-hybrid, #11131A);
+  --border-glass-rim: var(--_cn-material-refraction, rgba(255, 255, 255, 0.78))var(--_cn-material-tactile, #0E1116)var(--_cn-material-signal, rgba(255, 255, 255, 0.7))var(--_cn-material-folio, #D3D8D7)var(--_cn-material-bloom, rgba(255, 255, 255, 0.8))var(--_cn-material-hybrid, #11131A);
+  --accent-primary-base: var(--_cn-material-refraction, #4A46D6)var(--_cn-material-tactile, #2448F0)var(--_cn-material-signal, #C2440E)var(--_cn-material-folio, #0D6B62)var(--_cn-material-bloom, #A3197A)var(--_cn-material-hybrid, #4A46D6);
+  --accent-primary-strong: var(--_cn-material-refraction, #3A35B8)var(--_cn-material-tactile, #1A36C4)var(--_cn-material-signal, #A3390A)var(--_cn-material-folio, #0A5650)var(--_cn-material-bloom, #85105F)var(--_cn-material-hybrid, #3A35B8);
+  --accent-primary-subtle: var(--_cn-material-refraction, #4440C9)var(--_cn-material-tactile, #1F3FD6)var(--_cn-material-signal, #A3390A)var(--_cn-material-folio, #0D6B62)var(--_cn-material-bloom, #9C1774)var(--_cn-material-hybrid, #4440C9);
+  --accent-primary-soft: var(--_cn-material-refraction, #E6E5FB)var(--_cn-material-tactile, #FFD84A)var(--_cn-material-signal, #F0D2C2)var(--_cn-material-folio, #DCEFEC)var(--_cn-material-bloom, #FFD7F0)var(--_cn-material-hybrid, #E6E5FB);
+  --accent-secondary-base: var(--_cn-material-refraction, #0F766E)var(--_cn-material-tactile, #E5484D)var(--_cn-material-signal, #1F5F8B)var(--_cn-material-folio, #3D4FA8)var(--_cn-material-bloom, #6A3FC8)var(--_cn-material-hybrid, #0F766E);
+  --accent-secondary-strong: var(--_cn-material-refraction, #0B5E57)var(--_cn-material-tactile, #C52F35)var(--_cn-material-signal, #174A6D)var(--_cn-material-folio, #2F3E88)var(--_cn-material-bloom, #5631A6)var(--_cn-material-hybrid, #0B5E57);
+  --state-success-base: var(--_cn-material-refraction, #13784A)var(--_cn-material-tactile, #0B7A43)var(--_cn-material-signal, #1C6A3B)var(--_cn-material-folio, #0F6B3C)var(--_cn-material-bloom, #1B7A4B)var(--_cn-material-hybrid, #13784A);
+  --state-warning-base: var(--_cn-material-refraction, #985800)var(--_cn-material-tactile, #975800)var(--_cn-material-signal, #865300)var(--_cn-material-folio, #8C5400)var(--_cn-material-bloom, #8F5200)var(--_cn-material-hybrid, #985800);
+  --state-danger-base: var(--_cn-material-refraction, #C42B36)var(--_cn-material-tactile, #C41F2C)var(--_cn-material-signal, #A8201A)var(--_cn-material-folio, #B02A2A)var(--_cn-material-bloom, #B3261E)var(--_cn-material-hybrid, #C42B36);
+  --state-success-content: var(--_cn-material-refraction, #0F6B41)var(--_cn-material-tactile, #0A6F3D)var(--_cn-material-signal, #1A6337)var(--_cn-material-folio, #0F6B3C)var(--_cn-material-bloom, #196F44)var(--_cn-material-hybrid, #0F6B41);
+  --state-warning-content: var(--_cn-material-refraction, #8A5000)var(--_cn-material-tactile, #894F00)var(--_cn-material-signal, #7A4B00)var(--_cn-material-folio, #7F4C00)var(--_cn-material-bloom, #814A00)var(--_cn-material-hybrid, #8A5000);
+  --state-danger-content: var(--_cn-material-refraction, #B4232F)var(--_cn-material-tactile, #B01B27)var(--_cn-material-signal, #9C1D17)var(--_cn-material-folio, #A32626)var(--_cn-material-bloom, #A6231C)var(--_cn-material-hybrid, #B4232F);
+  --state-danger-strong: var(--_cn-material-refraction, #A81F2A)var(--_cn-material-tactile, #A51723)var(--_cn-material-signal, #8E1B16)var(--_cn-material-folio, #952222)var(--_cn-material-bloom, #97201A)var(--_cn-material-hybrid, #A81F2A);
+  --state-danger-on: #FFFFFF;
+  --state-on: #FFFFFF;
+  --state-layer-hover: var(--_cn-material-refraction, rgba(17, 19, 26, 0.06))var(--_cn-material-tactile, rgba(14, 17, 22, 0.06))var(--_cn-material-signal, rgba(22, 22, 22, 0.06))var(--_cn-material-folio, rgba(18, 22, 21, 0.05))var(--_cn-material-bloom, rgba(163, 25, 122, 0.08))var(--_cn-material-hybrid, rgba(17, 19, 26, 0.06));
+  --state-layer-pressed: var(--_cn-material-refraction, rgba(17, 19, 26, 0.1))var(--_cn-material-tactile, rgba(14, 17, 22, 0.12))var(--_cn-material-signal, rgba(22, 22, 22, 0.1))var(--_cn-material-folio, rgba(18, 22, 21, 0.09))var(--_cn-material-bloom, rgba(163, 25, 122, 0.14))var(--_cn-material-hybrid, rgba(17, 19, 26, 0.1));
+  --focus-ring: var(--_cn-material-refraction, #4A46D6)var(--_cn-material-tactile, #2448F0)var(--_cn-material-signal, #A3390A)var(--_cn-material-folio, #0D6B62)var(--_cn-material-bloom, #A3197A)var(--_cn-material-hybrid, #4A46D6);
+  --shadow-xs: var(--_cn-material-refraction, 0 1px 2px rgba(17, 19, 26, 0.06), 0 1px 2px -1px rgba(17, 19, 26, 0.16))var(--_cn-material-tactile, 2px 2px 0 #0E1116)var(--_cn-material-signal, -1px -1px 3px rgba(255, 255, 255, 0.68), 1px 1px 3px rgba(80, 76, 68, 0.26))var(--_cn-material-folio, none)var(--_cn-material-bloom, 0 1px 2px rgba(120, 30, 90, 0.06))var(--_cn-material-hybrid, 2px 2px 0 #11131A);
+  --shadow-sm: var(--_cn-material-refraction, 0 1px 2px rgba(17, 19, 26, 0.06), 0 4px 12px -6px rgba(17, 19, 26, 0.16))var(--_cn-material-tactile, 3px 3px 0 #0E1116)var(--_cn-material-signal, -2px -2px 5px rgba(255, 255, 255, 0.68), 2px 2px 5px rgba(80, 76, 68, 0.26))var(--_cn-material-folio, none)var(--_cn-material-bloom, 0 1px 3px rgba(120, 30, 90, 0.06), 0 4px 12px -6px rgba(120, 30, 90, 0.12))var(--_cn-material-hybrid, 3px 3px 0 #11131A);
+  --shadow-md: var(--_cn-material-refraction, 0 1px 2px rgba(17, 19, 26, 0.06), 0 10px 28px -14px rgba(17, 19, 26, 0.16))var(--_cn-material-tactile, 5px 5px 0 #0E1116)var(--_cn-material-signal, -4px -4px 10px rgba(255, 255, 255, 0.68), 4px 4px 10px rgba(80, 76, 68, 0.26))var(--_cn-material-folio, none)var(--_cn-material-bloom, 0 2px 6px rgba(120, 30, 90, 0.06), 0 12px 28px -14px rgba(120, 30, 90, 0.12))var(--_cn-material-hybrid, 4px 4px 0 #11131A);
+  --shadow-lg: var(--_cn-material-refraction, 0 2px 4px rgba(17, 19, 26, 0.06), 0 24px 48px -24px rgba(17, 19, 26, 0.16))var(--_cn-material-tactile, 8px 8px 0 #0E1116)var(--_cn-material-signal, -6px -6px 16px rgba(255, 255, 255, 0.68), 6px 6px 16px rgba(80, 76, 68, 0.26))var(--_cn-material-folio, 0 0 0 1px #E0E4E3, 0 16px 40px -16px rgba(18, 22, 21, 0.12))var(--_cn-material-bloom, 0 4px 10px rgba(120, 30, 90, 0.06), 0 24px 48px -24px rgba(120, 30, 90, 0.12))var(--_cn-material-hybrid, 6px 6px 0 #11131A);
+  --shadow-inset-pressed: var(--_cn-material-refraction, inset 0 1px 3px rgba(17, 19, 26, 0.16))var(--_cn-material-tactile, inset 0 0 0 0 transparent)var(--_cn-material-signal, inset 2px 2px 5px rgba(80, 76, 68, 0.26), inset -2px -2px 5px rgba(255, 255, 255, 0.68))var(--_cn-material-folio, inset 0 0 0 1px #5E6866)var(--_cn-material-bloom, inset 0 1px 3px rgba(120, 30, 90, 0.12))var(--_cn-material-hybrid, inset 0 0 0 0 transparent);
+  --shadow-neu-raised: var(--_cn-material-refraction, 0 1px 3px rgba(17, 19, 26, 0.16))var(--_cn-material-tactile, 2px 2px 0 #0E1116)var(--_cn-material-signal, -2px -2px 5px rgba(255, 255, 255, 0.68), 2px 2px 5px rgba(80, 76, 68, 0.26))var(--_cn-material-folio, none)var(--_cn-material-bloom, 0 1px 3px rgba(120, 30, 90, 0.12))var(--_cn-material-hybrid, 2px 2px 0 #11131A);
+  --shadow-neu-pressed: var(--_cn-material-refraction, inset 0 1px 2px rgba(17, 19, 26, 0.06))var(--_cn-material-tactile, none)var(--_cn-material-signal, inset 2px 2px 5px rgba(80, 76, 68, 0.26), inset -2px -2px 5px rgba(255, 255, 255, 0.68))var(--_cn-material-folio, none)var(--_cn-material-bloom, none)var(--_cn-material-hybrid, none);
+  --shadow-offset-sm: var(--_cn-material-refraction, none)var(--_cn-material-tactile, 3px 3px 0 #0E1116)var(--_cn-material-signal, none)var(--_cn-material-folio, none)var(--_cn-material-bloom, none)var(--_cn-material-hybrid, 3px 3px 0 #11131A);
+  --shadow-offset-md: var(--_cn-material-refraction, none)var(--_cn-material-tactile, 5px 5px 0 #0E1116)var(--_cn-material-signal, none)var(--_cn-material-folio, none)var(--_cn-material-bloom, none)var(--_cn-material-hybrid, 4px 4px 0 #11131A);
+  --shadow-offset-pressed: var(--_cn-material-refraction, none)var(--_cn-material-tactile, 1px 1px 0 #0E1116)var(--_cn-material-signal, none)var(--_cn-material-folio, none)var(--_cn-material-bloom, none)var(--_cn-material-hybrid, 1px 1px 0 #11131A);
+  --shadow-offset-travel: var(--_cn-material-refraction, 0px 0px)var(--_cn-material-tactile, 3px 3px)var(--_cn-material-signal, 0px 0px)var(--_cn-material-folio, 0px 0px)var(--_cn-material-bloom, 0px 0px)var(--_cn-material-hybrid, 3px 3px);
+  --blur-glass: var(--_cn-material-refraction, 18px)var(--_cn-material-tactile, 0px)var(--_cn-material-signal, 0px)var(--_cn-material-folio, 0px)var(--_cn-material-bloom, 16px)var(--_cn-material-hybrid, 18px);
+  --blur-glass-strong: var(--_cn-material-refraction, 28px)var(--_cn-material-tactile, 0px)var(--_cn-material-signal, 0px)var(--_cn-material-folio, 0px)var(--_cn-material-bloom, 24px)var(--_cn-material-hybrid, 28px);
+  --glass-saturation: var(--_cn-material-refraction, 160%)var(--_cn-material-tactile, 100%)var(--_cn-material-signal, 100%)var(--_cn-material-folio, 100%)var(--_cn-material-bloom, 150%)var(--_cn-material-hybrid, 160%);
+}
+
+[data-theme="dark"] {
+  --_cn-theme-light:  ;
+  --_cn-theme-dark: initial;
+  --_cn-theme-high-contrast:  ;
+  --surface-app: var(--_cn-material-refraction, #0D0F15)var(--_cn-material-tactile, #0E1116)var(--_cn-material-signal, #121212)var(--_cn-material-folio, #0F1312)var(--_cn-material-bloom, #170B13)var(--_cn-material-hybrid, #0D0F15);
+  --surface-raised: var(--_cn-material-refraction, #1D212B)var(--_cn-material-tactile, #1F242D)var(--_cn-material-signal, #181818)var(--_cn-material-folio, #1C2221)var(--_cn-material-bloom, #331B2B)var(--_cn-material-hybrid, #1D212B);
+  --surface-glass-base: var(--_cn-material-refraction, rgba(26, 29, 38, 0.6))var(--_cn-material-tactile, #171B22)var(--_cn-material-signal, #1C1C1C)var(--_cn-material-folio, #161B1A)var(--_cn-material-bloom, rgba(34, 18, 29, 0.72))var(--_cn-material-hybrid, rgba(26, 29, 38, 0.6));
+  --surface-glass-strong: var(--_cn-material-refraction, rgba(26, 29, 38, 0.84))var(--_cn-material-tactile, #171B22)var(--_cn-material-signal, #202020)var(--_cn-material-folio, #1A201F)var(--_cn-material-bloom, rgba(34, 18, 29, 0.88))var(--_cn-material-hybrid, rgba(26, 29, 38, 0.84));
+  --surface-overlay: var(--_cn-material-refraction, #1A1D26)var(--_cn-material-tactile, #171B22)var(--_cn-material-signal, #202020)var(--_cn-material-folio, #1A201F)var(--_cn-material-bloom, #2A1624)var(--_cn-material-hybrid, #1A1D26);
+  --surface-scrim: var(--_cn-material-refraction, rgba(0, 0, 0, 0.6))var(--_cn-material-tactile, rgba(0, 0, 0, 0.62))var(--_cn-material-signal, rgba(0, 0, 0, 0.62))var(--_cn-material-folio, rgba(0, 0, 0, 0.62))var(--_cn-material-bloom, rgba(0, 0, 0, 0.62))var(--_cn-material-hybrid, rgba(0, 0, 0, 0.6));
+  --surface-raised-1: var(--_cn-material-refraction, #171A22)var(--_cn-material-tactile, #171B22)var(--_cn-material-signal, #1C1C1C)var(--_cn-material-folio, #161B1A)var(--_cn-material-bloom, #22121D)var(--_cn-material-hybrid, #171A22);
+  --surface-raised-2: var(--_cn-material-refraction, #1D212B)var(--_cn-material-tactile, #1F242D)var(--_cn-material-signal, #181818)var(--_cn-material-folio, #1C2221)var(--_cn-material-bloom, #331B2B)var(--_cn-material-hybrid, #1D212B);
+  --surface-raised-3: var(--_cn-material-refraction, #252A36)var(--_cn-material-tactile, #283040)var(--_cn-material-signal, #262626)var(--_cn-material-folio, #242B2A)var(--_cn-material-bloom, #43253A)var(--_cn-material-hybrid, #252A36);
+  --surface-glass-highlight: var(--_cn-material-refraction, rgba(255, 255, 255, 0.1))var(--_cn-material-tactile, transparent)var(--_cn-material-signal, rgba(255, 255, 255, 0.05))var(--_cn-material-folio, transparent)var(--_cn-material-bloom, rgba(255, 255, 255, 0.08))var(--_cn-material-hybrid, rgba(255, 255, 255, 0.1));
+  --content-primary: var(--_cn-material-refraction, #EEF0F6)var(--_cn-material-tactile, #F2F4F8)var(--_cn-material-signal, #ECEBE8)var(--_cn-material-folio, #E9EEED)var(--_cn-material-bloom, #FBE9F4)var(--_cn-material-hybrid, #EEF0F6);
+  --content-secondary: var(--_cn-material-refraction, #B3B9C6)var(--_cn-material-tactile, #C1C7D2)var(--_cn-material-signal, #B7B4AE)var(--_cn-material-folio, #B0BAB8)var(--_cn-material-bloom, #DDBACE)var(--_cn-material-hybrid, #B3B9C6);
+  --content-tertiary: var(--_cn-material-refraction, #959CAA)var(--_cn-material-tactile, #A1A8B5)var(--_cn-material-signal, #9C9992)var(--_cn-material-folio, #95A19E)var(--_cn-material-bloom, #C29FB4)var(--_cn-material-hybrid, #959CAA);
+  --content-on-accent: var(--_cn-material-refraction, #0C0D14)var(--_cn-material-tactile, #0E1116)var(--_cn-material-signal, #121212)var(--_cn-material-folio, #0B1312)var(--_cn-material-bloom, #2A0B20)var(--_cn-material-hybrid, #0C0D14);
+  --content-disabled: var(--_cn-material-refraction, #5D6472)var(--_cn-material-tactile, #5A616E)var(--_cn-material-signal, #5A5853)var(--_cn-material-folio, #56605E)var(--_cn-material-bloom, #6E5265)var(--_cn-material-hybrid, #5D6472);
+  --content-on-glass: var(--_cn-material-refraction, #EEF0F6)var(--_cn-material-tactile, #F2F4F8)var(--_cn-material-signal, #ECEBE8)var(--_cn-material-folio, #E9EEED)var(--_cn-material-bloom, #FBE9F4)var(--_cn-material-hybrid, #EEF0F6);
+  --border-subtle: var(--_cn-material-refraction, #262B37)var(--_cn-material-tactile, #2C3340)var(--_cn-material-signal, #2B2B2B)var(--_cn-material-folio, #232A29)var(--_cn-material-bloom, #3A2232)var(--_cn-material-hybrid, #262B37);
+  --border-default: var(--_cn-material-refraction, #6C7383)var(--_cn-material-tactile, #F2F4F8)var(--_cn-material-signal, #6E6B66)var(--_cn-material-folio, #6E7A77)var(--_cn-material-bloom, #9C7489)var(--_cn-material-hybrid, #EEF0F6);
+  --border-strong: var(--_cn-material-refraction, #9AA1AF)var(--_cn-material-tactile, #F2F4F8)var(--_cn-material-signal, #94918B)var(--_cn-material-folio, #95A19E)var(--_cn-material-bloom, #C29FB4)var(--_cn-material-hybrid, #EEF0F6);
+  --border-glass-rim: var(--_cn-material-refraction, rgba(255, 255, 255, 0.14))var(--_cn-material-tactile, #F2F4F8)var(--_cn-material-signal, rgba(255, 255, 255, 0.06))var(--_cn-material-folio, #2D3533)var(--_cn-material-bloom, rgba(255, 255, 255, 0.12))var(--_cn-material-hybrid, #EEF0F6);
+  --accent-primary-base: var(--_cn-material-refraction, #8C89FF)var(--_cn-material-tactile, #7D95FF)var(--_cn-material-signal, #FF6A2B)var(--_cn-material-folio, #5FC7B9)var(--_cn-material-bloom, #FF8FD6)var(--_cn-material-hybrid, #8C89FF);
+  --accent-primary-strong: var(--_cn-material-refraction, #A9A7FF)var(--_cn-material-tactile, #9AADFF)var(--_cn-material-signal, #FF8A55)var(--_cn-material-folio, #85D7CC)var(--_cn-material-bloom, #FFB0E2)var(--_cn-material-hybrid, #A9A7FF);
+  --accent-primary-subtle: var(--_cn-material-refraction, #A9A7FF)var(--_cn-material-tactile, #9AADFF)var(--_cn-material-signal, #FF8A55)var(--_cn-material-folio, #6FD0C3)var(--_cn-material-bloom, #FFA3DD)var(--_cn-material-hybrid, #A9A7FF);
+  --accent-primary-soft: var(--_cn-material-refraction, #26264A)var(--_cn-material-tactile, #5C4D00)var(--_cn-material-signal, #3B2216)var(--_cn-material-folio, #163A35)var(--_cn-material-bloom, #5A1E47)var(--_cn-material-hybrid, #26264A);
+  --accent-secondary-base: var(--_cn-material-refraction, #4FD1C1)var(--_cn-material-tactile, #FF7A7E)var(--_cn-material-signal, #6FB4E3)var(--_cn-material-folio, #9AA8F2)var(--_cn-material-bloom, #B79CFF)var(--_cn-material-hybrid, #4FD1C1);
+  --accent-secondary-strong: var(--_cn-material-refraction, #7FDFD3)var(--_cn-material-tactile, #FF9A9D)var(--_cn-material-signal, #94C8EB)var(--_cn-material-folio, #B8C2F6)var(--_cn-material-bloom, #CDB9FF)var(--_cn-material-hybrid, #7FDFD3);
+  --state-success-base: var(--_cn-material-refraction, #5CD69A)var(--_cn-material-tactile, #59D695)var(--_cn-material-signal, #6FD39A)var(--_cn-material-folio, #6BD49A)var(--_cn-material-bloom, #79D9A5)var(--_cn-material-hybrid, #5CD69A);
+  --state-warning-base: var(--_cn-material-refraction, #F2B53B)var(--_cn-material-tactile, #F2C14E)var(--_cn-material-signal, #F0BF4C)var(--_cn-material-folio, #EBC15A)var(--_cn-material-bloom, #F3C45A)var(--_cn-material-hybrid, #F2B53B);
+  --state-danger-base: var(--_cn-material-refraction, #FF8A93)var(--_cn-material-tactile, #FF8C95)var(--_cn-material-signal, #FF8A80)var(--_cn-material-folio, #FF8F8A)var(--_cn-material-bloom, #FFB4AB)var(--_cn-material-hybrid, #FF8A93);
+  --state-success-content: var(--_cn-material-refraction, #5CD69A)var(--_cn-material-tactile, #59D695)var(--_cn-material-signal, #6FD39A)var(--_cn-material-folio, #6BD49A)var(--_cn-material-bloom, #79D9A5)var(--_cn-material-hybrid, #5CD69A);
+  --state-warning-content: var(--_cn-material-refraction, #F2B53B)var(--_cn-material-tactile, #F2C14E)var(--_cn-material-signal, #F0BF4C)var(--_cn-material-folio, #EBC15A)var(--_cn-material-bloom, #F3C45A)var(--_cn-material-hybrid, #F2B53B);
+  --state-danger-content: var(--_cn-material-refraction, #FF8A93)var(--_cn-material-tactile, #FF8C95)var(--_cn-material-signal, #FF8A80)var(--_cn-material-folio, #FF8F8A)var(--_cn-material-bloom, #FFB4AB)var(--_cn-material-hybrid, #FF8A93);
+  --state-danger-strong: var(--_cn-material-refraction, #C42B36)var(--_cn-material-tactile, #C41F2C)var(--_cn-material-signal, #B3261E)var(--_cn-material-folio, #B02A2A)var(--_cn-material-bloom, #B3261E)var(--_cn-material-hybrid, #C42B36);
+  --state-danger-on: #FFFFFF;
+  --state-on: var(--_cn-material-refraction, #0C0D14)var(--_cn-material-tactile, #0E1116)var(--_cn-material-signal, #121212)var(--_cn-material-folio, #0B1312)var(--_cn-material-bloom, #2A0B20)var(--_cn-material-hybrid, #0C0D14);
+  --state-layer-hover: var(--_cn-material-refraction, rgba(255, 255, 255, 0.06))var(--_cn-material-tactile, rgba(255, 255, 255, 0.07))var(--_cn-material-signal, rgba(255, 255, 255, 0.05))var(--_cn-material-folio, rgba(255, 255, 255, 0.05))var(--_cn-material-bloom, rgba(255, 143, 214, 0.08))var(--_cn-material-hybrid, rgba(255, 255, 255, 0.06));
+  --state-layer-pressed: var(--_cn-material-refraction, rgba(255, 255, 255, 0.12))var(--_cn-material-tactile, rgba(255, 255, 255, 0.14))var(--_cn-material-signal, rgba(255, 255, 255, 0.1))var(--_cn-material-folio, rgba(255, 255, 255, 0.1))var(--_cn-material-bloom, rgba(255, 143, 214, 0.14))var(--_cn-material-hybrid, rgba(255, 255, 255, 0.12));
+  --focus-ring: var(--_cn-material-refraction, #A9A7FF)var(--_cn-material-tactile, #9AADFF)var(--_cn-material-signal, #FF8A55)var(--_cn-material-folio, #6FD0C3)var(--_cn-material-bloom, #FFA3DD)var(--_cn-material-hybrid, #A9A7FF);
+  --shadow-xs: var(--_cn-material-refraction, 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 2px -1px rgba(0, 0, 0, 0.55))var(--_cn-material-tactile, 2px 2px 0 #F2F4F8)var(--_cn-material-signal, -1px -1px 3px rgba(255, 255, 255, 0.04), 1px 1px 3px rgba(0, 0, 0, 0.62))var(--_cn-material-folio, none)var(--_cn-material-bloom, 0 1px 2px rgba(0, 0, 0, 0.4))var(--_cn-material-hybrid, 2px 2px 0 #EEF0F6);
+  --shadow-sm: var(--_cn-material-refraction, 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 12px -6px rgba(0, 0, 0, 0.55))var(--_cn-material-tactile, 3px 3px 0 #F2F4F8)var(--_cn-material-signal, -2px -2px 5px rgba(255, 255, 255, 0.04), 2px 2px 5px rgba(0, 0, 0, 0.62))var(--_cn-material-folio, none)var(--_cn-material-bloom, 0 1px 3px rgba(0, 0, 0, 0.4), 0 4px 12px -6px rgba(0, 0, 0, 0.55))var(--_cn-material-hybrid, 3px 3px 0 #EEF0F6);
+  --shadow-md: var(--_cn-material-refraction, 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px -14px rgba(0, 0, 0, 0.55))var(--_cn-material-tactile, 5px 5px 0 #F2F4F8)var(--_cn-material-signal, -4px -4px 10px rgba(255, 255, 255, 0.04), 4px 4px 10px rgba(0, 0, 0, 0.62))var(--_cn-material-folio, none)var(--_cn-material-bloom, 0 2px 6px rgba(0, 0, 0, 0.4), 0 12px 28px -14px rgba(0, 0, 0, 0.55))var(--_cn-material-hybrid, 4px 4px 0 #EEF0F6);
+  --shadow-lg: var(--_cn-material-refraction, 0 2px 4px rgba(0, 0, 0, 0.4), 0 24px 48px -24px rgba(0, 0, 0, 0.55))var(--_cn-material-tactile, 8px 8px 0 #F2F4F8)var(--_cn-material-signal, -6px -6px 16px rgba(255, 255, 255, 0.04), 6px 6px 16px rgba(0, 0, 0, 0.62))var(--_cn-material-folio, 0 0 0 1px #232A29, 0 16px 40px -16px rgba(0, 0, 0, 0.55))var(--_cn-material-bloom, 0 4px 10px rgba(0, 0, 0, 0.4), 0 24px 48px -24px rgba(0, 0, 0, 0.55))var(--_cn-material-hybrid, 6px 6px 0 #EEF0F6);
+  --shadow-inset-pressed: var(--_cn-material-refraction, inset 0 1px 3px rgba(0, 0, 0, 0.55))var(--_cn-material-tactile, inset 0 0 0 0 transparent)var(--_cn-material-signal, inset 2px 2px 5px rgba(0, 0, 0, 0.62), inset -2px -2px 5px rgba(255, 255, 255, 0.04))var(--_cn-material-folio, inset 0 0 0 1px #95A19E)var(--_cn-material-bloom, inset 0 1px 3px rgba(0, 0, 0, 0.55))var(--_cn-material-hybrid, inset 0 0 0 0 transparent);
+  --shadow-neu-raised: var(--_cn-material-refraction, 0 1px 3px rgba(0, 0, 0, 0.55))var(--_cn-material-tactile, 2px 2px 0 #F2F4F8)var(--_cn-material-signal, -2px -2px 5px rgba(255, 255, 255, 0.04), 2px 2px 5px rgba(0, 0, 0, 0.62))var(--_cn-material-folio, none)var(--_cn-material-bloom, 0 1px 3px rgba(0, 0, 0, 0.55))var(--_cn-material-hybrid, 2px 2px 0 #EEF0F6);
+  --shadow-neu-pressed: var(--_cn-material-refraction, inset 0 1px 2px rgba(0, 0, 0, 0.4))var(--_cn-material-tactile, none)var(--_cn-material-signal, inset 2px 2px 5px rgba(0, 0, 0, 0.62), inset -2px -2px 5px rgba(255, 255, 255, 0.04))var(--_cn-material-folio, none)var(--_cn-material-bloom, none)var(--_cn-material-hybrid, none);
+  --shadow-offset-sm: var(--_cn-material-refraction, none)var(--_cn-material-tactile, 3px 3px 0 #F2F4F8)var(--_cn-material-signal, none)var(--_cn-material-folio, none)var(--_cn-material-bloom, none)var(--_cn-material-hybrid, 3px 3px 0 #EEF0F6);
+  --shadow-offset-md: var(--_cn-material-refraction, none)var(--_cn-material-tactile, 5px 5px 0 #F2F4F8)var(--_cn-material-signal, none)var(--_cn-material-folio, none)var(--_cn-material-bloom, none)var(--_cn-material-hybrid, 4px 4px 0 #EEF0F6);
+  --shadow-offset-pressed: var(--_cn-material-refraction, none)var(--_cn-material-tactile, 1px 1px 0 #F2F4F8)var(--_cn-material-signal, none)var(--_cn-material-folio, none)var(--_cn-material-bloom, none)var(--_cn-material-hybrid, 1px 1px 0 #EEF0F6);
+  --shadow-offset-travel: var(--_cn-material-refraction, 0px 0px)var(--_cn-material-tactile, 3px 3px)var(--_cn-material-signal, 0px 0px)var(--_cn-material-folio, 0px 0px)var(--_cn-material-bloom, 0px 0px)var(--_cn-material-hybrid, 3px 3px);
+  --blur-glass: var(--_cn-material-refraction, 18px)var(--_cn-material-tactile, 0px)var(--_cn-material-signal, 0px)var(--_cn-material-folio, 0px)var(--_cn-material-bloom, 16px)var(--_cn-material-hybrid, 18px);
+  --blur-glass-strong: var(--_cn-material-refraction, 28px)var(--_cn-material-tactile, 0px)var(--_cn-material-signal, 0px)var(--_cn-material-folio, 0px)var(--_cn-material-bloom, 24px)var(--_cn-material-hybrid, 28px);
+  --glass-saturation: var(--_cn-material-refraction, 160%)var(--_cn-material-tactile, 100%)var(--_cn-material-signal, 100%)var(--_cn-material-folio, 100%)var(--_cn-material-bloom, 150%)var(--_cn-material-hybrid, 160%);
+}
+
+[data-theme="high-contrast"] {
+  --_cn-theme-light:  ;
+  --_cn-theme-dark:  ;
+  --_cn-theme-high-contrast: initial;
+  --surface-app: #000000;
+  --surface-raised: #111111;
+  --surface-glass-base: #0A0A0A;
+  --surface-glass-strong: #0A0A0A;
+  --surface-overlay: #000000;
+  --surface-scrim: rgba(0, 0, 0, 0.8);
+  --surface-raised-1: #0A0A0A;
+  --surface-raised-2: #111111;
+  --surface-raised-3: #1A1A1A;
+  --surface-glass-highlight: transparent;
+  --content-primary: #FFFFFF;
+  --content-secondary: #F2F2F2;
+  --content-tertiary: #E0E0E0;
+  --content-on-accent: #000000;
+  --content-disabled: #9A9A9A;
+  --content-on-glass: #FFFFFF;
+  --border-subtle: #FFFFFF;
+  --border-default: #FFFFFF;
+  --border-strong: #FFFFFF;
+  --border-glass-rim: #FFFFFF;
+  --accent-primary-base: #FFD400;
+  --accent-primary-strong: #FFE566;
+  --accent-primary-subtle: #FFD400;
+  --accent-primary-soft: #332B00;
+  --accent-secondary-base: #7CE7FF;
+  --accent-secondary-strong: #A8EFFF;
+  --state-success-base: #7CFFB2;
+  --state-warning-base: #FFD400;
+  --state-danger-base: #FF9C9C;
+  --state-success-content: #7CFFB2;
+  --state-warning-content: #FFD400;
+  --state-danger-content: #FF9C9C;
+  --state-danger-strong: #FF9C9C;
+  --state-danger-on: #000000;
+  --state-on: #000000;
+  --state-layer-hover: rgba(255, 255, 255, 0.12);
+  --state-layer-pressed: rgba(255, 255, 255, 0.2);
+  --focus-ring: #FFD400;
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+  --shadow-inset-pressed: var(--_cn-material-refraction, inset 0 1px 3px transparent)var(--_cn-material-tactile, inset 0 0 0 0 transparent)var(--_cn-material-signal, inset 2px 2px 5px transparent, inset -2px -2px 5px transparent)var(--_cn-material-folio, inset 0 0 0 1px #FFFFFF)var(--_cn-material-bloom, inset 0 1px 3px transparent)var(--_cn-material-hybrid, inset 0 0 0 0 transparent);
+  --shadow-neu-raised: none;
+  --shadow-neu-pressed: none;
+  --shadow-offset-sm: none;
+  --shadow-offset-md: none;
+  --shadow-offset-pressed: none;
+  --shadow-offset-travel: 0px 0px;
+  --blur-glass: 0px;
+  --blur-glass-strong: 0px;
+  --glass-saturation: 100%;
+}
+
+[data-material="refraction"] {
+  --_cn-material-refraction: initial;
+  --_cn-material-tactile:  ;
+  --_cn-material-signal:  ;
+  --_cn-material-folio:  ;
+  --_cn-material-bloom:  ;
+  --_cn-material-hybrid:  ;
+  --surface-app: var(--_cn-theme-light, #EEF0F5)var(--_cn-theme-dark, #0D0F15)var(--_cn-theme-high-contrast, #000000);
+  --surface-raised: var(--_cn-theme-light, #F5F6FA)var(--_cn-theme-dark, #1D212B)var(--_cn-theme-high-contrast, #111111);
+  --surface-glass-base: var(--_cn-theme-light, rgba(255, 255, 255, 0.62))var(--_cn-theme-dark, rgba(26, 29, 38, 0.6))var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-glass-strong: var(--_cn-theme-light, rgba(255, 255, 255, 0.84))var(--_cn-theme-dark, rgba(26, 29, 38, 0.84))var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-overlay: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #1A1D26)var(--_cn-theme-high-contrast, #000000);
+  --surface-scrim: var(--_cn-theme-light, rgba(10, 12, 20, 0.38))var(--_cn-theme-dark, rgba(0, 0, 0, 0.6))var(--_cn-theme-high-contrast, rgba(0, 0, 0, 0.8));
+  --surface-raised-1: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #171A22)var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-raised-2: var(--_cn-theme-light, #F5F6FA)var(--_cn-theme-dark, #1D212B)var(--_cn-theme-high-contrast, #111111);
+  --surface-raised-3: var(--_cn-theme-light, #E8EBF2)var(--_cn-theme-dark, #252A36)var(--_cn-theme-high-contrast, #1A1A1A);
+  --surface-glass-highlight: var(--_cn-theme-light, rgba(255, 255, 255, 0.85))var(--_cn-theme-dark, rgba(255, 255, 255, 0.1))var(--_cn-theme-high-contrast, transparent);
+  --content-primary: var(--_cn-theme-light, #11131A)var(--_cn-theme-dark, #EEF0F6)var(--_cn-theme-high-contrast, #FFFFFF);
+  --content-secondary: var(--_cn-theme-light, #4B5262)var(--_cn-theme-dark, #B3B9C6)var(--_cn-theme-high-contrast, #F2F2F2);
+  --content-tertiary: var(--_cn-theme-light, #5F6676)var(--_cn-theme-dark, #959CAA)var(--_cn-theme-high-contrast, #E0E0E0);
+  --content-on-accent: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #0C0D14)var(--_cn-theme-high-contrast, #000000);
+  --content-disabled: var(--_cn-theme-light, #9AA0AD)var(--_cn-theme-dark, #5D6472)var(--_cn-theme-high-contrast, #9A9A9A);
+  --content-on-glass: var(--_cn-theme-light, #11131A)var(--_cn-theme-dark, #EEF0F6)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-subtle: var(--_cn-theme-light, #DDE0E8)var(--_cn-theme-dark, #262B37)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-default: var(--_cn-theme-light, #7C8392)var(--_cn-theme-dark, #6C7383)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-strong: var(--_cn-theme-light, #565D6C)var(--_cn-theme-dark, #9AA1AF)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-glass-rim: var(--_cn-theme-light, rgba(255, 255, 255, 0.78))var(--_cn-theme-dark, rgba(255, 255, 255, 0.14))var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-width-hairline: 1px;
+  --border-width-default: 1px;
+  --border-width-dashed: 1.5px;
+  --border-width-strong: 2px;
+  --border-width-accent: 3px;
+  --border-width-focus: 2px;
+  --accent-primary-base: var(--_cn-theme-light, #4A46D6)var(--_cn-theme-dark, #8C89FF)var(--_cn-theme-high-contrast, #FFD400);
+  --accent-primary-strong: var(--_cn-theme-light, #3A35B8)var(--_cn-theme-dark, #A9A7FF)var(--_cn-theme-high-contrast, #FFE566);
+  --accent-primary-subtle: var(--_cn-theme-light, #4440C9)var(--_cn-theme-dark, #A9A7FF)var(--_cn-theme-high-contrast, #FFD400);
+  --accent-primary-soft: var(--_cn-theme-light, #E6E5FB)var(--_cn-theme-dark, #26264A)var(--_cn-theme-high-contrast, #332B00);
+  --accent-secondary-base: var(--_cn-theme-light, #0F766E)var(--_cn-theme-dark, #4FD1C1)var(--_cn-theme-high-contrast, #7CE7FF);
+  --accent-secondary-strong: var(--_cn-theme-light, #0B5E57)var(--_cn-theme-dark, #7FDFD3)var(--_cn-theme-high-contrast, #A8EFFF);
+  --state-success-base: var(--_cn-theme-light, #13784A)var(--_cn-theme-dark, #5CD69A)var(--_cn-theme-high-contrast, #7CFFB2);
+  --state-warning-base: var(--_cn-theme-light, #985800)var(--_cn-theme-dark, #F2B53B)var(--_cn-theme-high-contrast, #FFD400);
+  --state-danger-base: var(--_cn-theme-light, #C42B36)var(--_cn-theme-dark, #FF8A93)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-success-content: var(--_cn-theme-light, #0F6B41)var(--_cn-theme-dark, #5CD69A)var(--_cn-theme-high-contrast, #7CFFB2);
+  --state-warning-content: var(--_cn-theme-light, #8A5000)var(--_cn-theme-dark, #F2B53B)var(--_cn-theme-high-contrast, #FFD400);
+  --state-danger-content: var(--_cn-theme-light, #B4232F)var(--_cn-theme-dark, #FF8A93)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-danger-strong: var(--_cn-theme-light, #A81F2A)var(--_cn-theme-dark, #C42B36)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-on: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #0C0D14)var(--_cn-theme-high-contrast, #000000);
+  --state-layer-hover: var(--_cn-theme-light, rgba(17, 19, 26, 0.06))var(--_cn-theme-dark, rgba(255, 255, 255, 0.06))var(--_cn-theme-high-contrast, rgba(255, 255, 255, 0.12));
+  --state-layer-pressed: var(--_cn-theme-light, rgba(17, 19, 26, 0.1))var(--_cn-theme-dark, rgba(255, 255, 255, 0.12))var(--_cn-theme-high-contrast, rgba(255, 255, 255, 0.2));
+  --focus-ring: var(--_cn-theme-light, #4A46D6)var(--_cn-theme-dark, #A9A7FF)var(--_cn-theme-high-contrast, #FFD400);
+  --focus-ring-width: var(--_cn-platform-web, var(--border-width-focus))var(--_cn-platform-ios, 3px)var(--_cn-platform-android, 3px)var(--_cn-platform-windows, 2px)var(--_cn-platform-macos, 3px);
+  --radius-xs: calc(6px * var(--platform-radius-scale));
+  --radius-sm: calc(10px * var(--platform-radius-scale));
+  --radius-md: calc(14px * var(--platform-radius-scale));
+  --radius-lg: calc(18px * var(--platform-radius-scale));
+  --radius-xl: calc(24px * var(--platform-radius-scale));
+  --radius-2xl: calc(32px * var(--platform-radius-scale));
+  --radius-primary: var(--_cn-platform-web, var(--radius-md))var(--_cn-platform-ios, 999px)var(--_cn-platform-android, 999px)var(--_cn-platform-windows, var(--radius-md))var(--_cn-platform-macos, var(--radius-md));
+  --radius-press-scale: 1;
+  --font-family-display: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-family-text: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-family-numeric: var(--font-family-display);
+  --font-family-ui: var(--_cn-platform-web, var(--font-family-text))var(--_cn-platform-ios, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif)var(--_cn-platform-android, Roboto, "Google Sans Text", system-ui, sans-serif)var(--_cn-platform-windows, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif)var(--_cn-platform-macos, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif);
+  --type-label-transform: none;
+  --tracking-tight: -0.02em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.04em;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --shadow-xs: var(--_cn-theme-light, 0 1px 2px rgba(17, 19, 26, 0.06), 0 1px 2px -1px rgba(17, 19, 26, 0.16))var(--_cn-theme-dark, 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 2px -1px rgba(0, 0, 0, 0.55))var(--_cn-theme-high-contrast, none);
+  --shadow-sm: var(--_cn-theme-light, 0 1px 2px rgba(17, 19, 26, 0.06), 0 4px 12px -6px rgba(17, 19, 26, 0.16))var(--_cn-theme-dark, 0 1px 2px rgba(0, 0, 0, 0.4), 0 4px 12px -6px rgba(0, 0, 0, 0.55))var(--_cn-theme-high-contrast, none);
+  --shadow-md: var(--_cn-theme-light, 0 1px 2px rgba(17, 19, 26, 0.06), 0 10px 28px -14px rgba(17, 19, 26, 0.16))var(--_cn-theme-dark, 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px -14px rgba(0, 0, 0, 0.55))var(--_cn-theme-high-contrast, none);
+  --shadow-lg: var(--_cn-theme-light, 0 2px 4px rgba(17, 19, 26, 0.06), 0 24px 48px -24px rgba(17, 19, 26, 0.16))var(--_cn-theme-dark, 0 2px 4px rgba(0, 0, 0, 0.4), 0 24px 48px -24px rgba(0, 0, 0, 0.55))var(--_cn-theme-high-contrast, none);
+  --shadow-inset-pressed: var(--_cn-theme-light, inset 0 1px 3px rgba(17, 19, 26, 0.16))var(--_cn-theme-dark, inset 0 1px 3px rgba(0, 0, 0, 0.55))var(--_cn-theme-high-contrast, inset 0 1px 3px transparent);
+  --shadow-neu-raised: var(--_cn-theme-light, 0 1px 3px rgba(17, 19, 26, 0.16))var(--_cn-theme-dark, 0 1px 3px rgba(0, 0, 0, 0.55))var(--_cn-theme-high-contrast, none);
+  --shadow-neu-pressed: var(--_cn-theme-light, inset 0 1px 2px rgba(17, 19, 26, 0.06))var(--_cn-theme-dark, inset 0 1px 2px rgba(0, 0, 0, 0.4))var(--_cn-theme-high-contrast, none);
+  --shadow-offset-sm: none;
+  --shadow-offset-md: none;
+  --shadow-offset-pressed: none;
+  --shadow-offset-travel: 0px 0px;
+  --blur-glass: var(--_cn-theme-light, 18px)var(--_cn-theme-dark, 18px)var(--_cn-theme-high-contrast, 0px);
+  --blur-glass-strong: var(--_cn-theme-light, 28px)var(--_cn-theme-dark, 28px)var(--_cn-theme-high-contrast, 0px);
+  --glass-saturation: var(--_cn-theme-light, 160%)var(--_cn-theme-dark, 160%)var(--_cn-theme-high-contrast, 100%);
+  --motion-duration-fast: 120ms;
+  --motion-duration-base: 200ms;
+  --motion-duration-slow: 280ms;
+  --motion-duration-slower: 360ms;
+  --motion-easing-standard: cubic-bezier(0.4, 0.1, 0.2, 1);
+  --motion-easing-emphasized: cubic-bezier(0.2, 0, 0, 1);
+  --motion-easing-decelerated: cubic-bezier(0, 0, 0.2, 1);
+  --motion-easing-accelerated: cubic-bezier(0.4, 0, 1, 1);
+  --motion-easing-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --motion-duration-spring: 420ms;
+}
+
+[data-material="tactile"] {
+  --_cn-material-refraction:  ;
+  --_cn-material-tactile: initial;
+  --_cn-material-signal:  ;
+  --_cn-material-folio:  ;
+  --_cn-material-bloom:  ;
+  --_cn-material-hybrid:  ;
+  --surface-app: var(--_cn-theme-light, #E9EDF3)var(--_cn-theme-dark, #0E1116)var(--_cn-theme-high-contrast, #000000);
+  --surface-raised: var(--_cn-theme-light, #F4F6F9)var(--_cn-theme-dark, #1F242D)var(--_cn-theme-high-contrast, #111111);
+  --surface-glass-base: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #171B22)var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-glass-strong: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #171B22)var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-overlay: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #171B22)var(--_cn-theme-high-contrast, #000000);
+  --surface-scrim: var(--_cn-theme-light, rgba(14, 17, 22, 0.5))var(--_cn-theme-dark, rgba(0, 0, 0, 0.62))var(--_cn-theme-high-contrast, rgba(0, 0, 0, 0.8));
+  --surface-raised-1: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #171B22)var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-raised-2: var(--_cn-theme-light, #F4F6F9)var(--_cn-theme-dark, #1F242D)var(--_cn-theme-high-contrast, #111111);
+  --surface-raised-3: var(--_cn-theme-light, #E1E6EE)var(--_cn-theme-dark, #283040)var(--_cn-theme-high-contrast, #1A1A1A);
+  --surface-glass-highlight: transparent;
+  --content-primary: var(--_cn-theme-light, #0E1116)var(--_cn-theme-dark, #F2F4F8)var(--_cn-theme-high-contrast, #FFFFFF);
+  --content-secondary: var(--_cn-theme-light, #3D4452)var(--_cn-theme-dark, #C1C7D2)var(--_cn-theme-high-contrast, #F2F2F2);
+  --content-tertiary: var(--_cn-theme-light, #535B69)var(--_cn-theme-dark, #A1A8B5)var(--_cn-theme-high-contrast, #E0E0E0);
+  --content-on-accent: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #0E1116)var(--_cn-theme-high-contrast, #000000);
+  --content-disabled: var(--_cn-theme-light, #9097A3)var(--_cn-theme-dark, #5A616E)var(--_cn-theme-high-contrast, #9A9A9A);
+  --content-on-glass: var(--_cn-theme-light, #0E1116)var(--_cn-theme-dark, #F2F4F8)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-subtle: var(--_cn-theme-light, #C5CCD7)var(--_cn-theme-dark, #2C3340)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-default: var(--_cn-theme-light, #0E1116)var(--_cn-theme-dark, #F2F4F8)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-strong: var(--_cn-theme-light, #0E1116)var(--_cn-theme-dark, #F2F4F8)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-glass-rim: var(--_cn-theme-light, #0E1116)var(--_cn-theme-dark, #F2F4F8)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-width-hairline: 2px;
+  --border-width-default: 2px;
+  --border-width-dashed: 2px;
+  --border-width-strong: 3px;
+  --border-width-accent: 4px;
+  --border-width-focus: 3px;
+  --accent-primary-base: var(--_cn-theme-light, #2448F0)var(--_cn-theme-dark, #7D95FF)var(--_cn-theme-high-contrast, #FFD400);
+  --accent-primary-strong: var(--_cn-theme-light, #1A36C4)var(--_cn-theme-dark, #9AADFF)var(--_cn-theme-high-contrast, #FFE566);
+  --accent-primary-subtle: var(--_cn-theme-light, #1F3FD6)var(--_cn-theme-dark, #9AADFF)var(--_cn-theme-high-contrast, #FFD400);
+  --accent-primary-soft: var(--_cn-theme-light, #FFD84A)var(--_cn-theme-dark, #5C4D00)var(--_cn-theme-high-contrast, #332B00);
+  --accent-secondary-base: var(--_cn-theme-light, #E5484D)var(--_cn-theme-dark, #FF7A7E)var(--_cn-theme-high-contrast, #7CE7FF);
+  --accent-secondary-strong: var(--_cn-theme-light, #C52F35)var(--_cn-theme-dark, #FF9A9D)var(--_cn-theme-high-contrast, #A8EFFF);
+  --state-success-base: var(--_cn-theme-light, #0B7A43)var(--_cn-theme-dark, #59D695)var(--_cn-theme-high-contrast, #7CFFB2);
+  --state-warning-base: var(--_cn-theme-light, #975800)var(--_cn-theme-dark, #F2C14E)var(--_cn-theme-high-contrast, #FFD400);
+  --state-danger-base: var(--_cn-theme-light, #C41F2C)var(--_cn-theme-dark, #FF8C95)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-success-content: var(--_cn-theme-light, #0A6F3D)var(--_cn-theme-dark, #59D695)var(--_cn-theme-high-contrast, #7CFFB2);
+  --state-warning-content: var(--_cn-theme-light, #894F00)var(--_cn-theme-dark, #F2C14E)var(--_cn-theme-high-contrast, #FFD400);
+  --state-danger-content: var(--_cn-theme-light, #B01B27)var(--_cn-theme-dark, #FF8C95)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-danger-strong: var(--_cn-theme-light, #A51723)var(--_cn-theme-dark, #C41F2C)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-on: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #0E1116)var(--_cn-theme-high-contrast, #000000);
+  --state-layer-hover: var(--_cn-theme-light, rgba(14, 17, 22, 0.06))var(--_cn-theme-dark, rgba(255, 255, 255, 0.07))var(--_cn-theme-high-contrast, rgba(255, 255, 255, 0.12));
+  --state-layer-pressed: var(--_cn-theme-light, rgba(14, 17, 22, 0.12))var(--_cn-theme-dark, rgba(255, 255, 255, 0.14))var(--_cn-theme-high-contrast, rgba(255, 255, 255, 0.2));
+  --focus-ring: var(--_cn-theme-light, #2448F0)var(--_cn-theme-dark, #9AADFF)var(--_cn-theme-high-contrast, #FFD400);
+  --focus-ring-width: var(--_cn-platform-web, var(--border-width-focus))var(--_cn-platform-ios, 3px)var(--_cn-platform-android, 3px)var(--_cn-platform-windows, 2px)var(--_cn-platform-macos, 3px);
+  --radius-xs: calc(2px * var(--platform-radius-scale));
+  --radius-sm: calc(4px * var(--platform-radius-scale));
+  --radius-md: calc(6px * var(--platform-radius-scale));
+  --radius-lg: calc(8px * var(--platform-radius-scale));
+  --radius-xl: calc(10px * var(--platform-radius-scale));
+  --radius-2xl: calc(12px * var(--platform-radius-scale));
+  --radius-primary: var(--_cn-platform-web, var(--radius-md))var(--_cn-platform-ios, 999px)var(--_cn-platform-android, 999px)var(--_cn-platform-windows, var(--radius-md))var(--_cn-platform-macos, var(--radius-md));
+  --radius-press-scale: 1;
+  --font-family-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-family-text: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-family-numeric: var(--font-family-display);
+  --font-family-ui: var(--_cn-platform-web, var(--font-family-text))var(--_cn-platform-ios, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif)var(--_cn-platform-android, Roboto, "Google Sans Text", system-ui, sans-serif)var(--_cn-platform-windows, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif)var(--_cn-platform-macos, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif);
+  --type-label-transform: uppercase;
+  --tracking-tight: -0.03em;
+  --tracking-normal: -0.01em;
+  --tracking-wide: 0.06em;
+  --weight-regular: 500;
+  --weight-medium: 600;
+  --weight-semibold: 700;
+  --weight-bold: 800;
+  --shadow-xs: var(--_cn-theme-light, 2px 2px 0 #0E1116)var(--_cn-theme-dark, 2px 2px 0 #F2F4F8)var(--_cn-theme-high-contrast, none);
+  --shadow-sm: var(--_cn-theme-light, 3px 3px 0 #0E1116)var(--_cn-theme-dark, 3px 3px 0 #F2F4F8)var(--_cn-theme-high-contrast, none);
+  --shadow-md: var(--_cn-theme-light, 5px 5px 0 #0E1116)var(--_cn-theme-dark, 5px 5px 0 #F2F4F8)var(--_cn-theme-high-contrast, none);
+  --shadow-lg: var(--_cn-theme-light, 8px 8px 0 #0E1116)var(--_cn-theme-dark, 8px 8px 0 #F2F4F8)var(--_cn-theme-high-contrast, none);
+  --shadow-inset-pressed: inset 0 0 0 0 transparent;
+  --shadow-neu-raised: var(--_cn-theme-light, 2px 2px 0 #0E1116)var(--_cn-theme-dark, 2px 2px 0 #F2F4F8)var(--_cn-theme-high-contrast, none);
+  --shadow-neu-pressed: none;
+  --shadow-offset-sm: var(--_cn-theme-light, 3px 3px 0 #0E1116)var(--_cn-theme-dark, 3px 3px 0 #F2F4F8)var(--_cn-theme-high-contrast, none);
+  --shadow-offset-md: var(--_cn-theme-light, 5px 5px 0 #0E1116)var(--_cn-theme-dark, 5px 5px 0 #F2F4F8)var(--_cn-theme-high-contrast, none);
+  --shadow-offset-pressed: var(--_cn-theme-light, 1px 1px 0 #0E1116)var(--_cn-theme-dark, 1px 1px 0 #F2F4F8)var(--_cn-theme-high-contrast, none);
+  --shadow-offset-travel: var(--_cn-theme-light, 3px 3px)var(--_cn-theme-dark, 3px 3px)var(--_cn-theme-high-contrast, 0px 0px);
+  --blur-glass: 0px;
+  --blur-glass-strong: 0px;
+  --glass-saturation: 100%;
+  --motion-duration-fast: 90ms;
+  --motion-duration-base: 140ms;
+  --motion-duration-slow: 200ms;
+  --motion-duration-slower: 260ms;
+  --motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --motion-easing-emphasized: cubic-bezier(0.3, 0, 0, 1);
+  --motion-easing-decelerated: cubic-bezier(0, 0, 0.1, 1);
+  --motion-easing-accelerated: cubic-bezier(0.5, 0, 1, 1);
+  --motion-easing-spring: cubic-bezier(0.2, 0, 0, 1);
+  --motion-duration-spring: 160ms;
+}
+
+[data-material="signal"] {
+  --_cn-material-refraction:  ;
+  --_cn-material-tactile:  ;
+  --_cn-material-signal: initial;
+  --_cn-material-folio:  ;
+  --_cn-material-bloom:  ;
+  --_cn-material-hybrid:  ;
+  --surface-app: var(--_cn-theme-light, #DCDBD8)var(--_cn-theme-dark, #121212)var(--_cn-theme-high-contrast, #000000);
+  --surface-raised: var(--_cn-theme-light, #E3E2DF)var(--_cn-theme-dark, #181818)var(--_cn-theme-high-contrast, #111111);
+  --surface-glass-base: var(--_cn-theme-light, #EBEAE7)var(--_cn-theme-dark, #1C1C1C)var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-glass-strong: var(--_cn-theme-light, #F1F0ED)var(--_cn-theme-dark, #202020)var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-overlay: var(--_cn-theme-light, #F1F0ED)var(--_cn-theme-dark, #202020)var(--_cn-theme-high-contrast, #000000);
+  --surface-scrim: var(--_cn-theme-light, rgba(22, 22, 22, 0.45))var(--_cn-theme-dark, rgba(0, 0, 0, 0.62))var(--_cn-theme-high-contrast, rgba(0, 0, 0, 0.8));
+  --surface-raised-1: var(--_cn-theme-light, #EBEAE7)var(--_cn-theme-dark, #1C1C1C)var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-raised-2: var(--_cn-theme-light, #E3E2DF)var(--_cn-theme-dark, #181818)var(--_cn-theme-high-contrast, #111111);
+  --surface-raised-3: var(--_cn-theme-light, #D1D0CC)var(--_cn-theme-dark, #262626)var(--_cn-theme-high-contrast, #1A1A1A);
+  --surface-glass-highlight: var(--_cn-theme-light, rgba(255, 255, 255, 0.7))var(--_cn-theme-dark, rgba(255, 255, 255, 0.05))var(--_cn-theme-high-contrast, transparent);
+  --content-primary: var(--_cn-theme-light, #161616)var(--_cn-theme-dark, #ECEBE8)var(--_cn-theme-high-contrast, #FFFFFF);
+  --content-secondary: var(--_cn-theme-light, #45433F)var(--_cn-theme-dark, #B7B4AE)var(--_cn-theme-high-contrast, #F2F2F2);
+  --content-tertiary: var(--_cn-theme-light, #56544F)var(--_cn-theme-dark, #9C9992)var(--_cn-theme-high-contrast, #E0E0E0);
+  --content-on-accent: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #121212)var(--_cn-theme-high-contrast, #000000);
+  --content-disabled: var(--_cn-theme-light, #97948F)var(--_cn-theme-dark, #5A5853)var(--_cn-theme-high-contrast, #9A9A9A);
+  --content-on-glass: var(--_cn-theme-light, #161616)var(--_cn-theme-dark, #ECEBE8)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-subtle: var(--_cn-theme-light, #C6C4BF)var(--_cn-theme-dark, #2B2B2B)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-default: var(--_cn-theme-light, #75726C)var(--_cn-theme-dark, #6E6B66)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-strong: var(--_cn-theme-light, #5A5752)var(--_cn-theme-dark, #94918B)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-glass-rim: var(--_cn-theme-light, rgba(255, 255, 255, 0.7))var(--_cn-theme-dark, rgba(255, 255, 255, 0.06))var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-width-hairline: 1px;
+  --border-width-default: 1px;
+  --border-width-dashed: 1.5px;
+  --border-width-strong: 2px;
+  --border-width-accent: 3px;
+  --border-width-focus: 2px;
+  --accent-primary-base: var(--_cn-theme-light, #C2440E)var(--_cn-theme-dark, #FF6A2B)var(--_cn-theme-high-contrast, #FFD400);
+  --accent-primary-strong: var(--_cn-theme-light, #A3390A)var(--_cn-theme-dark, #FF8A55)var(--_cn-theme-high-contrast, #FFE566);
+  --accent-primary-subtle: var(--_cn-theme-light, #A3390A)var(--_cn-theme-dark, #FF8A55)var(--_cn-theme-high-contrast, #FFD400);
+  --accent-primary-soft: var(--_cn-theme-light, #F0D2C2)var(--_cn-theme-dark, #3B2216)var(--_cn-theme-high-contrast, #332B00);
+  --accent-secondary-base: var(--_cn-theme-light, #1F5F8B)var(--_cn-theme-dark, #6FB4E3)var(--_cn-theme-high-contrast, #7CE7FF);
+  --accent-secondary-strong: var(--_cn-theme-light, #174A6D)var(--_cn-theme-dark, #94C8EB)var(--_cn-theme-high-contrast, #A8EFFF);
+  --state-success-base: var(--_cn-theme-light, #1C6A3B)var(--_cn-theme-dark, #6FD39A)var(--_cn-theme-high-contrast, #7CFFB2);
+  --state-warning-base: var(--_cn-theme-light, #865300)var(--_cn-theme-dark, #F0BF4C)var(--_cn-theme-high-contrast, #FFD400);
+  --state-danger-base: var(--_cn-theme-light, #A8201A)var(--_cn-theme-dark, #FF8A80)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-success-content: var(--_cn-theme-light, #1A6337)var(--_cn-theme-dark, #6FD39A)var(--_cn-theme-high-contrast, #7CFFB2);
+  --state-warning-content: var(--_cn-theme-light, #7A4B00)var(--_cn-theme-dark, #F0BF4C)var(--_cn-theme-high-contrast, #FFD400);
+  --state-danger-content: var(--_cn-theme-light, #9C1D17)var(--_cn-theme-dark, #FF8A80)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-danger-strong: var(--_cn-theme-light, #8E1B16)var(--_cn-theme-dark, #B3261E)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-on: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #121212)var(--_cn-theme-high-contrast, #000000);
+  --state-layer-hover: var(--_cn-theme-light, rgba(22, 22, 22, 0.06))var(--_cn-theme-dark, rgba(255, 255, 255, 0.05))var(--_cn-theme-high-contrast, rgba(255, 255, 255, 0.12));
+  --state-layer-pressed: var(--_cn-theme-light, rgba(22, 22, 22, 0.1))var(--_cn-theme-dark, rgba(255, 255, 255, 0.1))var(--_cn-theme-high-contrast, rgba(255, 255, 255, 0.2));
+  --focus-ring: var(--_cn-theme-light, #A3390A)var(--_cn-theme-dark, #FF8A55)var(--_cn-theme-high-contrast, #FFD400);
+  --focus-ring-width: var(--_cn-platform-web, var(--border-width-focus))var(--_cn-platform-ios, 3px)var(--_cn-platform-android, 3px)var(--_cn-platform-windows, 2px)var(--_cn-platform-macos, 3px);
+  --radius-xs: calc(4px * var(--platform-radius-scale));
+  --radius-sm: calc(8px * var(--platform-radius-scale));
+  --radius-md: calc(10px * var(--platform-radius-scale));
+  --radius-lg: calc(14px * var(--platform-radius-scale));
+  --radius-xl: calc(18px * var(--platform-radius-scale));
+  --radius-2xl: calc(24px * var(--platform-radius-scale));
+  --radius-primary: var(--_cn-platform-web, var(--radius-md))var(--_cn-platform-ios, 999px)var(--_cn-platform-android, 999px)var(--_cn-platform-windows, var(--radius-md))var(--_cn-platform-macos, var(--radius-md));
+  --radius-press-scale: 1;
+  --font-family-display: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-family-text: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-family-numeric: "Doto", "JetBrains Mono", ui-monospace, monospace;
+  --font-family-ui: var(--_cn-platform-web, var(--font-family-text))var(--_cn-platform-ios, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif)var(--_cn-platform-android, Roboto, "Google Sans Text", system-ui, sans-serif)var(--_cn-platform-windows, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif)var(--_cn-platform-macos, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif);
+  --type-label-transform: uppercase;
+  --tracking-tight: 0;
+  --tracking-normal: 0;
+  --tracking-wide: 0.12em;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --shadow-xs: var(--_cn-theme-light, -1px -1px 3px rgba(255, 255, 255, 0.68), 1px 1px 3px rgba(80, 76, 68, 0.26))var(--_cn-theme-dark, -1px -1px 3px rgba(255, 255, 255, 0.04), 1px 1px 3px rgba(0, 0, 0, 0.62))var(--_cn-theme-high-contrast, none);
+  --shadow-sm: var(--_cn-theme-light, -2px -2px 5px rgba(255, 255, 255, 0.68), 2px 2px 5px rgba(80, 76, 68, 0.26))var(--_cn-theme-dark, -2px -2px 5px rgba(255, 255, 255, 0.04), 2px 2px 5px rgba(0, 0, 0, 0.62))var(--_cn-theme-high-contrast, none);
+  --shadow-md: var(--_cn-theme-light, -4px -4px 10px rgba(255, 255, 255, 0.68), 4px 4px 10px rgba(80, 76, 68, 0.26))var(--_cn-theme-dark, -4px -4px 10px rgba(255, 255, 255, 0.04), 4px 4px 10px rgba(0, 0, 0, 0.62))var(--_cn-theme-high-contrast, none);
+  --shadow-lg: var(--_cn-theme-light, -6px -6px 16px rgba(255, 255, 255, 0.68), 6px 6px 16px rgba(80, 76, 68, 0.26))var(--_cn-theme-dark, -6px -6px 16px rgba(255, 255, 255, 0.04), 6px 6px 16px rgba(0, 0, 0, 0.62))var(--_cn-theme-high-contrast, none);
+  --shadow-inset-pressed: var(--_cn-theme-light, inset 2px 2px 5px rgba(80, 76, 68, 0.26), inset -2px -2px 5px rgba(255, 255, 255, 0.68))var(--_cn-theme-dark, inset 2px 2px 5px rgba(0, 0, 0, 0.62), inset -2px -2px 5px rgba(255, 255, 255, 0.04))var(--_cn-theme-high-contrast, inset 2px 2px 5px transparent, inset -2px -2px 5px transparent);
+  --shadow-neu-raised: var(--_cn-theme-light, -2px -2px 5px rgba(255, 255, 255, 0.68), 2px 2px 5px rgba(80, 76, 68, 0.26))var(--_cn-theme-dark, -2px -2px 5px rgba(255, 255, 255, 0.04), 2px 2px 5px rgba(0, 0, 0, 0.62))var(--_cn-theme-high-contrast, none);
+  --shadow-neu-pressed: var(--_cn-theme-light, inset 2px 2px 5px rgba(80, 76, 68, 0.26), inset -2px -2px 5px rgba(255, 255, 255, 0.68))var(--_cn-theme-dark, inset 2px 2px 5px rgba(0, 0, 0, 0.62), inset -2px -2px 5px rgba(255, 255, 255, 0.04))var(--_cn-theme-high-contrast, none);
+  --shadow-offset-sm: none;
+  --shadow-offset-md: none;
+  --shadow-offset-pressed: none;
+  --shadow-offset-travel: 0px 0px;
+  --blur-glass: 0px;
+  --blur-glass-strong: 0px;
+  --glass-saturation: 100%;
+  --motion-duration-fast: 120ms;
+  --motion-duration-base: 200ms;
+  --motion-duration-slow: 300ms;
+  --motion-duration-slower: 400ms;
+  --motion-easing-standard: cubic-bezier(0.4, 0.1, 0.2, 1);
+  --motion-easing-emphasized: cubic-bezier(0.2, 0, 0, 1);
+  --motion-easing-decelerated: cubic-bezier(0, 0, 0.2, 1);
+  --motion-easing-accelerated: cubic-bezier(0.4, 0, 1, 1);
+  --motion-easing-spring: cubic-bezier(0.3, 1.6, 0.5, 1);
+  --motion-duration-spring: 460ms;
+}
+
+[data-material="folio"] {
+  --_cn-material-refraction:  ;
+  --_cn-material-tactile:  ;
+  --_cn-material-signal:  ;
+  --_cn-material-folio: initial;
+  --_cn-material-bloom:  ;
+  --_cn-material-hybrid:  ;
+  --surface-app: var(--_cn-theme-light, #F6F7F7)var(--_cn-theme-dark, #0F1312)var(--_cn-theme-high-contrast, #000000);
+  --surface-raised: var(--_cn-theme-light, #F1F3F3)var(--_cn-theme-dark, #1C2221)var(--_cn-theme-high-contrast, #111111);
+  --surface-glass-base: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #161B1A)var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-glass-strong: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #1A201F)var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-overlay: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #1A201F)var(--_cn-theme-high-contrast, #000000);
+  --surface-scrim: var(--_cn-theme-light, rgba(18, 22, 21, 0.42))var(--_cn-theme-dark, rgba(0, 0, 0, 0.62))var(--_cn-theme-high-contrast, rgba(0, 0, 0, 0.8));
+  --surface-raised-1: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #161B1A)var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-raised-2: var(--_cn-theme-light, #F1F3F3)var(--_cn-theme-dark, #1C2221)var(--_cn-theme-high-contrast, #111111);
+  --surface-raised-3: var(--_cn-theme-light, #E6E9E9)var(--_cn-theme-dark, #242B2A)var(--_cn-theme-high-contrast, #1A1A1A);
+  --surface-glass-highlight: transparent;
+  --content-primary: var(--_cn-theme-light, #121615)var(--_cn-theme-dark, #E9EEED)var(--_cn-theme-high-contrast, #FFFFFF);
+  --content-secondary: var(--_cn-theme-light, #465050)var(--_cn-theme-dark, #B0BAB8)var(--_cn-theme-high-contrast, #F2F2F2);
+  --content-tertiary: var(--_cn-theme-light, #58625F)var(--_cn-theme-dark, #95A19E)var(--_cn-theme-high-contrast, #E0E0E0);
+  --content-on-accent: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #0B1312)var(--_cn-theme-high-contrast, #000000);
+  --content-disabled: var(--_cn-theme-light, #99A2A0)var(--_cn-theme-dark, #56605E)var(--_cn-theme-high-contrast, #9A9A9A);
+  --content-on-glass: var(--_cn-theme-light, #121615)var(--_cn-theme-dark, #E9EEED)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-subtle: var(--_cn-theme-light, #E0E4E3)var(--_cn-theme-dark, #232A29)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-default: var(--_cn-theme-light, #838D8B)var(--_cn-theme-dark, #6E7A77)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-strong: var(--_cn-theme-light, #5E6866)var(--_cn-theme-dark, #95A19E)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-glass-rim: var(--_cn-theme-light, #D3D8D7)var(--_cn-theme-dark, #2D3533)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-width-hairline: 1px;
+  --border-width-default: 1px;
+  --border-width-dashed: 1px;
+  --border-width-strong: 2px;
+  --border-width-accent: 3px;
+  --border-width-focus: 2px;
+  --accent-primary-base: var(--_cn-theme-light, #0D6B62)var(--_cn-theme-dark, #5FC7B9)var(--_cn-theme-high-contrast, #FFD400);
+  --accent-primary-strong: var(--_cn-theme-light, #0A5650)var(--_cn-theme-dark, #85D7CC)var(--_cn-theme-high-contrast, #FFE566);
+  --accent-primary-subtle: var(--_cn-theme-light, #0D6B62)var(--_cn-theme-dark, #6FD0C3)var(--_cn-theme-high-contrast, #FFD400);
+  --accent-primary-soft: var(--_cn-theme-light, #DCEFEC)var(--_cn-theme-dark, #163A35)var(--_cn-theme-high-contrast, #332B00);
+  --accent-secondary-base: var(--_cn-theme-light, #3D4FA8)var(--_cn-theme-dark, #9AA8F2)var(--_cn-theme-high-contrast, #7CE7FF);
+  --accent-secondary-strong: var(--_cn-theme-light, #2F3E88)var(--_cn-theme-dark, #B8C2F6)var(--_cn-theme-high-contrast, #A8EFFF);
+  --state-success-base: var(--_cn-theme-light, #0F6B3C)var(--_cn-theme-dark, #6BD49A)var(--_cn-theme-high-contrast, #7CFFB2);
+  --state-warning-base: var(--_cn-theme-light, #8C5400)var(--_cn-theme-dark, #EBC15A)var(--_cn-theme-high-contrast, #FFD400);
+  --state-danger-base: var(--_cn-theme-light, #B02A2A)var(--_cn-theme-dark, #FF8F8A)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-success-content: var(--_cn-theme-light, #0F6B3C)var(--_cn-theme-dark, #6BD49A)var(--_cn-theme-high-contrast, #7CFFB2);
+  --state-warning-content: var(--_cn-theme-light, #7F4C00)var(--_cn-theme-dark, #EBC15A)var(--_cn-theme-high-contrast, #FFD400);
+  --state-danger-content: var(--_cn-theme-light, #A32626)var(--_cn-theme-dark, #FF8F8A)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-danger-strong: var(--_cn-theme-light, #952222)var(--_cn-theme-dark, #B02A2A)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-on: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #0B1312)var(--_cn-theme-high-contrast, #000000);
+  --state-layer-hover: var(--_cn-theme-light, rgba(18, 22, 21, 0.05))var(--_cn-theme-dark, rgba(255, 255, 255, 0.05))var(--_cn-theme-high-contrast, rgba(255, 255, 255, 0.12));
+  --state-layer-pressed: var(--_cn-theme-light, rgba(18, 22, 21, 0.09))var(--_cn-theme-dark, rgba(255, 255, 255, 0.1))var(--_cn-theme-high-contrast, rgba(255, 255, 255, 0.2));
+  --focus-ring: var(--_cn-theme-light, #0D6B62)var(--_cn-theme-dark, #6FD0C3)var(--_cn-theme-high-contrast, #FFD400);
+  --focus-ring-width: var(--_cn-platform-web, var(--border-width-focus))var(--_cn-platform-ios, 3px)var(--_cn-platform-android, 3px)var(--_cn-platform-windows, 2px)var(--_cn-platform-macos, 3px);
+  --radius-xs: calc(3px * var(--platform-radius-scale));
+  --radius-sm: calc(4px * var(--platform-radius-scale));
+  --radius-md: calc(6px * var(--platform-radius-scale));
+  --radius-lg: calc(8px * var(--platform-radius-scale));
+  --radius-xl: calc(10px * var(--platform-radius-scale));
+  --radius-2xl: calc(12px * var(--platform-radius-scale));
+  --radius-primary: var(--_cn-platform-web, var(--radius-md))var(--_cn-platform-ios, 999px)var(--_cn-platform-android, 999px)var(--_cn-platform-windows, var(--radius-md))var(--_cn-platform-macos, var(--radius-md));
+  --radius-press-scale: 1;
+  --font-family-display: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-family-text: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-family-numeric: "IBM Plex Mono", ui-monospace, monospace;
+  --font-family-ui: var(--_cn-platform-web, var(--font-family-text))var(--_cn-platform-ios, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif)var(--_cn-platform-android, Roboto, "Google Sans Text", system-ui, sans-serif)var(--_cn-platform-windows, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif)var(--_cn-platform-macos, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif);
+  --type-label-transform: uppercase;
+  --tracking-tight: -0.01em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.05em;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --shadow-xs: none;
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: var(--_cn-theme-light, 0 0 0 1px #E0E4E3, 0 16px 40px -16px rgba(18, 22, 21, 0.12))var(--_cn-theme-dark, 0 0 0 1px #232A29, 0 16px 40px -16px rgba(0, 0, 0, 0.55))var(--_cn-theme-high-contrast, none);
+  --shadow-inset-pressed: var(--_cn-theme-light, inset 0 0 0 1px #5E6866)var(--_cn-theme-dark, inset 0 0 0 1px #95A19E)var(--_cn-theme-high-contrast, inset 0 0 0 1px #FFFFFF);
+  --shadow-neu-raised: none;
+  --shadow-neu-pressed: none;
+  --shadow-offset-sm: none;
+  --shadow-offset-md: none;
+  --shadow-offset-pressed: none;
+  --shadow-offset-travel: 0px 0px;
+  --blur-glass: 0px;
+  --blur-glass-strong: 0px;
+  --glass-saturation: 100%;
+  --motion-duration-fast: 100ms;
+  --motion-duration-base: 160ms;
+  --motion-duration-slow: 220ms;
+  --motion-duration-slower: 280ms;
+  --motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --motion-easing-emphasized: cubic-bezier(0.2, 0, 0, 1);
+  --motion-easing-decelerated: cubic-bezier(0, 0, 0.2, 1);
+  --motion-easing-accelerated: cubic-bezier(0.4, 0, 1, 1);
+  --motion-easing-spring: cubic-bezier(0.2, 0, 0, 1);
+  --motion-duration-spring: 180ms;
+}
+
+[data-material="bloom"] {
+  --_cn-material-refraction:  ;
+  --_cn-material-tactile:  ;
+  --_cn-material-signal:  ;
+  --_cn-material-folio:  ;
+  --_cn-material-bloom: initial;
+  --_cn-material-hybrid:  ;
+  --surface-app: var(--_cn-theme-light, #FBF3F8)var(--_cn-theme-dark, #170B13)var(--_cn-theme-high-contrast, #000000);
+  --surface-raised: var(--_cn-theme-light, #F6E6F0)var(--_cn-theme-dark, #331B2B)var(--_cn-theme-high-contrast, #111111);
+  --surface-glass-base: var(--_cn-theme-light, rgba(255, 255, 255, 0.72))var(--_cn-theme-dark, rgba(34, 18, 29, 0.72))var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-glass-strong: var(--_cn-theme-light, rgba(255, 255, 255, 0.88))var(--_cn-theme-dark, rgba(34, 18, 29, 0.88))var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-overlay: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #2A1624)var(--_cn-theme-high-contrast, #000000);
+  --surface-scrim: var(--_cn-theme-light, rgba(36, 16, 29, 0.4))var(--_cn-theme-dark, rgba(0, 0, 0, 0.62))var(--_cn-theme-high-contrast, rgba(0, 0, 0, 0.8));
+  --surface-raised-1: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #22121D)var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-raised-2: var(--_cn-theme-light, #F6E6F0)var(--_cn-theme-dark, #331B2B)var(--_cn-theme-high-contrast, #111111);
+  --surface-raised-3: var(--_cn-theme-light, #EED6E4)var(--_cn-theme-dark, #43253A)var(--_cn-theme-high-contrast, #1A1A1A);
+  --surface-glass-highlight: var(--_cn-theme-light, rgba(255, 255, 255, 0.7))var(--_cn-theme-dark, rgba(255, 255, 255, 0.08))var(--_cn-theme-high-contrast, transparent);
+  --content-primary: var(--_cn-theme-light, #24101D)var(--_cn-theme-dark, #FBE9F4)var(--_cn-theme-high-contrast, #FFFFFF);
+  --content-secondary: var(--_cn-theme-light, #5C3D50)var(--_cn-theme-dark, #DDBACE)var(--_cn-theme-high-contrast, #F2F2F2);
+  --content-tertiary: var(--_cn-theme-light, #6C4D60)var(--_cn-theme-dark, #C29FB4)var(--_cn-theme-high-contrast, #E0E0E0);
+  --content-on-accent: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #2A0B20)var(--_cn-theme-high-contrast, #000000);
+  --content-disabled: var(--_cn-theme-light, #B29AA8)var(--_cn-theme-dark, #6E5265)var(--_cn-theme-high-contrast, #9A9A9A);
+  --content-on-glass: var(--_cn-theme-light, #24101D)var(--_cn-theme-dark, #FBE9F4)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-subtle: var(--_cn-theme-light, #EAD2E1)var(--_cn-theme-dark, #3A2232)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-default: var(--_cn-theme-light, #A07A90)var(--_cn-theme-dark, #9C7489)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-strong: var(--_cn-theme-light, #7A5A6D)var(--_cn-theme-dark, #C29FB4)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-glass-rim: var(--_cn-theme-light, rgba(255, 255, 255, 0.8))var(--_cn-theme-dark, rgba(255, 255, 255, 0.12))var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-width-hairline: 1px;
+  --border-width-default: 1px;
+  --border-width-dashed: 1.5px;
+  --border-width-strong: 2px;
+  --border-width-accent: 4px;
+  --border-width-focus: 2px;
+  --accent-primary-base: var(--_cn-theme-light, #A3197A)var(--_cn-theme-dark, #FF8FD6)var(--_cn-theme-high-contrast, #FFD400);
+  --accent-primary-strong: var(--_cn-theme-light, #85105F)var(--_cn-theme-dark, #FFB0E2)var(--_cn-theme-high-contrast, #FFE566);
+  --accent-primary-subtle: var(--_cn-theme-light, #9C1774)var(--_cn-theme-dark, #FFA3DD)var(--_cn-theme-high-contrast, #FFD400);
+  --accent-primary-soft: var(--_cn-theme-light, #FFD7F0)var(--_cn-theme-dark, #5A1E47)var(--_cn-theme-high-contrast, #332B00);
+  --accent-secondary-base: var(--_cn-theme-light, #6A3FC8)var(--_cn-theme-dark, #B79CFF)var(--_cn-theme-high-contrast, #7CE7FF);
+  --accent-secondary-strong: var(--_cn-theme-light, #5631A6)var(--_cn-theme-dark, #CDB9FF)var(--_cn-theme-high-contrast, #A8EFFF);
+  --state-success-base: var(--_cn-theme-light, #1B7A4B)var(--_cn-theme-dark, #79D9A5)var(--_cn-theme-high-contrast, #7CFFB2);
+  --state-warning-base: var(--_cn-theme-light, #8F5200)var(--_cn-theme-dark, #F3C45A)var(--_cn-theme-high-contrast, #FFD400);
+  --state-danger-base: var(--_cn-theme-light, #B3261E)var(--_cn-theme-dark, #FFB4AB)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-success-content: var(--_cn-theme-light, #196F44)var(--_cn-theme-dark, #79D9A5)var(--_cn-theme-high-contrast, #7CFFB2);
+  --state-warning-content: var(--_cn-theme-light, #814A00)var(--_cn-theme-dark, #F3C45A)var(--_cn-theme-high-contrast, #FFD400);
+  --state-danger-content: var(--_cn-theme-light, #A6231C)var(--_cn-theme-dark, #FFB4AB)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-danger-strong: var(--_cn-theme-light, #97201A)var(--_cn-theme-dark, #B3261E)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-on: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #2A0B20)var(--_cn-theme-high-contrast, #000000);
+  --state-layer-hover: var(--_cn-theme-light, rgba(163, 25, 122, 0.08))var(--_cn-theme-dark, rgba(255, 143, 214, 0.08))var(--_cn-theme-high-contrast, rgba(255, 255, 255, 0.12));
+  --state-layer-pressed: var(--_cn-theme-light, rgba(163, 25, 122, 0.14))var(--_cn-theme-dark, rgba(255, 143, 214, 0.14))var(--_cn-theme-high-contrast, rgba(255, 255, 255, 0.2));
+  --focus-ring: var(--_cn-theme-light, #A3197A)var(--_cn-theme-dark, #FFA3DD)var(--_cn-theme-high-contrast, #FFD400);
+  --focus-ring-width: var(--_cn-platform-web, var(--border-width-focus))var(--_cn-platform-ios, 3px)var(--_cn-platform-android, 3px)var(--_cn-platform-windows, 2px)var(--_cn-platform-macos, 3px);
+  --radius-xs: calc(8px * var(--platform-radius-scale));
+  --radius-sm: calc(14px * var(--platform-radius-scale));
+  --radius-md: calc(20px * var(--platform-radius-scale));
+  --radius-lg: calc(24px * var(--platform-radius-scale));
+  --radius-xl: calc(28px * var(--platform-radius-scale));
+  --radius-2xl: calc(36px * var(--platform-radius-scale));
+  --radius-primary: var(--_cn-platform-web, var(--radius-md))var(--_cn-platform-ios, 999px)var(--_cn-platform-android, 999px)var(--_cn-platform-windows, var(--radius-md))var(--_cn-platform-macos, var(--radius-md));
+  --radius-press-scale: 0.55;
+  --font-family-display: "Figtree", ui-sans-serif, system-ui, sans-serif;
+  --font-family-text: "Figtree", ui-sans-serif, system-ui, sans-serif;
+  --font-family-numeric: var(--font-family-display);
+  --font-family-ui: var(--_cn-platform-web, var(--font-family-text))var(--_cn-platform-ios, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif)var(--_cn-platform-android, Roboto, "Google Sans Text", system-ui, sans-serif)var(--_cn-platform-windows, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif)var(--_cn-platform-macos, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif);
+  --type-label-transform: none;
+  --tracking-tight: -0.02em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.02em;
+  --weight-regular: 500;
+  --weight-medium: 600;
+  --weight-semibold: 700;
+  --weight-bold: 800;
+  --shadow-xs: var(--_cn-theme-light, 0 1px 2px rgba(120, 30, 90, 0.06))var(--_cn-theme-dark, 0 1px 2px rgba(0, 0, 0, 0.4))var(--_cn-theme-high-contrast, none);
+  --shadow-sm: var(--_cn-theme-light, 0 1px 3px rgba(120, 30, 90, 0.06), 0 4px 12px -6px rgba(120, 30, 90, 0.12))var(--_cn-theme-dark, 0 1px 3px rgba(0, 0, 0, 0.4), 0 4px 12px -6px rgba(0, 0, 0, 0.55))var(--_cn-theme-high-contrast, none);
+  --shadow-md: var(--_cn-theme-light, 0 2px 6px rgba(120, 30, 90, 0.06), 0 12px 28px -14px rgba(120, 30, 90, 0.12))var(--_cn-theme-dark, 0 2px 6px rgba(0, 0, 0, 0.4), 0 12px 28px -14px rgba(0, 0, 0, 0.55))var(--_cn-theme-high-contrast, none);
+  --shadow-lg: var(--_cn-theme-light, 0 4px 10px rgba(120, 30, 90, 0.06), 0 24px 48px -24px rgba(120, 30, 90, 0.12))var(--_cn-theme-dark, 0 4px 10px rgba(0, 0, 0, 0.4), 0 24px 48px -24px rgba(0, 0, 0, 0.55))var(--_cn-theme-high-contrast, none);
+  --shadow-inset-pressed: var(--_cn-theme-light, inset 0 1px 3px rgba(120, 30, 90, 0.12))var(--_cn-theme-dark, inset 0 1px 3px rgba(0, 0, 0, 0.55))var(--_cn-theme-high-contrast, inset 0 1px 3px transparent);
+  --shadow-neu-raised: var(--_cn-theme-light, 0 1px 3px rgba(120, 30, 90, 0.12))var(--_cn-theme-dark, 0 1px 3px rgba(0, 0, 0, 0.55))var(--_cn-theme-high-contrast, none);
+  --shadow-neu-pressed: none;
+  --shadow-offset-sm: none;
+  --shadow-offset-md: none;
+  --shadow-offset-pressed: none;
+  --shadow-offset-travel: 0px 0px;
+  --blur-glass: var(--_cn-theme-light, 16px)var(--_cn-theme-dark, 16px)var(--_cn-theme-high-contrast, 0px);
+  --blur-glass-strong: var(--_cn-theme-light, 24px)var(--_cn-theme-dark, 24px)var(--_cn-theme-high-contrast, 0px);
+  --glass-saturation: var(--_cn-theme-light, 150%)var(--_cn-theme-dark, 150%)var(--_cn-theme-high-contrast, 100%);
+  --motion-duration-fast: 140ms;
+  --motion-duration-base: 240ms;
+  --motion-duration-slow: 340ms;
+  --motion-duration-slower: 440ms;
+  --motion-easing-standard: cubic-bezier(0.3, 0.1, 0.2, 1);
+  --motion-easing-emphasized: cubic-bezier(0.2, 0, 0, 1);
+  --motion-easing-decelerated: cubic-bezier(0, 0, 0.2, 1);
+  --motion-easing-accelerated: cubic-bezier(0.4, 0, 1, 1);
+  --motion-easing-spring: cubic-bezier(0.34, 1.8, 0.64, 1);
+  --motion-duration-spring: 520ms;
+}
+
+[data-material="hybrid"] {
+  --_cn-material-refraction:  ;
+  --_cn-material-tactile:  ;
+  --_cn-material-signal:  ;
+  --_cn-material-folio:  ;
+  --_cn-material-bloom:  ;
+  --_cn-material-hybrid: initial;
+  --surface-app: var(--_cn-theme-light, #EEF0F5)var(--_cn-theme-dark, #0D0F15)var(--_cn-theme-high-contrast, #000000);
+  --surface-raised: var(--_cn-theme-light, #F5F6FA)var(--_cn-theme-dark, #1D212B)var(--_cn-theme-high-contrast, #111111);
+  --surface-glass-base: var(--_cn-theme-light, rgba(255, 255, 255, 0.62))var(--_cn-theme-dark, rgba(26, 29, 38, 0.6))var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-glass-strong: var(--_cn-theme-light, rgba(255, 255, 255, 0.84))var(--_cn-theme-dark, rgba(26, 29, 38, 0.84))var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-overlay: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #1A1D26)var(--_cn-theme-high-contrast, #000000);
+  --surface-scrim: var(--_cn-theme-light, rgba(10, 12, 20, 0.38))var(--_cn-theme-dark, rgba(0, 0, 0, 0.6))var(--_cn-theme-high-contrast, rgba(0, 0, 0, 0.8));
+  --surface-raised-1: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #171A22)var(--_cn-theme-high-contrast, #0A0A0A);
+  --surface-raised-2: var(--_cn-theme-light, #F5F6FA)var(--_cn-theme-dark, #1D212B)var(--_cn-theme-high-contrast, #111111);
+  --surface-raised-3: var(--_cn-theme-light, #E8EBF2)var(--_cn-theme-dark, #252A36)var(--_cn-theme-high-contrast, #1A1A1A);
+  --surface-glass-highlight: var(--_cn-theme-light, rgba(255, 255, 255, 0.85))var(--_cn-theme-dark, rgba(255, 255, 255, 0.1))var(--_cn-theme-high-contrast, transparent);
+  --content-primary: var(--_cn-theme-light, #11131A)var(--_cn-theme-dark, #EEF0F6)var(--_cn-theme-high-contrast, #FFFFFF);
+  --content-secondary: var(--_cn-theme-light, #4B5262)var(--_cn-theme-dark, #B3B9C6)var(--_cn-theme-high-contrast, #F2F2F2);
+  --content-tertiary: var(--_cn-theme-light, #5F6676)var(--_cn-theme-dark, #959CAA)var(--_cn-theme-high-contrast, #E0E0E0);
+  --content-on-accent: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #0C0D14)var(--_cn-theme-high-contrast, #000000);
+  --content-disabled: var(--_cn-theme-light, #9AA0AD)var(--_cn-theme-dark, #5D6472)var(--_cn-theme-high-contrast, #9A9A9A);
+  --content-on-glass: var(--_cn-theme-light, #11131A)var(--_cn-theme-dark, #EEF0F6)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-subtle: var(--_cn-theme-light, #DDE0E8)var(--_cn-theme-dark, #262B37)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-default: var(--_cn-theme-light, #11131A)var(--_cn-theme-dark, #EEF0F6)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-strong: var(--_cn-theme-light, #11131A)var(--_cn-theme-dark, #EEF0F6)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-glass-rim: var(--_cn-theme-light, #11131A)var(--_cn-theme-dark, #EEF0F6)var(--_cn-theme-high-contrast, #FFFFFF);
+  --border-width-hairline: 2px;
+  --border-width-default: 2px;
+  --border-width-dashed: 2px;
+  --border-width-strong: 3px;
+  --border-width-accent: 4px;
+  --border-width-focus: 3px;
+  --accent-primary-base: var(--_cn-theme-light, #4A46D6)var(--_cn-theme-dark, #8C89FF)var(--_cn-theme-high-contrast, #FFD400);
+  --accent-primary-strong: var(--_cn-theme-light, #3A35B8)var(--_cn-theme-dark, #A9A7FF)var(--_cn-theme-high-contrast, #FFE566);
+  --accent-primary-subtle: var(--_cn-theme-light, #4440C9)var(--_cn-theme-dark, #A9A7FF)var(--_cn-theme-high-contrast, #FFD400);
+  --accent-primary-soft: var(--_cn-theme-light, #E6E5FB)var(--_cn-theme-dark, #26264A)var(--_cn-theme-high-contrast, #332B00);
+  --accent-secondary-base: var(--_cn-theme-light, #0F766E)var(--_cn-theme-dark, #4FD1C1)var(--_cn-theme-high-contrast, #7CE7FF);
+  --accent-secondary-strong: var(--_cn-theme-light, #0B5E57)var(--_cn-theme-dark, #7FDFD3)var(--_cn-theme-high-contrast, #A8EFFF);
+  --state-success-base: var(--_cn-theme-light, #13784A)var(--_cn-theme-dark, #5CD69A)var(--_cn-theme-high-contrast, #7CFFB2);
+  --state-warning-base: var(--_cn-theme-light, #985800)var(--_cn-theme-dark, #F2B53B)var(--_cn-theme-high-contrast, #FFD400);
+  --state-danger-base: var(--_cn-theme-light, #C42B36)var(--_cn-theme-dark, #FF8A93)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-success-content: var(--_cn-theme-light, #0F6B41)var(--_cn-theme-dark, #5CD69A)var(--_cn-theme-high-contrast, #7CFFB2);
+  --state-warning-content: var(--_cn-theme-light, #8A5000)var(--_cn-theme-dark, #F2B53B)var(--_cn-theme-high-contrast, #FFD400);
+  --state-danger-content: var(--_cn-theme-light, #B4232F)var(--_cn-theme-dark, #FF8A93)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-danger-strong: var(--_cn-theme-light, #A81F2A)var(--_cn-theme-dark, #C42B36)var(--_cn-theme-high-contrast, #FF9C9C);
+  --state-on: var(--_cn-theme-light, #FFFFFF)var(--_cn-theme-dark, #0C0D14)var(--_cn-theme-high-contrast, #000000);
+  --state-layer-hover: var(--_cn-theme-light, rgba(17, 19, 26, 0.06))var(--_cn-theme-dark, rgba(255, 255, 255, 0.06))var(--_cn-theme-high-contrast, rgba(255, 255, 255, 0.12));
+  --state-layer-pressed: var(--_cn-theme-light, rgba(17, 19, 26, 0.1))var(--_cn-theme-dark, rgba(255, 255, 255, 0.12))var(--_cn-theme-high-contrast, rgba(255, 255, 255, 0.2));
+  --focus-ring: var(--_cn-theme-light, #4A46D6)var(--_cn-theme-dark, #A9A7FF)var(--_cn-theme-high-contrast, #FFD400);
+  --focus-ring-width: var(--_cn-platform-web, var(--border-width-focus))var(--_cn-platform-ios, 3px)var(--_cn-platform-android, 3px)var(--_cn-platform-windows, 2px)var(--_cn-platform-macos, 3px);
+  --radius-xs: calc(4px * var(--platform-radius-scale));
+  --radius-sm: calc(6px * var(--platform-radius-scale));
+  --radius-md: calc(8px * var(--platform-radius-scale));
+  --radius-lg: calc(10px * var(--platform-radius-scale));
+  --radius-xl: calc(12px * var(--platform-radius-scale));
+  --radius-2xl: calc(16px * var(--platform-radius-scale));
+  --radius-primary: var(--_cn-platform-web, var(--radius-md))var(--_cn-platform-ios, 999px)var(--_cn-platform-android, 999px)var(--_cn-platform-windows, var(--radius-md))var(--_cn-platform-macos, var(--radius-md));
+  --radius-press-scale: 1;
+  --font-family-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
+  --font-family-text: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-family-numeric: var(--font-family-display);
+  --font-family-ui: var(--_cn-platform-web, var(--font-family-text))var(--_cn-platform-ios, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif)var(--_cn-platform-android, Roboto, "Google Sans Text", system-ui, sans-serif)var(--_cn-platform-windows, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif)var(--_cn-platform-macos, -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif);
+  --type-label-transform: uppercase;
+  --tracking-tight: -0.03em;
+  --tracking-normal: -0.01em;
+  --tracking-wide: 0.05em;
+  --weight-regular: 500;
+  --weight-medium: 600;
+  --weight-semibold: 700;
+  --weight-bold: 800;
+  --shadow-xs: var(--_cn-theme-light, 2px 2px 0 #11131A)var(--_cn-theme-dark, 2px 2px 0 #EEF0F6)var(--_cn-theme-high-contrast, none);
+  --shadow-sm: var(--_cn-theme-light, 3px 3px 0 #11131A)var(--_cn-theme-dark, 3px 3px 0 #EEF0F6)var(--_cn-theme-high-contrast, none);
+  --shadow-md: var(--_cn-theme-light, 4px 4px 0 #11131A)var(--_cn-theme-dark, 4px 4px 0 #EEF0F6)var(--_cn-theme-high-contrast, none);
+  --shadow-lg: var(--_cn-theme-light, 6px 6px 0 #11131A)var(--_cn-theme-dark, 6px 6px 0 #EEF0F6)var(--_cn-theme-high-contrast, none);
+  --shadow-inset-pressed: inset 0 0 0 0 transparent;
+  --shadow-neu-raised: var(--_cn-theme-light, 2px 2px 0 #11131A)var(--_cn-theme-dark, 2px 2px 0 #EEF0F6)var(--_cn-theme-high-contrast, none);
+  --shadow-neu-pressed: none;
+  --shadow-offset-sm: var(--_cn-theme-light, 3px 3px 0 #11131A)var(--_cn-theme-dark, 3px 3px 0 #EEF0F6)var(--_cn-theme-high-contrast, none);
+  --shadow-offset-md: var(--_cn-theme-light, 4px 4px 0 #11131A)var(--_cn-theme-dark, 4px 4px 0 #EEF0F6)var(--_cn-theme-high-contrast, none);
+  --shadow-offset-pressed: var(--_cn-theme-light, 1px 1px 0 #11131A)var(--_cn-theme-dark, 1px 1px 0 #EEF0F6)var(--_cn-theme-high-contrast, none);
+  --shadow-offset-travel: var(--_cn-theme-light, 3px 3px)var(--_cn-theme-dark, 3px 3px)var(--_cn-theme-high-contrast, 0px 0px);
+  --blur-glass: var(--_cn-theme-light, 18px)var(--_cn-theme-dark, 18px)var(--_cn-theme-high-contrast, 0px);
+  --blur-glass-strong: var(--_cn-theme-light, 28px)var(--_cn-theme-dark, 28px)var(--_cn-theme-high-contrast, 0px);
+  --glass-saturation: var(--_cn-theme-light, 160%)var(--_cn-theme-dark, 160%)var(--_cn-theme-high-contrast, 100%);
+  --motion-duration-fast: 110ms;
+  --motion-duration-base: 180ms;
+  --motion-duration-slow: 260ms;
+  --motion-duration-slower: 340ms;
+  --motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+  --motion-easing-emphasized: cubic-bezier(0.3, 0, 0, 1);
+  --motion-easing-decelerated: cubic-bezier(0, 0, 0.1, 1);
+  --motion-easing-accelerated: cubic-bezier(0.5, 0, 1, 1);
+  --motion-easing-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --motion-duration-spring: 380ms;
+}
+
+[data-density="compact"] {
+  --_cn-density-compact: initial;
+  --_cn-density-comfortable:  ;
+  --_cn-density-spacious:  ;
+  --space-1: calc(4px * var(--density-scale));
+  --space-2: calc(8px * var(--density-scale));
+  --space-3: calc(12px * var(--density-scale));
+  --space-4: calc(16px * var(--density-scale));
+  --space-5: calc(20px * var(--density-scale));
+  --space-6: calc(24px * var(--density-scale));
+  --space-8: calc(32px * var(--density-scale));
+  --space-10: calc(40px * var(--density-scale));
+  --space-12: calc(48px * var(--density-scale));
+  --space-16: calc(64px * var(--density-scale));
+  --size-control-sm: calc(var(--platform-control-sm) * var(--density-scale));
+  --size-control-md: calc(var(--platform-control-md) * var(--density-scale));
+  --size-control-lg: calc(var(--platform-control-lg) * var(--density-scale));
+  --size-touch-min: max(var(--density-touch-min), var(--platform-touch-min));
+  --type-display: calc(3.5rem * var(--density-type-scale));
+  --type-h1: calc(2.5rem * var(--density-type-scale));
+  --type-h2: calc(2rem * var(--density-type-scale));
+  --type-h3: calc(1.5rem * var(--density-type-scale));
+  --type-h4: calc(1.25rem * var(--density-type-scale));
+  --type-h5: calc(1.125rem * var(--density-type-scale));
+  --type-h6: calc(1rem * var(--density-type-scale));
+  --type-body-lg: calc(1.125rem * var(--density-type-scale));
+  --type-body-base: calc(1rem * var(--density-type-scale));
+  --type-body-sm: calc(0.875rem * var(--density-type-scale));
+  --type-caption: calc(0.75rem * var(--density-type-scale));
+  --density-scale: 0.85;
+  --density-type-scale: 0.94;
+  --density-touch-min: 40px;
+}
+
+[data-density="comfortable"] {
+  --_cn-density-compact:  ;
+  --_cn-density-comfortable: initial;
+  --_cn-density-spacious:  ;
+  --space-1: calc(4px * var(--density-scale));
+  --space-2: calc(8px * var(--density-scale));
+  --space-3: calc(12px * var(--density-scale));
+  --space-4: calc(16px * var(--density-scale));
+  --space-5: calc(20px * var(--density-scale));
+  --space-6: calc(24px * var(--density-scale));
+  --space-8: calc(32px * var(--density-scale));
+  --space-10: calc(40px * var(--density-scale));
+  --space-12: calc(48px * var(--density-scale));
+  --space-16: calc(64px * var(--density-scale));
+  --size-control-sm: calc(var(--platform-control-sm) * var(--density-scale));
+  --size-control-md: calc(var(--platform-control-md) * var(--density-scale));
+  --size-control-lg: calc(var(--platform-control-lg) * var(--density-scale));
+  --size-touch-min: max(var(--density-touch-min), var(--platform-touch-min));
+  --type-display: calc(3.5rem * var(--density-type-scale));
+  --type-h1: calc(2.5rem * var(--density-type-scale));
+  --type-h2: calc(2rem * var(--density-type-scale));
+  --type-h3: calc(1.5rem * var(--density-type-scale));
+  --type-h4: calc(1.25rem * var(--density-type-scale));
+  --type-h5: calc(1.125rem * var(--density-type-scale));
+  --type-h6: calc(1rem * var(--density-type-scale));
+  --type-body-lg: calc(1.125rem * var(--density-type-scale));
+  --type-body-base: calc(1rem * var(--density-type-scale));
+  --type-body-sm: calc(0.875rem * var(--density-type-scale));
+  --type-caption: calc(0.75rem * var(--density-type-scale));
+  --density-scale: 1;
+  --density-type-scale: 1;
+  --density-touch-min: 44px;
+}
+
+[data-density="spacious"] {
+  --_cn-density-compact:  ;
+  --_cn-density-comfortable:  ;
+  --_cn-density-spacious: initial;
+  --space-1: calc(4px * var(--density-scale));
+  --space-2: calc(8px * var(--density-scale));
+  --space-3: calc(12px * var(--density-scale));
+  --space-4: calc(16px * var(--density-scale));
+  --space-5: calc(20px * var(--density-scale));
+  --space-6: calc(24px * var(--density-scale));
+  --space-8: calc(32px * var(--density-scale));
+  --space-10: calc(40px * var(--density-scale));
+  --space-12: calc(48px * var(--density-scale));
+  --space-16: calc(64px * var(--density-scale));
+  --size-control-sm: calc(var(--platform-control-sm) * var(--density-scale));
+  --size-control-md: calc(var(--platform-control-md) * var(--density-scale));
+  --size-control-lg: calc(var(--platform-control-lg) * var(--density-scale));
+  --size-touch-min: max(var(--density-touch-min), var(--platform-touch-min));
+  --type-display: calc(3.5rem * var(--density-type-scale));
+  --type-h1: calc(2.5rem * var(--density-type-scale));
+  --type-h2: calc(2rem * var(--density-type-scale));
+  --type-h3: calc(1.5rem * var(--density-type-scale));
+  --type-h4: calc(1.25rem * var(--density-type-scale));
+  --type-h5: calc(1.125rem * var(--density-type-scale));
+  --type-h6: calc(1rem * var(--density-type-scale));
+  --type-body-lg: calc(1.125rem * var(--density-type-scale));
+  --type-body-base: calc(1rem * var(--density-type-scale));
+  --type-body-sm: calc(0.875rem * var(--density-type-scale));
+  --type-caption: calc(0.75rem * var(--density-type-scale));
+  --density-scale: 1.15;
+  --density-type-scale: 1.06;
+  --density-touch-min: 48px;
+}
+
+[data-platform="web"] {
+  --_cn-platform-web: initial;
+  --_cn-platform-ios:  ;
+  --_cn-platform-android:  ;
+  --_cn-platform-windows:  ;
+  --_cn-platform-macos:  ;
+  --focus-ring-width: var(--border-width-focus);
+  --focus-ring-offset: 2px;
+  --radius-xs: var(--_cn-material-refraction, calc(6px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(2px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(4px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(3px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(8px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(4px * var(--platform-radius-scale)));
+  --radius-sm: var(--_cn-material-refraction, calc(10px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(4px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(8px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(4px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(14px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(6px * var(--platform-radius-scale)));
+  --radius-md: var(--_cn-material-refraction, calc(14px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(6px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(10px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(6px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(20px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(8px * var(--platform-radius-scale)));
+  --radius-lg: var(--_cn-material-refraction, calc(18px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(8px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(14px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(8px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(24px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(10px * var(--platform-radius-scale)));
+  --radius-xl: var(--_cn-material-refraction, calc(24px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(10px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(18px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(10px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(28px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(12px * var(--platform-radius-scale)));
+  --radius-2xl: var(--_cn-material-refraction, calc(32px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(12px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(24px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(12px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(36px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(16px * var(--platform-radius-scale)));
+  --radius-primary: var(--radius-md);
+  --size-control-sm: calc(var(--platform-control-sm) * var(--density-scale));
+  --size-control-md: calc(var(--platform-control-md) * var(--density-scale));
+  --size-control-lg: calc(var(--platform-control-lg) * var(--density-scale));
+  --size-touch-min: max(var(--density-touch-min), var(--platform-touch-min));
+  --platform-radius-scale: 1;
+  --platform-control-sm: 32px;
+  --platform-control-md: 40px;
+  --platform-control-lg: 48px;
+  --platform-touch-min: 24px;
+  --font-family-ui: var(--font-family-text);
+}
+
+[data-platform="ios"] {
+  --_cn-platform-web:  ;
+  --_cn-platform-ios: initial;
+  --_cn-platform-android:  ;
+  --_cn-platform-windows:  ;
+  --_cn-platform-macos:  ;
+  --focus-ring-width: 3px;
+  --focus-ring-offset: 1px;
+  --radius-xs: var(--_cn-material-refraction, calc(6px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(2px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(4px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(3px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(8px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(4px * var(--platform-radius-scale)));
+  --radius-sm: var(--_cn-material-refraction, calc(10px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(4px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(8px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(4px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(14px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(6px * var(--platform-radius-scale)));
+  --radius-md: var(--_cn-material-refraction, calc(14px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(6px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(10px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(6px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(20px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(8px * var(--platform-radius-scale)));
+  --radius-lg: var(--_cn-material-refraction, calc(18px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(8px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(14px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(8px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(24px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(10px * var(--platform-radius-scale)));
+  --radius-xl: var(--_cn-material-refraction, calc(24px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(10px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(18px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(10px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(28px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(12px * var(--platform-radius-scale)));
+  --radius-2xl: var(--_cn-material-refraction, calc(32px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(12px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(24px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(12px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(36px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(16px * var(--platform-radius-scale)));
+  --radius-primary: 999px;
+  --size-control-sm: calc(var(--platform-control-sm) * var(--density-scale));
+  --size-control-md: calc(var(--platform-control-md) * var(--density-scale));
+  --size-control-lg: calc(var(--platform-control-lg) * var(--density-scale));
+  --size-touch-min: max(var(--density-touch-min), var(--platform-touch-min));
+  --platform-radius-scale: 1.2;
+  --platform-control-sm: 34px;
+  --platform-control-md: 44px;
+  --platform-control-lg: 52px;
+  --platform-touch-min: 44px;
+  --font-family-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+}
+
+[data-platform="android"] {
+  --_cn-platform-web:  ;
+  --_cn-platform-ios:  ;
+  --_cn-platform-android: initial;
+  --_cn-platform-windows:  ;
+  --_cn-platform-macos:  ;
+  --focus-ring-width: 3px;
+  --focus-ring-offset: 2px;
+  --radius-xs: var(--_cn-material-refraction, calc(6px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(2px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(4px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(3px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(8px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(4px * var(--platform-radius-scale)));
+  --radius-sm: var(--_cn-material-refraction, calc(10px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(4px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(8px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(4px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(14px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(6px * var(--platform-radius-scale)));
+  --radius-md: var(--_cn-material-refraction, calc(14px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(6px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(10px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(6px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(20px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(8px * var(--platform-radius-scale)));
+  --radius-lg: var(--_cn-material-refraction, calc(18px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(8px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(14px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(8px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(24px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(10px * var(--platform-radius-scale)));
+  --radius-xl: var(--_cn-material-refraction, calc(24px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(10px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(18px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(10px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(28px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(12px * var(--platform-radius-scale)));
+  --radius-2xl: var(--_cn-material-refraction, calc(32px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(12px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(24px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(12px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(36px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(16px * var(--platform-radius-scale)));
+  --radius-primary: 999px;
+  --size-control-sm: calc(var(--platform-control-sm) * var(--density-scale));
+  --size-control-md: calc(var(--platform-control-md) * var(--density-scale));
+  --size-control-lg: calc(var(--platform-control-lg) * var(--density-scale));
+  --size-touch-min: max(var(--density-touch-min), var(--platform-touch-min));
+  --platform-radius-scale: 1.35;
+  --platform-control-sm: 40px;
+  --platform-control-md: 48px;
+  --platform-control-lg: 56px;
+  --platform-touch-min: 48px;
+  --font-family-ui: Roboto, "Google Sans Text", system-ui, sans-serif;
+}
+
+[data-platform="windows"] {
+  --_cn-platform-web:  ;
+  --_cn-platform-ios:  ;
+  --_cn-platform-android:  ;
+  --_cn-platform-windows: initial;
+  --_cn-platform-macos:  ;
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 1px;
+  --radius-xs: var(--_cn-material-refraction, calc(6px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(2px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(4px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(3px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(8px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(4px * var(--platform-radius-scale)));
+  --radius-sm: var(--_cn-material-refraction, calc(10px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(4px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(8px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(4px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(14px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(6px * var(--platform-radius-scale)));
+  --radius-md: var(--_cn-material-refraction, calc(14px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(6px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(10px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(6px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(20px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(8px * var(--platform-radius-scale)));
+  --radius-lg: var(--_cn-material-refraction, calc(18px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(8px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(14px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(8px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(24px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(10px * var(--platform-radius-scale)));
+  --radius-xl: var(--_cn-material-refraction, calc(24px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(10px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(18px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(10px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(28px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(12px * var(--platform-radius-scale)));
+  --radius-2xl: var(--_cn-material-refraction, calc(32px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(12px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(24px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(12px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(36px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(16px * var(--platform-radius-scale)));
+  --radius-primary: var(--radius-md);
+  --size-control-sm: calc(var(--platform-control-sm) * var(--density-scale));
+  --size-control-md: calc(var(--platform-control-md) * var(--density-scale));
+  --size-control-lg: calc(var(--platform-control-lg) * var(--density-scale));
+  --size-touch-min: max(var(--density-touch-min), var(--platform-touch-min));
+  --platform-radius-scale: 0.45;
+  --platform-control-sm: 24px;
+  --platform-control-md: 32px;
+  --platform-control-lg: 40px;
+  --platform-touch-min: 24px;
+  --font-family-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+}
+
+[data-platform="macos"] {
+  --_cn-platform-web:  ;
+  --_cn-platform-ios:  ;
+  --_cn-platform-android:  ;
+  --_cn-platform-windows:  ;
+  --_cn-platform-macos: initial;
+  --focus-ring-width: 3px;
+  --focus-ring-offset: 0px;
+  --radius-xs: var(--_cn-material-refraction, calc(6px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(2px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(4px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(3px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(8px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(4px * var(--platform-radius-scale)));
+  --radius-sm: var(--_cn-material-refraction, calc(10px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(4px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(8px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(4px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(14px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(6px * var(--platform-radius-scale)));
+  --radius-md: var(--_cn-material-refraction, calc(14px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(6px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(10px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(6px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(20px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(8px * var(--platform-radius-scale)));
+  --radius-lg: var(--_cn-material-refraction, calc(18px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(8px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(14px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(8px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(24px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(10px * var(--platform-radius-scale)));
+  --radius-xl: var(--_cn-material-refraction, calc(24px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(10px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(18px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(10px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(28px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(12px * var(--platform-radius-scale)));
+  --radius-2xl: var(--_cn-material-refraction, calc(32px * var(--platform-radius-scale)))var(--_cn-material-tactile, calc(12px * var(--platform-radius-scale)))var(--_cn-material-signal, calc(24px * var(--platform-radius-scale)))var(--_cn-material-folio, calc(12px * var(--platform-radius-scale)))var(--_cn-material-bloom, calc(36px * var(--platform-radius-scale)))var(--_cn-material-hybrid, calc(16px * var(--platform-radius-scale)));
+  --radius-primary: var(--radius-md);
+  --size-control-sm: calc(var(--platform-control-sm) * var(--density-scale));
+  --size-control-md: calc(var(--platform-control-md) * var(--density-scale));
+  --size-control-lg: calc(var(--platform-control-lg) * var(--density-scale));
+  --size-touch-min: max(var(--density-touch-min), var(--platform-touch-min));
+  --platform-radius-scale: 0.55;
+  --platform-control-sm: 22px;
+  --platform-control-md: 28px;
+  --platform-control-lg: 36px;
+  --platform-touch-min: 24px;
+  --font-family-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+}
+
+[data-glass-frost="off"],
+[data-glass-frost="off"] [data-theme],
+[data-glass-frost="off"] [data-material],
+[data-glass-frost="off"] [data-density],
+[data-glass-frost="off"] [data-platform] {
+  --blur-glass: 0px;
+  --blur-glass-strong: 0px;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  [data-theme],
+  [data-material],
+  [data-density],
+  [data-platform] {
+    --surface-glass-base: var(--surface-raised-1);
+    --surface-glass-strong: var(--surface-overlay);
+    --blur-glass: 0px;
+    --blur-glass-strong: 0px;
+    --glass-saturation: 100%;
+  }
+}
+
+[data-transparency="reduced"],
+[data-transparency="reduced"] [data-theme],
+[data-transparency="reduced"] [data-material],
+[data-transparency="reduced"] [data-density],
+[data-transparency="reduced"] [data-platform] {
+  --surface-glass-base: var(--surface-raised-1);
+  --surface-glass-strong: var(--surface-overlay);
+  --blur-glass: 0px;
+  --blur-glass-strong: 0px;
+  --glass-saturation: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root,
+  [data-theme],
+  [data-material],
+  [data-density],
+  [data-platform] {
+    --motion-duration-fast: 0ms;
+    --motion-duration-base: 0ms;
+    --motion-duration-slow: 0ms;
+    --motion-duration-slower: 0ms;
+    --motion-duration-spring: 0ms;
+    --motion-easing-standard: linear;
+    --motion-easing-emphasized: linear;
+    --motion-easing-decelerated: linear;
+    --motion-easing-accelerated: linear;
+    --motion-easing-spring: linear;
+  }
+}
+
+/* Crystal Neuo base layer — applies tokens to document defaults.
+   Import AFTER tokens.css. Framework-agnostic, no component classes here
+   except the two public utilities at the end. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  color-scheme: light;
+}
+:where([data-theme="dark"], [data-theme="high-contrast"]) {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  background: var(--surface-app);
+  color: var(--content-primary);
+  /* The platform's interface face: the material's text face on the web, the
+     system face on iOS, Android, Windows, and macOS. */
+  font-family: var(--font-family-ui);
+  font-size: var(--type-body-base);
+  line-height: var(--leading-normal);
+  font-weight: var(--weight-regular);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  transition:
+    background-color var(--motion-duration-base) var(--motion-easing-standard),
+    color var(--motion-duration-base) var(--motion-easing-standard);
+}
+
+/* A nested axis attribute recomputes the tokens below it, but inherited
+   properties were already computed from the page's tokens at <body>.
+   Re-resolve them where a subtree changes theme, material, or platform, so
+   inherited text takes the subtree's ink and UI face. A nested theme also
+   paints its own app surface, or dark text could land on a light page.
+   Zero specificity: any component rule still wins. */
+:where(body [data-theme], body [data-material], body [data-platform]) {
+  color: var(--content-primary);
+  font-family: var(--font-family-ui);
+}
+:where(body [data-theme]) {
+  background-color: var(--surface-app);
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6 {
+  margin: 0 0 var(--space-3);
+  font-family: var(--font-family-display);
+  line-height: var(--leading-tight);
+  font-weight: var(--weight-bold);
+  letter-spacing: var(--tracking-tight);
+  color: var(--content-primary);
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: var(--type-h1);
+}
+h2 {
+  font-size: var(--type-h2);
+}
+h3 {
+  font-size: var(--type-h3);
+}
+h4 {
+  font-size: var(--type-h4);
+}
+h5 {
+  font-size: var(--type-h5);
+}
+h6 {
+  font-size: var(--type-h6);
+}
+
+p {
+  margin: 0 0 var(--space-4);
+  text-wrap: pretty;
+}
+
+/* Underlined by default: the link color alone is under 3:1 against body text,
+   so color cannot be the only cue (WCAG 1.4.1). Navigation components opt out
+   because their position already identifies them as links. */
+a {
+  color: var(--accent-primary-subtle);
+  text-decoration: underline;
+  text-decoration-thickness: from-font;
+  text-underline-offset: 0.2em;
+}
+@media (hover: hover) {
+  a:hover {
+    text-decoration-thickness: 2px;
+  }
+}
+
+/* One focus indicator everywhere: the accent ring (verified 3:1 against the
+   page), sized and offset by the platform. */
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: var(--focus-ring-offset);
+}
+
+code,
+kbd,
+pre {
+  font-family: var(--font-family-mono);
+  font-size: 0.9em;
+}
+
+/* Inline code only: code inside a <pre> belongs to the block's surface. */
+:where(:not(pre) > code) {
+  background: var(--surface-raised);
+  padding: 0.1em 0.35em;
+  border-radius: var(--radius-xs);
+}
+
+pre {
+  background: var(--surface-raised);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  overflow-x: auto;
+  border: var(--border-width-hairline) solid var(--border-subtle);
+}
+
+::selection {
+  background: var(--accent-primary-soft);
+  color: var(--content-primary);
+}
+
+/* Hidden visually, still read by assistive technology (live regions, labels). */
+.cn-visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Figures: the material's numeric face with aligned digits. */
+.cn-num {
+  font-family: var(--font-family-numeric);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--weight-semibold);
+}
+
+/* Micro-label: uppercase and tracked in materials that use that voice. */
+.cn-label {
+  font-size: var(--type-caption);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-wide);
+  text-transform: var(--type-label-transform);
+  color: var(--content-secondary);
+}

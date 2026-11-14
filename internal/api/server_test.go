@@ -151,6 +151,22 @@ func TestPrunedBlockReturnsAvailableRange(t *testing.T) {
 	}
 }
 
+func TestEmptyBlockSerializesTransactionsAsArray(t *testing.T) {
+	n, _ := newTestNode(t, 0)
+	if _, err := n.ProduceBlock(uint64(time.Now().Unix())); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	New(n, Config{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/blocks", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	// The schema says array; null breaks any client that reads .length.
+	if strings.Contains(rec.Body.String(), `"tx_hashes":null`) {
+		t.Fatalf("empty block has null tx_hashes: %s", rec.Body)
+	}
+}
+
 func TestUnknownEnvelopeFieldReturnsInvalidSchema(t *testing.T) {
 	n, signer := newTestNode(t, 0)
 	tx := protocol.Tx{

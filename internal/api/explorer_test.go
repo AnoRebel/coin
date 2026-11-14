@@ -28,7 +28,11 @@ func TestExplorerServesReadOnlyPage(t *testing.T) {
 		t.Fatalf("cache control = %q", got)
 	}
 	body := w.Body.String()
-	for _, want := range []string{"ARNE explorer", "/v1/blocks?limit=20", "/v1/transactions/", "/v1/accounts/"} {
+	for _, want := range []string{
+		"ARNE explorer", "/v1/blocks?limit=20", "/v1/transactions/", "/v1/accounts/",
+		`<link rel="stylesheet" href="/explorer/theme.css">`,
+		`data-material="signal"`, `data-theme="dark"`, `data-density="comfortable"`,
+	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("explorer is missing %q", want)
 		}
@@ -55,6 +59,26 @@ func TestExplorerServesReadOnlyPage(t *testing.T) {
 	sort.Strings(missing)
 	if len(missing) > 0 {
 		t.Fatalf("explorer calls unregistered endpoints: %v", missing)
+	}
+}
+
+func TestExplorerThemeStylesheet(t *testing.T) {
+	n, _ := newTestNode(t, 0)
+	e := New(n, Config{})
+	w := httptest.NewRecorder()
+	e.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/explorer/theme.css", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/css") {
+		t.Fatalf("content type = %q", ct)
+	}
+	// The vendored crystal-neuo sheet must carry the semantic tokens and the
+	// material axis, or the page falls back to unstyled defaults.
+	for _, want := range []string{"--surface-app:", "--content-primary:", `[data-material="signal"]`, `[data-theme="dark"]`} {
+		if !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("theme.css is missing %q", want)
+		}
 	}
 }
 

@@ -328,8 +328,8 @@ make room. This is distinct from the persistent payable-once intent guard.
 ## Read-only explorer
 
 Every node serves a small explorer at `/explorer` (and redirects `/` to it).
-It is one HTML document with inline CSS and JavaScript, no build step and no
-external requests, so it works on an air-gapped node:
+It is one HTML document plus one same-origin stylesheet, with no build step and
+no external requests, so it works on an air-gapped node:
 
 - latest blocks, with transaction count and proposer
 - a block, with each transaction's result, fee, and events
@@ -339,12 +339,22 @@ external requests, so it works on an air-gapped node:
 - a search box that accepts a block height, 64-character transaction hash,
   account address, or asset id
 
+Styling comes from the crystal-neuo v4 design system, vendored as
+`internal/api/explorer/theme.css` and served at `/explorer/theme.css`. The page
+sets `data-material`, `data-theme`, and `data-density` on `<html>`; the
+`appearance` control in the header switches between the six materials
+(refraction, tactile, signal, folio, bloom, hybrid), three themes (light, dark,
+high contrast), and three densities. Choices persist in `localStorage` under
+`arne-explorer-<axis>`. Defaults are signal, dark, comfortable, web. Fonts are
+the system stack the tokens declare, so nothing is fetched from a font CDN.
+
 The page calls the same public `/v1` endpoints as any other client, so it shows
 exactly what an unauthenticated read can see: no keys, no writes. When the node
 requires API keys, the page's own reads fail with `401` and it reports that in
 the status line; open it through the same authenticated proxy you use for the
-API, or leave reads public as designed. `GET /explorer` is excluded from the
-OpenAPI document because it is HTML, not a JSON endpoint.
+API, or leave reads public as designed. `/explorer` and `/explorer/theme.css`
+are excluded from the OpenAPI document because they are HTML and CSS, not JSON
+endpoints.
 
 ## Docker Compose
 
