@@ -11,6 +11,11 @@ Protocol `arne/1`, API `v1`, transaction version `1`.
 - Errors: `{"error": {"code": "...", "message": "..."}}`
 - Auth: `Authorization: Bearer <key or JWT>` on protected operations; reads are public
 
+Every node also serves a read-only HTML explorer at `/explorer` (and `/`
+redirects to it). It is not part of this document: it calls the same public
+`/v1` endpoints and cannot write anything. See
+[operator-guide.md](operator-guide.md#read-only-explorer).
+
 ## Authentication
 
 Reads are public. These operations require a credential when the node has one

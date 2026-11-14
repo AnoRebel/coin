@@ -93,6 +93,10 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 		}
 	})
 
+	e.GET("/explorer", s.explorer)
+	e.GET("/", func(c *echo.Context) error {
+		return c.Redirect(http.StatusFound, "/explorer")
+	})
 	e.GET("/v1/openapi.json", s.openapi)
 	if cfg.Metrics != nil {
 		e.GET("/metrics", echo.WrapHandler(cfg.Metrics.Handler()))

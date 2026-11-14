@@ -40,8 +40,19 @@ def test_rollback_to_zero_and_reopen_remigrates(tmp_path) -> None:
     store.migrate(0)
     assert store.schema_version() == 0
     store.migrate(0)  # second rollback is a no-op
+    store.close()
     opened = _store(tmp_path)
     assert opened.schema_version() == node.SCHEMA_VERSION
+
+
+def test_second_process_cannot_share_the_data_dir(tmp_path) -> None:
+    store = _store(tmp_path)
+    with pytest.raises(ledger.InvariantError):
+        _store(tmp_path)
+    store.close()
+    reopened = _store(tmp_path)
+    assert reopened.schema_version() == node.SCHEMA_VERSION
+    reopened.close()
 
 
 def test_newer_schema_is_refused(tmp_path) -> None:

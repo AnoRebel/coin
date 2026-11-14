@@ -1,0 +1,69 @@
+package api
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// TestExplorerServesReadOnlyPage checks the explorer is served as HTML and
+// that it only calls endpoints this server actually registers, so the page
+// cannot rot into a list of 404s.
+func TestExplorerServesReadOnlyPage(t *testing.T) {
+	n, _ := newTestNode(t, 0)
+	e := New(n, Config{})
+
+	w := httptest.NewRecorder()
+	e.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/explorer", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("content type = %q", ct)
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("cache control = %q", got)
+	}
+	body := w.Body.String()
+	for _, want := range []string{"ARNE explorer", "/v1/blocks?limit=20", "/v1/transactions/", "/v1/accounts/"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("explorer is missing %q", want)
+		}
+	}
+
+	referenced := map[string]bool{}
+	for _, match := range regexp.MustCompile(`"/v1/[a-z]+`).FindAllString(body, -1) {
+		referenced[strings.Trim(match, `"`)] = true
+	}
+	registered := map[string]bool{}
+	for _, route := range e.Router().Routes() {
+		path := route.Path
+		if index := strings.Index(path, ":"); index >= 0 {
+			path = path[:index]
+		}
+		registered[strings.TrimSuffix(path, "/")] = true
+	}
+	var missing []string
+	for path := range referenced {
+		if !registered[path] {
+			missing = append(missing, path)
+		}
+	}
+	sort.Strings(missing)
+	if len(missing) > 0 {
+		t.Fatalf("explorer calls unregistered endpoints: %v", missing)
+	}
+}
+
+func TestRootRedirectsToExplorer(t *testing.T) {
+	n, _ := newTestNode(t, 0)
+	e := New(n, Config{})
+	w := httptest.NewRecorder()
+	e.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "/explorer" {
+		t.Fatalf("status = %d location = %q", w.Code, w.Header().Get("Location"))
+	}
+}

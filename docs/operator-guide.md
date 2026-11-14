@@ -325,6 +325,27 @@ retain their own signed bytes and receipts. `503 IDEMPOTENCY_FULL` means the
 cache has no free/expired slot; it does not discard another live request to
 make room. This is distinct from the persistent payable-once intent guard.
 
+## Read-only explorer
+
+Every node serves a small explorer at `/explorer` (and redirects `/` to it).
+It is one HTML document with inline CSS and JavaScript, no build step and no
+external requests, so it works on an air-gapped node:
+
+- latest blocks, with transaction count and proposer
+- a block, with each transaction's result, fee, and events
+- a transaction receipt, including `transfer` and other receipt events
+- an account's nonce, auth, and balances
+- the asset list and one asset's supply, burned amount, and issuer
+- a search box that accepts a block height, 64-character transaction hash,
+  account address, or asset id
+
+The page calls the same public `/v1` endpoints as any other client, so it shows
+exactly what an unauthenticated read can see: no keys, no writes. When the node
+requires API keys, the page's own reads fail with `401` and it reports that in
+the status line; open it through the same authenticated proxy you use for the
+API, or leave reads public as designed. `GET /explorer` is excluded from the
+OpenAPI document because it is HTML, not a JSON endpoint.
+
 ## Docker Compose
 
 ```sh

@@ -7,6 +7,7 @@ transactions (verified by tests/test_vectors.py).
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -126,6 +127,9 @@ class MemoryStore:
 class FileStore:
     """Atomic file-backed store for single-node deployments.
 
+    The directory is locked exclusively for the life of the store, so two
+    processes cannot interleave writes and silently fork the chain.
+
     shortcut: one JSON file per block and one state snapshot file instead of an
     embedded KV engine; upgrade to RocksDB or Postgres when block volume or
     concurrent writers matter.
@@ -134,9 +138,26 @@ class FileStore:
     def __init__(self, directory: str | Path, *, auto_migrate: bool = True) -> None:
         self.root = Path(directory)
         (self.root / "blocks").mkdir(parents=True, exist_ok=True)
-        # Refuse a store written by a newer binary before reading it.
-        if auto_migrate:
-            self.migrate()
+        self._lock_fd: int | None = self._lock()
+        try:
+            # Refuse a store written by a newer binary before reading it.
+            if auto_migrate:
+                self.migrate()
+        except BaseException:
+            self.close()
+            raise
+
+    def _lock(self) -> int:
+        """Take an exclusive, non-blocking lock on the data directory."""
+        fd = os.open(self.root / "LOCK", os.O_CREAT | os.O_RDWR | os.O_CLOEXEC, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            os.close(fd)
+            raise ledger.InvariantError(
+                f"storage: {self.root} is in use by another process"
+            ) from exc
+        return fd
 
     def schema_version(self) -> int:
         return read_schema_version(self.root)
@@ -173,6 +194,12 @@ class FileStore:
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp, path)
+        # The rename itself must reach disk, or a crash can lose the new file.
+        dir_fd = os.open(path.parent, os.O_RDONLY | os.O_CLOEXEC)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
 
     def save_block(self, block: ledger.Block) -> None:
         record = {
@@ -226,7 +253,9 @@ class FileStore:
         return {k: bytes.fromhex(v) for k, v in record["state"].items()}, record["height"]
 
     def close(self) -> None:
-        return None
+        if self._lock_fd is not None:
+            os.close(self._lock_fd)
+            self._lock_fd = None
 
 
 class Node:

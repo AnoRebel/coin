@@ -87,7 +87,7 @@ Point the SDKs and CLI at that address for local work.
 | `internal/profile` | Network profiles: identity, genesis pin, seed peers, release channel |
 | `internal/timesync` | SNTP clock-skew measurement and the validator signing gate |
 | `internal/statesync` | Snapshot trust: digest, chained blocks, commit certificate, quorum |
-| `internal/api` | Echo REST `/v1`, JSON-RPC, SSE, auth, rate limit |
+| `internal/api` | Echo REST `/v1`, JSON-RPC, SSE, read-only explorer, auth, rate limit |
 | `python/arne` | Full parity node (same module split) |
 | `python/arne/rocksstore.py` | RocksDB store with the Go key schema and atomic commits |
 | `apps/docs` | Docus documentation site for `coin.anorebel.net` |
@@ -793,8 +793,12 @@ in-memory blocks and receipts. Archive mode is `KeepBlocks == 0`.
 The Python node uses `FileStore` (one checksummed snapshot file plus one JSON
 file per block). Its schema version lives in `schema.json`, with
 `SCHEMA_VERSION` and `_MIGRATIONS` mirroring the Go registry; opening a store
-auto-migrates. `shortcut:` a file store is not RocksDB; upgrade when block
-volume or concurrent writers matter.
+auto-migrates. Each write goes to a temporary file, is fsynced, renamed, and the
+directory is fsynced, so a crash leaves either the old or the new file. The data
+directory is locked with `flock` for the life of the store: a second process
+that opens it gets `storage: ... is in use by another process` instead of
+corrupting the chain. `shortcut:` a file store is not RocksDB; upgrade when
+block volume or concurrent writers matter.
 
 `internal/snapshot` exports the app store as gzipped JSON. `Create` reads the
 last block and state, optionally from a full base, and stamps a SHA-256 digest

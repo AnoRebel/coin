@@ -55,6 +55,10 @@ func liveRoutes(t *testing.T) []string {
 	e := New(nil, Config{})
 	var keys []string
 	for _, route := range e.Router().Routes() {
+		// The explorer and its root redirect are HTML, not JSON API routes.
+		if route.Path == "/" || route.Path == "/explorer" {
+			continue
+		}
 		path := route.Path
 		segments := strings.Split(path, "/")
 		for i, segment := range segments {
