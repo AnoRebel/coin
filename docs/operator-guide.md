@@ -387,6 +387,26 @@ the indexer catches up when it returns. Override the dev password with
 Named volumes hold the ledger and the database. The healthcheck calls
 `arned status`. Back up the volumes while the stack is stopped.
 
+## Infrastructure plan (OpenTofu)
+
+`deploy/tofu` is a provider-agnostic plan for validators, addressing, and
+firewall rules. It creates nothing and needs no credentials:
+
+```sh
+cd deploy/tofu
+tofu init -backend=false
+tofu validate
+tofu test
+tofu plan
+```
+
+The plan outputs `inventory` (nodes, services, network block) and
+`firewall_rules`. Defaults keep the API private, publish only peer gossip
+(26656), and restrict SSH, RPC, metrics, Postgres, and Valkey to private
+sources. Set `expose_api = true` to publish REST/JSON-RPC and `node_count` for
+more validators. A provider layer maps the inventory to real instances; see
+`deploy/tofu/README.md` for the layout and an example.
+
 ## Time synchronization
 
 BFT consensus depends on clocks that agree closely enough to order timeouts and

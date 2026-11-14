@@ -25,6 +25,11 @@ coverage.out
 .ruff_cache/
 crypto/core/target/
 
+# OpenTofu
+deploy/tofu/.terraform/
+*.tfstate
+*.tfstate.*
+
 # AI
 .claude/
 .opencode/
