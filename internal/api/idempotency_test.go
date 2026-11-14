@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -43,7 +44,7 @@ func TestKeyedSubmitConcurrencyAndScope(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, _, err := s.submitWithKey(raw, "invoice", "Bearer one"); err != nil {
+			if _, _, err := s.submitWithKey(context.Background(), raw, "invoice", "Bearer one"); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -52,7 +53,7 @@ func TestKeyedSubmitConcurrencyAndScope(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatalf("concurrent retry submitted %d times", calls.Load())
 	}
-	if _, replay, err := s.submitWithKey(raw, "invoice", "Bearer two"); err != nil || replay {
+	if _, replay, err := s.submitWithKey(context.Background(), raw, "invoice", "Bearer two"); err != nil || replay {
 		t.Fatalf("credentials shared cache: replay=%v err=%v", replay, err)
 	}
 	other, _, err := protocol.NewKeyPair(testNetwork)
@@ -60,7 +61,7 @@ func TestKeyedSubmitConcurrencyAndScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A separate signer with the same key has no cached result from the funder.
-	if _, replay, err := s.submitWithKey(keyedTx(t, other, 0), "invoice", "Bearer one"); err == nil || replay {
+	if _, replay, err := s.submitWithKey(context.Background(), keyedTx(t, other, 0), "invoice", "Bearer one"); err == nil || replay {
 		t.Fatalf("signers shared cache: replay=%v err=%v", replay, err)
 	}
 	if calls.Load() != 2 {
@@ -73,25 +74,25 @@ func TestKeyedSubmitExpiryCapacityAndFailure(t *testing.T) {
 	s := &Server{node: n}
 	raw := keyedTx(t, signer, 0)
 	n.SetBroadcast(func([]byte) error { return errors.New("unavailable") })
-	if _, _, err := s.submitWithKey(raw, "invoice", ""); err == nil {
+	if _, _, err := s.submitWithKey(context.Background(), raw, "invoice", ""); err == nil {
 		t.Fatal("failed broadcast accepted")
 	}
 	n.SetBroadcast(func([]byte) error { return nil })
-	if _, replay, err := s.submitWithKey(raw, "invoice", ""); err != nil || replay {
+	if _, replay, err := s.submitWithKey(context.Background(), raw, "invoice", ""); err != nil || replay {
 		t.Fatalf("failure reserved key: replay=%v err=%v", replay, err)
 	}
 	for scope, entry := range s.submissions.entries {
 		entry.expires = time.Now().Add(-time.Second)
 		s.submissions.entries[scope] = entry
 	}
-	if _, replay, err := s.submitWithKey(keyedTx(t, signer, 1), "invoice", ""); err != nil || replay {
+	if _, replay, err := s.submitWithKey(context.Background(), keyedTx(t, signer, 1), "invoice", ""); err != nil || replay {
 		t.Fatalf("expired key not reusable: replay=%v err=%v", replay, err)
 	}
 	for i := len(s.submissions.entries); i < idempotencyLimit; i++ {
 		scope := sha256.Sum256([]byte(fmt.Sprint(i)))
 		s.submissions.entries[scope] = submission{expires: time.Now().Add(time.Hour)}
 	}
-	_, _, err := s.submitWithKey(raw, "new", "")
+	_, _, err := s.submitWithKey(context.Background(), raw, "new", "")
 	var ae *apiError
 	if !errors.As(err, &ae) || ae.status != http.StatusServiceUnavailable || ae.code != "IDEMPOTENCY_FULL" {
 		t.Fatalf("full cache = %v", err)
@@ -101,7 +102,7 @@ func TestKeyedSubmitExpiryCapacityAndFailure(t *testing.T) {
 		s.submissions.entries[scope] = entry
 		break
 	}
-	if _, _, err := s.submitWithKey(raw, "new", ""); err != nil {
+	if _, _, err := s.submitWithKey(context.Background(), raw, "new", ""); err != nil {
 		t.Fatalf("expired capacity not reclaimed: %v", err)
 	}
 }
@@ -110,7 +111,7 @@ func TestKeyedMempoolConflictDoesNotReserveKey(t *testing.T) {
 	n, signer := newTestNode(t, 0)
 	s := &Server{node: n}
 	first := keyedTx(t, signer, 0)
-	if _, _, err := s.submitWithKey(first, "first", ""); err != nil {
+	if _, _, err := s.submitWithKey(context.Background(), first, "first", ""); err != nil {
 		t.Fatal(err)
 	}
 	m, _ := protocol.DecodeMap(first)
@@ -121,7 +122,7 @@ func TestKeyedMempoolConflictDoesNotReserveKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	second, _ := protocol.Encode(tx.ToCBOR())
-	if _, _, err := s.submitWithKey(second, "second", ""); err == nil {
+	if _, _, err := s.submitWithKey(context.Background(), second, "second", ""); err == nil {
 		t.Fatal("transaction dropped from mempool was reported accepted")
 	}
 	if _, err := n.ProduceBlock(uint64(time.Now().Unix()) + 1); err != nil {
@@ -133,7 +134,7 @@ func TestKeyedMempoolConflictDoesNotReserveKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	corrected, _ := protocol.Encode(tx.ToCBOR())
-	if _, replay, err := s.submitWithKey(corrected, "second", ""); err != nil || replay {
+	if _, replay, err := s.submitWithKey(context.Background(), corrected, "second", ""); err != nil || replay {
 		t.Fatalf("rejected submission reserved key: replay=%v err=%v", replay, err)
 	}
 }

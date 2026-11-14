@@ -58,7 +58,9 @@ The Python node tracks the same three identifiers and is checked against Go by
 the differential test suite: canonical CBOR, transaction hashes, state roots,
 receipts, and fees must agree. The Python app is not a consensus participant;
 it does not ship CometBFT or P2P, so a protocol bump that changes peer
-handshakes affects Go nodes only.
+handshakes affects Go nodes only. Deployment-only features also differ: the Go
+node's `--valkey-url` shared idempotency cache has no Python equivalent, so the
+Python app keeps idempotency in process memory.
 
 Python requires 3.14. Release wheels and sdists are built with
 `SOURCE_DATE_EPOCH=0`, and a release tag must equal the `pyproject.toml`

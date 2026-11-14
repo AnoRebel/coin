@@ -70,6 +70,7 @@ Point the SDKs and CLI at that address for local work.
 | `crypto/core` | Rust crypto core and its C ABI |
 | `internal/snapshot` | Full/incremental app-store snapshots with digests and restore |
 | `internal/indexer` | Optional Postgres read model with reorg-safe, idempotent writes |
+| `internal/idem` | Optional Valkey/Redis idempotency store shared by API instances |
 | `internal/staking` | Validator lifecycle, stake, delegation, and epoch-boundary set changes |
 | `internal/slashing` | Equivocation verification, downtime penalties, reporter/burn/treasury splits |
 | `internal/lightclient` | Commit certificates, validator-set proofs, and state inclusion |
@@ -123,8 +124,10 @@ REST idempotency is an API concern, separate from consensus. Only accepted
 transaction submissions are cached, using unwrapped signed bytes and a scope
 derived from credential/network/signer/key. A lock serializes cache lookup
 and admission. Entries expire after 24 hours; capacity is bounded and never
-silently evicts a live key. This cache is neither durable nor shared between
-API processes. On-chain intent state remains the permanent payable-once guard.
+silently evicts a live key. The cache is process-local by default; with
+`--valkey-url`, `internal/idem` keeps claims and outcomes in Valkey so
+instances share one view, and an unreachable cache fails closed. On-chain
+intent state remains the permanent payable-once guard.
 
 Refunds add two state-key families: `transfer/<tx-hash>` indexes every direct
 `transfer` and `transfer_from`, and `refunded/<original-hash>` accumulates

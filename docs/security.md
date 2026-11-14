@@ -81,7 +81,8 @@ a component requires a threat-model update in the same change.
 | `internal/lightclient` | Forged certificates, long-range attacks, outdated sets | BLS certificate above two-thirds trusted power, next-set height linkage, SMT validator set | Library only; no live proof service |
 | `internal/admission` | Unauthorized validators, consortium capture | Public admission always allowed; consortium approval threshold; feeds `staking.SetAdmission` | Library only; static genesis set |
 | `internal/statesync` | Forged snapshots, truncated state | Chunk verification, state root and ordering checks, digest | Verify-only; no serving path |
-| `internal/api` | Authz bypass, CORS abuse, brute force, body exhaustion, replay | Scopes, OIDC RS256, admin mTLS, secure-default validation, per-credential rate limits, 2 MiB cap, idempotency, templated metric labels | Reads are public by design; some caches are process-local |
+| `internal/api` | Authz bypass, CORS abuse, brute force, body exhaustion, replay | Scopes, OIDC RS256, admin mTLS, secure-default validation, per-credential rate limits, 2 MiB cap, idempotency, templated metric labels | Reads are public by design; idempotency caches are in-process unless a shared Valkey cache is configured |
+| `internal/idem` | Cross-instance replay, cache outage, key collision | Valkey `SET NX PX` claims, 24-hour outcomes, credential-scoped keys, fail-closed on an unreachable cache | Not durable; ledger nonces and intents still prevent duplicate execution |
 | `internal/workspace` | Privilege escalation, membership tampering | Roles, owner-only membership changes, atomic saves, audit records | Audit file is process-written; no external append-only store |
 | `internal/audit` | Tampering, reordering, truncation | Hash chain over sequence, predecessor, time, actor, action, target, result, and detail; `Open` verifies | Unsigned; truncation is detectable only against a published head |
 | `internal/compliance` | Sanctions evasion, policy bypass, privacy leakage, over-retention | Fail-closed provider errors, holds instead of freezes, jurisdiction versions by height, scoped disclosure, retention classes and legal holds | Libraries only; no policy wiring into settlement |
@@ -147,8 +148,9 @@ a component requires a threat-model update in the same change.
   recipient, asset, and amount must match the stored intent. The ledger repeats
   those checks atomically.
 - Transaction-submit idempotency hashes the exact signed bytes and scopes the
-  key by credential, network, and signer. The cache is process-local with
-  24-hour retention; reconcile after restart or expiry before re-signing.
+  key by credential, network, and signer. Retention is 24 hours. The cache is
+  process-local unless `--valkey-url` shares it; a shared cache that cannot
+  answer fails closed. Reconcile after restart or expiry before re-signing.
 - Webhook deliveries are signed with Ed25519 over the timestamp and body.
   Receivers must verify `X-Arne-Signature`, reject timestamps outside five
   minutes, and deduplicate `X-Arne-Delivery`.

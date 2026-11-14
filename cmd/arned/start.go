@@ -60,6 +60,7 @@ func startCmd() *cobra.Command {
 		webhookURLs      []string
 		webhookKey       string
 		indexerURL       string
+		valkeyURL        string
 		p2pAllowlist     []string
 		p2pAdvertise     string
 		p2pOutboundOnly  bool
@@ -300,10 +301,17 @@ func startCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			shared, err := openShared(valkeyURL)
+			if err != nil {
+				return err
+			}
+			if shared != nil {
+				defer shared.Close()
+			}
 			apiCfg := api.Config{
 				Devnet: devnet, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
-				PProf: pprof, Log: appLog, Messages: messages, Tracing: tracer,
+				PProf: pprof, Log: appLog, Messages: messages, Tracing: tracer, Shared: shared,
 			}
 			enabled, err := telemetryEnabled(class, metricsMode)
 			if err != nil {
@@ -377,6 +385,7 @@ func startCmd() *cobra.Command {
 	cmd.Flags().StringArrayVar(&webhookURLs, "webhook", nil, "webhook endpoint URL (repeatable)")
 	cmd.Flags().StringVar(&webhookKey, "webhook-key", "", "hex Ed25519 seed for signing webhooks")
 	cmd.Flags().StringVar(&indexerURL, "indexer-url", "", "Postgres URL for the optional read-model indexer")
+	cmd.Flags().StringVar(&valkeyURL, "valkey-url", "", "Valkey or Redis URL for shared idempotency across API instances")
 	cmd.Flags().StringVar(&workspacePath, "workspace", "", "workspace roles file (enables role enforcement)")
 	cmd.Flags().StringVar(&auditGrantsPath, "audit-grants", "", "auditor grants file (requires --workspace)")
 	cmd.Flags().BoolVar(&pprof, "pprof", false, "Expose /debug/pprof behind the admin scope")

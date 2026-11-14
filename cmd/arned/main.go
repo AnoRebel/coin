@@ -142,6 +142,7 @@ func devnetCmd() *cobra.Command {
 		webhookURLs     []string
 		webhookKey      string
 		indexerURL      string
+		valkeyURL       string
 		workspacePath   string
 		auditGrantsPath string
 		logLevel        string
@@ -239,10 +240,17 @@ func devnetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			shared, err := openShared(valkeyURL)
+			if err != nil {
+				return err
+			}
+			if shared != nil {
+				defer shared.Close()
+			}
 			apiCfg := api.Config{
 				Devnet: true, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
-				Messages: messages, Log: logger,
+				Messages: messages, Log: logger, Shared: shared,
 				Metrics: metrics.New(metrics.Options{
 					Height:         func() uint64 { return n.Status().Height },
 					LastBlockTime:  func() uint64 { return n.Status().Time },
@@ -302,6 +310,7 @@ func devnetCmd() *cobra.Command {
 	cmd.Flags().StringArrayVar(&webhookURLs, "webhook", nil, "webhook endpoint URL (repeatable)")
 	cmd.Flags().StringVar(&webhookKey, "webhook-key", "", "hex Ed25519 seed for signing webhooks")
 	cmd.Flags().StringVar(&indexerURL, "indexer-url", "", "Postgres URL for the optional read-model indexer")
+	cmd.Flags().StringVar(&valkeyURL, "valkey-url", "", "Valkey or Redis URL for shared idempotency across API instances")
 	cmd.Flags().StringVar(&workspacePath, "workspace", "", "workspace roles file (enables role enforcement)")
 	cmd.Flags().StringVar(&auditGrantsPath, "audit-grants", "", "auditor grants file (requires --workspace)")
 	cmd.Flags().StringVar(&logLevel, "log-level", "info", "Structured log level: debug, info, warn, or error")

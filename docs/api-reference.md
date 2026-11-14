@@ -471,6 +471,10 @@ only safe if the JSON-RPC method is itself idempotent.
   retries. Expired keys are reusable.
 - The cache holds at most 10,000 entries. If all are unexpired, a new key
   returns `503 IDEMPOTENCY_FULL` rather than evicting another client's record.
+- The cache is per process unless the node runs with `--valkey-url`; then all
+  instances share one view and a claim still running elsewhere returns `409`.
+  With a shared cache that cannot answer, keyed writes fail closed with
+  `503 IDEMPOTENCY_UNAVAILABLE` instead of risking a repeated write.
 
 Transaction submission has one extra rule: a retry after finalization returns
 `200 {"hash","status":"finalized","receipt":{…}}` with the original receipt
@@ -478,11 +482,13 @@ while the node retains it, instead of the cached `202`. Raw CBOR and a JSON
 wrapper containing the same bytes refer to the same request, and a transaction
 key is scoped by credential, network, and signer.
 
-The cache is process-local and is lost on restart; use one API instance for a
-retry sequence. It is not a durable job queue and does not guarantee that an
-accepted transaction will finalize. Intent state and account nonces still
-prevent duplicate execution after cache loss. Receipt lookup follows the
-node's pruning policy; retain accounting receipts in your integration.
+The cache is process-local and is lost on restart unless the node runs with
+`--valkey-url`, which shares keys between API instances; use one instance per
+retry sequence only when no shared cache is configured. It is not a durable job
+queue and does not guarantee that an accepted transaction will finalize.
+Intent state and account nonces still prevent duplicate execution after cache
+loss. Receipt lookup follows the node's pruning policy; retain accounting
+receipts in your integration.
 
 ## Transaction envelope
 
@@ -678,8 +684,9 @@ Branch on `code`.
 | `EXPIRED` | Past `expires_at` | 400 |
 | `BAD_NONCE` | Nonce is not exactly the account nonce | 400 |
 | `MEMPOOL_CONFLICT` | In-process mempool already has an equal/higher-priority transaction at this signer/nonce | 409 |
-| `IDEMPOTENCY_CONFLICT` | Key reused with different signed bytes in the same scope | 409 |
+| `IDEMPOTENCY_CONFLICT` | Key reused with different signed bytes in the same scope, or its first request is still running | 409 |
 | `IDEMPOTENCY_FULL` | No free or expired idempotency cache slot | 503 |
+| `IDEMPOTENCY_UNAVAILABLE` | Shared idempotency cache (Valkey/Redis) cannot answer; admission fails closed | 503 |
 | `FEE_TOO_LOW` | Required fee above `max_fee` | 400 |
 | `NO_FEE_ROUTE` | No route or empty `fee_swap` pool for the fee asset | 400 |
 | `INSUFFICIENT_FUNDS` | Balance too low, including pool underfunding | 400 |

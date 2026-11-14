@@ -90,10 +90,13 @@ the authorization credential, network, and signer; reuse the same credential
 on retries. Different signed bytes return `409 IDEMPOTENCY_CONFLICT`, so do
 not re-sign or advance the nonce merely because a response was lost.
 
-Retention is 24 hours from acceptance, with a 10,000-entry process-local cache.
-Restart loses the cache. Capacity exhaustion returns `503 IDEMPOTENCY_FULL`
-without evicting a live key. Use one API instance per retry sequence and retain
-your own transaction/receipt records. Failed admission does not reserve a key.
+Retention is 24 hours from acceptance, with a 10,000-entry cache. Without
+`--valkey-url` the cache is process-local and a restart loses it. With a shared
+Valkey/Redis, every API instance sees the same keys and a claim still running
+returns `409 IDEMPOTENCY_CONFLICT`; an unreachable cache fails closed with
+`503 IDEMPOTENCY_UNAVAILABLE`. Capacity exhaustion returns
+`503 IDEMPOTENCY_FULL` without evicting a live key. Retain your own
+transaction/receipt records. Failed admission does not reserve a key.
 
 Without a key, a pending transaction's identical hash is deduplicated, but
 resubmission after confirmation normally fails its nonce check. After restart

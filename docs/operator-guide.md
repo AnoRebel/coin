@@ -318,12 +318,26 @@ curl -X POST -H "Authorization: Bearer key-alice" \
 Example proxy contract: forward `Authorization`, set `X-Forwarded-For` only from
 trusted proxies, and do not cache `/v1/events`.
 
-Transaction-submit idempotency retains up to 10,000 accepted requests for
-24 hours in API-process memory. Restart clears it, and separate API instances
-do not share it. Route a retry sequence to one instance, and have integrations
-retain their own signed bytes and receipts. `503 IDEMPOTENCY_FULL` means the
-cache has no free/expired slot; it does not discard another live request to
-make room. This is distinct from the persistent payable-once intent guard.
+Transaction-submit and membership-write idempotency retains up to 10,000
+entries for 24 hours. By default the cache lives in API-process memory: a
+restart clears it, and separate API instances do not share it. Route a retry
+sequence to one instance, or point every instance at one Valkey/Redis:
+
+```sh
+docker run --rm -p 6379:6379 valkey/valkey:8-alpine
+arned start --valkey-url valkey://127.0.0.1:6379 ...
+```
+
+`--valkey-url` accepts `valkey://`, `redis://`, and `rediss://` (TLS);
+userinfo supplies AUTH, and a numeric path selects the database
+(`redis://user:pass@cache:6379/2`). The shared cache fails closed: while
+Valkey is unreachable, requests that carry `Idempotency-Key` return
+`503 IDEMPOTENCY_UNAVAILABLE` rather than risk repeating a write. Reads and
+unkeyed writes are unaffected. A key whose first request is still running
+returns `409 IDEMPOTENCY_CONFLICT`; retry shortly. `503 IDEMPOTENCY_FULL` means
+the in-process cache has no free/expired slot; it does not discard another live
+request to make room. This is distinct from the persistent payable-once intent
+guard.
 
 ## Read-only explorer
 

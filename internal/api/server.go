@@ -23,6 +23,7 @@ import (
 
 	"github.com/anorebel/coin/internal/channel"
 	"github.com/anorebel/coin/internal/compliance/access"
+	"github.com/anorebel/coin/internal/idem"
 	"github.com/anorebel/coin/internal/ledger"
 	"github.com/anorebel/coin/internal/logging"
 	"github.com/anorebel/coin/internal/metrics"
@@ -48,6 +49,7 @@ type Config struct {
 	PProf          bool                // expose /debug/pprof behind the admin scope
 	Log            *logging.Logger     // structured request log; nil disables logging
 	Tracing        *telemetry.Provider // request spans; nil records in-process
+	Shared         *idem.Shared        // shared idempotency cache; nil keeps it in-process
 }
 
 // Server serves the node API.
@@ -58,6 +60,7 @@ type Server struct {
 	lim         *limiter
 	submissions submissions
 	writes      writeCache
+	shared      *idem.Shared
 }
 
 // New builds an Echo server.
@@ -68,7 +71,7 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	if cfg.Workspace != nil && cfg.AuditGrants == nil {
 		cfg.AuditGrants = access.New("")
 	}
-	s := &Server{node: n, cfg: cfg, auth: newAuthenticator(cfg)}
+	s := &Server{node: n, cfg: cfg, auth: newAuthenticator(cfg), shared: cfg.Shared}
 	if cfg.RateLimit > 0 {
 		s.lim = newLimiter(cfg.RateLimit, cfg.RateLimit*2)
 	}
@@ -934,7 +937,7 @@ func (s *Server) submitTx(c *echo.Context) error {
 	if len(keys) > 1 || (len(keys) == 1 && keys[0] == "") {
 		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "one non-empty Idempotency-Key required")
 	}
-	hash, replay, err := s.submitWithKey(raw, c.Request().Header.Get("Idempotency-Key"), c.Request().Header.Get("Authorization"))
+	hash, replay, err := s.submitWithKey(c.Request().Context(), raw, c.Request().Header.Get("Idempotency-Key"), c.Request().Header.Get("Authorization"))
 	if err != nil {
 		return mapLedgerError(err)
 	}
@@ -1049,6 +1052,10 @@ func mapLedgerError(err error) error {
 	var le *ledger.Error
 	if errors.As(err, &le) {
 		return &apiError{status: statusFor(le.Code), code: string(le.Code), msg: le.Message}
+	}
+	if errors.Is(err, idem.ErrUnavailable) {
+		return &apiError{status: http.StatusServiceUnavailable, code: "IDEMPOTENCY_UNAVAILABLE",
+			msg: "shared idempotency cache unavailable; retry later"}
 	}
 	if code, ok := protocolErrorCode(err); ok {
 		return &apiError{status: http.StatusBadRequest, code: code, msg: err.Error()}

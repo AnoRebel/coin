@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/anorebel/coin/internal/idem"
 	"github.com/anorebel/coin/internal/protocol"
 )
 
@@ -35,8 +37,8 @@ type submissions struct {
 }
 
 // submitWithKey serializes admission and caches only accepted transactions.
-// shortcut: this cache is process-local; persist it before multi-instance API deployment.
-func (s *Server) submitWithKey(raw []byte, key, principal string) (string, bool, error) {
+// The cache is process-local unless Config.Shared is set.
+func (s *Server) submitWithKey(ctx context.Context, raw []byte, key, principal string) (string, bool, error) {
 	if key == "" {
 		hash, err := s.node.SubmitTx(raw)
 		return hash, false, err
@@ -54,6 +56,9 @@ func (s *Server) submitWithKey(raw []byte, key, principal string) (string, bool,
 	}
 	scope := sha256.Sum256([]byte(strings.Join([]string{principal, tx.Network, tx.Signer, key}, "\x00")))
 	fingerprint := sha256.Sum256(raw)
+	if s.shared != nil {
+		return s.submitShared(ctx, raw, scope, fingerprint)
+	}
 	s.submissions.mu.Lock()
 	defer s.submissions.mu.Unlock()
 	now := time.Now()
@@ -87,6 +92,50 @@ func (s *Server) submitWithKey(raw []byte, key, principal string) (string, bool,
 	return hash, false, nil
 }
 
+// submitShared admits a transaction through the shared cache. A key that is
+// claimed but not yet committed belongs to a request in flight.
+func (s *Server) submitShared(ctx context.Context, raw []byte, scope, fingerprint [32]byte) (string, bool, error) {
+	previous, seen, err := s.shared.Claim(ctx, scope, fingerprint, idempotencyPending)
+	if err != nil {
+		return "", false, err
+	}
+	if seen {
+		if previous.Hash == "" {
+			return "", false, apiErr(http.StatusConflict, "IDEMPOTENCY_CONFLICT",
+				"a request with this key is in progress")
+		}
+		if previous.Fingerprint != fingerprint {
+			return "", false, apiErr(http.StatusConflict, "IDEMPOTENCY_CONFLICT",
+				"key already used for another signed transaction")
+		}
+		return previous.Hash, true, nil
+	}
+	hash, err := s.node.SubmitTx(raw)
+	if err != nil {
+		s.dropClaim(ctx, scope)
+		return "", false, err
+	}
+	record := idem.Record{Fingerprint: fingerprint, Hash: hash}
+	if err := s.shared.Commit(ctx, scope, record, idempotencyTTL); err != nil {
+		// The transaction is already admitted; a failed cache write only costs
+		// one repeated submit on retry.
+		s.warnShared("idempotency commit failed after admission", err)
+	}
+	return hash, false, nil
+}
+
+func (s *Server) dropClaim(ctx context.Context, scope [32]byte) {
+	if err := s.shared.Drop(ctx, scope); err != nil {
+		s.warnShared("idempotency claim release failed", err)
+	}
+}
+
+func (s *Server) warnShared(msg string, err error) {
+	if s.cfg.Log != nil {
+		s.cfg.Log.Warn(msg, "error", err)
+	}
+}
+
 // cachedWrite is the outcome of one successful write. A zero status marks an
 // in-flight request so a concurrent retry does not run the handler twice.
 type cachedWrite struct {
@@ -102,11 +151,52 @@ const idempotencyPending = time.Minute
 // writeCache stores successful non-transaction writes. Transaction submission
 // has its own cache because a replay reports the finalized receipt.
 //
-// shortcut: like submissions, this cache is process-local; persist it before
-// running multiple API instances behind one address.
+// shortcut: this cache is process-local; set Config.Shared to share keys
+// between API instances behind one address.
 type writeCache struct {
 	mu      sync.Mutex
 	entries map[[32]byte]cachedWrite
+}
+
+// reserveWrite, completeWrite, and releaseWrite dispatch to the shared cache
+// when one is configured. The shared cache fails closed: without an answer a
+// retry could repeat a write.
+func (s *Server) reserveWrite(ctx context.Context, scope, fingerprint [32]byte, now time.Time) (cachedWrite, bool, error) {
+	if s.shared == nil {
+		return s.writes.reserve(scope, fingerprint, now)
+	}
+	record, seen, err := s.shared.Claim(ctx, scope, fingerprint, idempotencyPending)
+	if err != nil {
+		return cachedWrite{}, false, err
+	}
+	return cachedWrite{
+		fingerprint: record.Fingerprint, status: record.Status,
+		header: record.Header, body: record.Body,
+	}, seen, nil
+}
+
+func (s *Server) completeWrite(ctx context.Context, scope [32]byte, entry cachedWrite, now time.Time) {
+	if s.shared == nil {
+		s.writes.complete(scope, entry, now)
+		return
+	}
+	record := idem.Record{
+		Fingerprint: entry.fingerprint, Status: entry.status,
+		Header: entry.header, Body: entry.body,
+	}
+	if err := s.shared.Commit(ctx, scope, record, idempotencyTTL); err != nil {
+		// The response is already written, so this only costs a repeated
+		// handler run if the caller retries.
+		s.warnShared("idempotency commit failed after response", err)
+	}
+}
+
+func (s *Server) releaseWrite(ctx context.Context, scope [32]byte) {
+	if s.shared == nil {
+		s.writes.release(scope)
+		return
+	}
+	s.dropClaim(ctx, scope)
 }
 
 // reserve claims a key. It returns an existing entry when the key was seen, and
@@ -203,9 +293,10 @@ func (s *Server) idempotent(next echo.HandlerFunc) echo.HandlerFunc {
 		fingerprint := sha256.Sum256([]byte(c.Request().Method + "\x00" + c.Request().URL.Path + "\x00" + string(body)))
 		scope := sha256.Sum256([]byte(rateKey(c) + "\x00" + key))
 		now := time.Now()
-		previous, seen, err := s.writes.reserve(scope, fingerprint, now)
+		ctx := c.Request().Context()
+		previous, seen, err := s.reserveWrite(ctx, scope, fingerprint, now)
 		if err != nil {
-			return err
+			return mapLedgerError(err)
 		}
 		if seen {
 			if previous.status == 0 {
@@ -231,18 +322,18 @@ func (s *Server) idempotent(next echo.HandlerFunc) echo.HandlerFunc {
 		handlerErr := next(c)
 		c.SetResponse(original)
 		if handlerErr != nil {
-			s.writes.release(scope)
+			s.releaseWrite(ctx, scope)
 			return handlerErr
 		}
 		if capture.status < 200 || capture.status >= 300 {
-			s.writes.release(scope)
+			s.releaseWrite(ctx, scope)
 			return nil
 		}
 		header := make(http.Header, len(capture.Header()))
 		for name, values := range capture.Header() {
 			header[name] = append([]string(nil), values...)
 		}
-		s.writes.complete(scope, cachedWrite{
+		s.completeWrite(ctx, scope, cachedWrite{
 			fingerprint: fingerprint, status: capture.status,
 			header: header, body: append([]byte(nil), capture.body...),
 		}, now)
