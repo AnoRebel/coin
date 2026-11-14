@@ -42,6 +42,7 @@ Point the SDKs and CLI at that address for local work.
 | `internal/economics` | ARCE cap, tail emission, allocations, vesting, fee market, sponsorship, conversion reserves |
 | `internal/memo` | Opt-in sealed memos (X25519 + ChaCha20-Poly1305) |
 | `internal/shielded` | Confidential pool: note commitments, range proofs, nullifiers, viewing keys |
+| `internal/mls` | Group epochs: member add/remove/update, signed commits, epoch rotation |
 | `internal/paymenturi` | Strict `arce:`/`arne:` payment URI parsing |
 | `internal/preview` | Pre-signing preview and safety warnings |
 | `internal/webhook` | Signed webhook delivery, retries, replay checks |
@@ -1038,9 +1039,42 @@ page, err := store.Read("team", 0, 100) // after=0 starts at the oldest
 - `spec/vectors/messaging.json` holds ID, payload, and rejection cases used by
   both implementations.
 
-`shortcut:` the log is in memory, subscriptions are hints, and no MLS group
-state is implemented. Do not describe channels as end-to-end encrypted or
-durable until 10.6 lands and the store is backed by persistent storage.
+### Group epochs
+
+`internal/mls` supplies the ciphertext for encrypted channels. It implements
+the MLS group-key model — one secret per epoch, rotated on every add, remove,
+or update — not RFC 9420 on the wire. There is no TreeKEM, HPKE, KeyPackage,
+Welcome framing, or proposal system; commits are Ed25519-signed canonical CBOR
+and the epoch secret is sealed to each member with the memo primitive.
+
+```go
+group, err := mls.New("team", members, rand.Reader)
+welcome, err := group.Welcome("bob", rand.Reader) // deliver out of band
+bob, err := mls.Join(welcome, "bob", bobSeed)
+commit, err := group.Commit(mls.Remove, mls.Member{ID: "bob"}, aliceSigner, rand.Reader)
+err = group.Apply(commit, "alice", aliceSeed) // bob gets ErrNotMember
+```
+
+- A commit carries the next member list and the new epoch secret sealed to each
+  member of that epoch. `Apply` verifies the signer's identity against the
+  *current* member list, checks the signature over the whole commit, then
+  enforces that the member-list diff matches the action, so a commit cannot
+  smuggle in an extra member or key change.
+- A removed member keeps the epochs it already had, so old messages stay
+  readable; removal protects later epochs only. `Update` replaces a member's
+  identity and key and rotates the epoch, so old key material cannot read the
+  new epoch.
+- `Seal`/`Open` use ChaCha20-Poly1305 under a per-group HKDF key and tag the
+  epoch, so a member decrypts history it witnessed without needing the current
+  secret.
+- Epoch state is in memory and the group is not yet wired into the HTTP channel
+  API: the caller distributes commits and welcomes over the existing channel
+  store. `shortcut:` the wire format is ARNE-specific; adopting RFC 9420 would
+  replace it.
+
+`shortcut:` the log is in memory, subscriptions are hints, and group state is
+in memory. Do not describe channels as end-to-end encrypted or durable until
+the group is wired into the API and the store is backed by persistent storage.
 
 ## Shielded pool
 
