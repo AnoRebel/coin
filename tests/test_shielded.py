@@ -9,7 +9,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from arne import shielded
 
 ROOT = Path(__file__).resolve().parents[1]
