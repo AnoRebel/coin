@@ -62,6 +62,11 @@ handshakes affects Go nodes only. Deployment-only features also differ: the Go
 node's `--valkey-url` shared idempotency cache has no Python equivalent, so the
 Python app keeps idempotency in process memory.
 
+The shielded pool is mirrored in `python/arne/shielded.py`. Both sides replay
+`spec/vectors/shielded.json`, including byte-identical range proofs generated
+from the same randomness stream, note commitments, nullifiers, sealed
+envelopes, and pool roots.
+
 Python requires 3.14. Release wheels and sdists are built with
 `SOURCE_DATE_EPOCH=0`, and a release tag must equal the `pyproject.toml`
 version. The release workflow refuses to publish when the Go and Python

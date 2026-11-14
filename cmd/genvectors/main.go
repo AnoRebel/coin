@@ -4,16 +4,21 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 
 	"github.com/anorebel/coin/internal/ledger"
 	arnememo "github.com/anorebel/coin/internal/memo"
 	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/shielded"
 	"github.com/anorebel/coin/internal/smt"
 )
 
@@ -25,12 +30,13 @@ func main() {
 	flag.Parse()
 
 	files := map[string][]byte{
-		"cbor.json":   marshal(cborVectors()),
-		"keys.json":   marshal(keyVectors()),
-		"smt.json":    marshal(smtVectors()),
-		"ledger.json": marshal(ledgerVectors()),
-		"tx.json":     marshal(txVectors()),
-		"memo.json":   marshal(memoVectors()),
+		"cbor.json":     marshal(cborVectors()),
+		"keys.json":     marshal(keyVectors()),
+		"smt.json":      marshal(smtVectors()),
+		"ledger.json":   marshal(ledgerVectors()),
+		"tx.json":       marshal(txVectors()),
+		"memo.json":     marshal(memoVectors()),
+		"shielded.json": marshal(shieldedVectors()),
 	}
 	if *check {
 		if stale := verify(dir, files); stale > 0 {
@@ -584,4 +590,136 @@ func escrowIDFor(signer, asset string, amount, timeout, nonce uint64, beneficiar
 	})
 	sum := protocol.HashHex(body)
 	return "esc_" + sum[:32]
+}
+
+// detStream returns SHA-256(prefix || counter) so Go and Python draw the same
+// randomness for range proofs and sealed notes.
+func detStream(prefix string) io.Reader {
+	var buf bytes.Buffer
+	var ctr [8]byte
+	for i := uint64(0); buf.Len() < 128*1024; i++ {
+		binary.BigEndian.PutUint64(ctr[:], i)
+		h := sha256.New()
+		h.Write([]byte(prefix))
+		h.Write(ctr[:])
+		buf.Write(h.Sum(nil))
+	}
+	return &buf
+}
+
+func shieldedVectors() map[string]any {
+	ownerSeed := sha256.Sum256([]byte("shielded-owner-1"))
+	spend, err := shielded.NewSpendKey(ownerSeed[:])
+	if err != nil {
+		panic(err)
+	}
+	auditorSeed := sha256.Sum256([]byte("shielded-auditor-1"))
+	auditor, err := shielded.NewAuditorKey(auditorSeed[:])
+	if err != nil {
+		panic(err)
+	}
+	notes := []shielded.Note{
+		{Asset: "arce:mainnet", Amount: 0, Owner: spend.Owner(), Rcm: [32]byte{1}},
+		{Asset: "arce:mainnet", Amount: 1_000_000, Owner: spend.Owner(), Rcm: [32]byte{2}},
+		{Asset: "usdc:mainnet", Amount: 2_500_000, Owner: spend.Owner(), Rcm: [32]byte{3}},
+	}
+	commitments := make([][32]byte, len(notes))
+	noteOut := make([]any, len(notes))
+	for i, n := range notes {
+		cm, err := n.Commitment()
+		if err != nil {
+			panic(err)
+		}
+		commitments[i] = cm
+		noteOut[i] = map[string]any{
+			"asset": n.Asset, "amount": n.Amount,
+			"owner": hex.EncodeToString(n.Owner), "rcm": hex.EncodeToString(n.Rcm[:]),
+			"commitment": hex.EncodeToString(cm[:]),
+		}
+	}
+
+	values := make([]any, 0, 3)
+	for _, amount := range []uint64{0, 1_000_000, math.MaxUint64} {
+		prefix := fmt.Sprintf("arne-shielded-range-%d", amount)
+		v, err := shielded.CommitValue(amount, detStream(prefix))
+		if err != nil {
+			panic(err)
+		}
+		if err := shielded.VerifyValue(v); err != nil {
+			panic(err)
+		}
+		values = append(values, map[string]any{
+			"amount": amount, "rng": prefix,
+			"commitment": hex.EncodeToString(v.Commitment),
+			"proof":      hex.EncodeToString(v.Proof),
+		})
+	}
+
+	nullifiers := make([]any, 0, 2)
+	for i := 0; i < 2; i++ {
+		nf := spend.Nullifier(commitments[i])
+		nullifiers = append(nullifiers, map[string]any{
+			"commitment": hex.EncodeToString(commitments[i][:]), "nullifier": hex.EncodeToString(nf[:]),
+		})
+	}
+
+	const sealPrefix = "arne-shielded-seal-1"
+	envelope, err := shielded.SealNote(notes[1], spend.IncomingKey().Public(), auditor.Public(), detStream(sealPrefix))
+	if err != nil {
+		panic(err)
+	}
+
+	pool := shielded.NewPool()
+	for i := 0; i < 2; i++ {
+		if _, err := pool.Insert(notes[i]); err != nil {
+			panic(err)
+		}
+	}
+	rootAfterInsert := pool.Root()
+	nf0 := spend.Nullifier(commitments[0])
+	spendCases := []any{}
+	if err := pool.Spend(commitments[0], nf0, spend.SignSpend(nf0, commitments[0])); err != nil {
+		panic(err)
+	}
+	spendCases = append(spendCases, map[string]any{"case": "first", "result": "ok"})
+	if err := pool.Spend(commitments[0], nf0, spend.SignSpend(nf0, commitments[0])); err != nil {
+		spendCases = append(spendCases, map[string]any{"case": "replay", "error": "DOUBLE_USE"})
+	} else {
+		panic("replay accepted")
+	}
+	otherSeed := sha256.Sum256([]byte("shielded-owner-2"))
+	other, err := shielded.NewSpendKey(otherSeed[:])
+	if err != nil {
+		panic(err)
+	}
+	nf1 := spend.Nullifier(commitments[1])
+	if err := pool.Spend(commitments[1], nf1, other.SignSpend(nf1, commitments[1])); err == nil {
+		panic("forged spend accepted")
+	}
+	spendCases = append(spendCases, map[string]any{"case": "forged", "error": "FORGED"})
+
+	h, asset := shielded.Generators()
+	tag := shielded.TagAsset("arce:mainnet")
+	return map[string]any{
+		"owner_seed":   hex.EncodeToString(ownerSeed[:]),
+		"auditor_seed": hex.EncodeToString(auditorSeed[:]),
+		"version":      shielded.Version,
+		"range_bits":   shielded.RangeBits,
+		"generators":   map[string]any{"h": hex.EncodeToString(h), "asset": hex.EncodeToString(asset)},
+		"asset_tags":   []any{map[string]any{"asset": "arce:mainnet", "tag": hex.EncodeToString(tag[:])}},
+		"notes":        noteOut,
+		"values":       values,
+		"nullifiers":   nullifiers,
+		"recipient":    hex.EncodeToString(spend.IncomingKey().Public()),
+		"auditor":      hex.EncodeToString(auditor.Public()),
+		"sealed":       map[string]any{"rng": sealPrefix, "envelope": hex.EncodeToString(envelope)},
+		"pool": map[string]any{
+			"insert": []any{
+				map[string]any{"asset": notes[0].Asset, "amount": notes[0].Amount, "rcm": hex.EncodeToString(notes[0].Rcm[:])},
+				map[string]any{"asset": notes[1].Asset, "amount": notes[1].Amount, "rcm": hex.EncodeToString(notes[1].Rcm[:])},
+			},
+			"root":   hex.EncodeToString(rootAfterInsert[:]),
+			"spends": spendCases,
+		},
+	}
 }

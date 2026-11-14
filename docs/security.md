@@ -66,7 +66,7 @@ a component requires a threat-model update in the same change.
 
 | Component | Threats | Mitigation | Residual risk |
 | --- | --- | --- | --- |
-| `internal/ledger` | Double spend, inflation, replay, refund fraud, partial application | Nonce and expiry checks, journaled atomic apply, conservation after every transaction and block, refund caps and no refund-of-refund, `LIMIT_EXCEEDED` before balances move | Failed transactions are free; no shielded pool; on-chain data is public |
+| `internal/ledger` | Double spend, inflation, replay, refund fraud, partial application | Nonce and expiry checks, journaled atomic apply, conservation after every transaction and block, refund caps and no refund-of-refund, `LIMIT_EXCEEDED` before balances move | Failed transactions are free; the shielded pool is a library, not wired; on-chain data is public |
 | `internal/protocol` | Envelope malleability, cross-network replay, parser confusion | Closed envelope maps, deterministic CBOR, strict unknown-field rejection, domain separation | Wire-format changes need coordinated releases |
 | `internal/crypto` | Signature forgery, suite downgrade, partial hybrid signatures, secret leakage | Ed25519, BLS proof of possession, suite status, hybrid `ErrPartial`, `redact.Secret` with constant-time equality | Unaudited; the shared Rust core is not wired |
 | `internal/smt` | Forged inclusion proofs, root mismatch | SHA-256 sparse Merkle proofs verified against the committed root | Leaf padding costs O(256 − depth); no pruning proof |
@@ -88,6 +88,7 @@ a component requires a threat-model update in the same change.
 | `internal/compliance` | Sanctions evasion, policy bypass, privacy leakage, over-retention | Fail-closed provider errors, holds instead of freezes, jurisdiction versions by height, scoped disclosure, retention classes and legal holds | Libraries only; no policy wiring into settlement |
 | `internal/connector` | Bridge replay, asset mismatch, limit bypass, settlement divergence | Capability handshake, asset maps, per-asset limits, reconciliation, relayer never holds keys | No live ISO 20022, ILP, or EVM settlement |
 | `internal/memo` | Memo disclosure, recipient confusion | Opt-in X25519 sealed memos, 256-byte cap, `memo`/`memo_enc` exclusivity | Metadata stays public; recipients must protect their memo keys |
+| `internal/shielded` | Amount/asset disclosure, double spend, forged spend, viewing-key misuse | Hash commitments, Pedersen value commitments, per-bit range proofs, nullifier set in the SMT, owner-signed spend, separate incoming/full/auditor keys | Library only; spend binding is an interim signature, not a zero-knowledge proof; range proof is linear in size |
 | `internal/channel` | Message replay, ordering confusion, oversized payloads | Stable message IDs, per-channel sequence, conflict detection, 64 KiB ciphertext cap | In-memory; hints only; no MLS end-to-end encryption |
 | `internal/paymenturi` | Phishing, lookalike links, overflow | Strict field parsing, markup rejected or rendered inert, preview before `--yes` | Wallet-layer conflict checks are the caller's job |
 | `internal/preview` | Silent amount or recipient changes | Human-readable preview, lookalike detection, explicit confirmation | Terminal output may be spoofed by a compromised host |
