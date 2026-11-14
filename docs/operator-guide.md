@@ -363,8 +363,15 @@ docker compose -f deploy/docker-compose.yml up --build
 docker compose -f deploy/docker-compose.yml --profile python up --build
 ```
 
-The named volume holds state. The healthcheck calls `arned status`. Back up the
-volume while the node is stopped.
+The stack is the Go node plus a `postgres:18-alpine` service. The node waits for
+`pg_isready` before it starts and passes `--indexer-url`, so the optional
+read-model indexer fills tables for blocks and transactions. Postgres is a
+read model only: if it is stopped the node logs a warning, keeps serving, and
+the indexer catches up when it returns. Override the dev password with
+`POSTGRES_PASSWORD=... docker compose ... up`.
+
+Named volumes hold the ledger and the database. The healthcheck calls
+`arned status`. Back up the volumes while the stack is stopped.
 
 ## Time synchronization
 

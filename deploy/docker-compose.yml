@@ -9,16 +9,38 @@ services:
       - 0.0.0.0:8080
       - --data-dir
       - /data
+      - --indexer-url
+      - postgres://arne:${POSTGRES_PASSWORD:-arne}@postgres:5432/arne?sslmode=disable
     ports:
       - "8080:8080"
     volumes:
       - arne-data:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "/usr/local/bin/arned", "status", "--url", "http://127.0.0.1:8080"]
       interval: 30s
       timeout: 5s
       retries: 3
+
+  # Optional Postgres read model for the indexer. The node keeps working when
+  # it is down: the async worker retries and the ledger stays authoritative.
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: arne
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-arne}
+      POSTGRES_DB: arne
+    volumes:
+      - arne-postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U arne -d arne"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
 
   # Reference Python node (parity implementation). Enable with:
   #   docker compose --profile python up
@@ -41,3 +63,4 @@ services:
 volumes:
   arne-data:
   arne-python-data:
+  arne-postgres:
