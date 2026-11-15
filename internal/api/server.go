@@ -50,6 +50,7 @@ type Config struct {
 	Log            *logging.Logger     // structured request log; nil disables logging
 	Tracing        *telemetry.Provider // request spans; nil records in-process
 	Shared         *idem.Shared        // shared idempotency cache; nil keeps it in-process
+	Validators     ValidatorSource     // consensus validator set; nil reports it as unavailable
 }
 
 // Server serves the node API.
@@ -132,6 +133,7 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.GET("/v1/governance/params", s.governanceParams)
 	e.GET("/v1/governance/proposals", s.listProposals)
 	e.GET("/v1/governance/proposals/:id", s.getProposal)
+	e.GET("/v1/validators", s.listValidators)
 
 	e.POST("/v1/transactions", s.submitTx, s.require("write"), s.workspaceAction(workspace.ActionPaymentWrite))
 	e.POST("/v1/transactions/simulate", s.simulateTx, s.workspaceAction(workspace.ActionPaymentRead))

@@ -286,6 +286,26 @@ Proposal object:
 Vote weight is derived on chain from bonded stake and delegations, never from
 the transaction.
 
+### Validators
+
+| Method | Path | Query | Description |
+| --- | --- | --- | --- |
+| GET | `/v1/validators` | — | The consensus validator set at the latest committed height |
+
+The set comes from the node's CometBFT, not from a second registry, so it
+matches what consensus is using. A node without a consensus engine, such as the
+devnet ledger loop, returns `503 UNAVAILABLE`.
+
+```json
+{
+  "height": 42, "total": 2,
+  "items": [
+    {"address": "ABC…", "pub_key_type": "tendermint/PubKeyEd25519",
+     "pub_key": "…base64…", "voting_power": 10, "proposer_priority": 0}
+  ]
+}
+```
+
 ### Blocks and transactions
 
 | Method | Path | Query | Description |

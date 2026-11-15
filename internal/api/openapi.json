@@ -2777,10 +2777,106 @@
           }
         }
       }
+    },
+    "/v1/validators": {
+      "get": {
+        "tags": [
+          "Validators"
+        ],
+        "summary": "List the consensus validator set",
+        "description": "Read from the node's CometBFT. A node without a consensus engine, such as the devnet ledger loop, returns `503 UNAVAILABLE`.",
+        "responses": {
+          "200": {
+            "description": "Validator set at the latest committed height.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ValidatorSet"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The node does not expose a consensus validator set.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "ValidatorSet": {
+        "type": "object",
+        "required": [
+          "height",
+          "total",
+          "items"
+        ],
+        "properties": {
+          "height": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Validator"
+            }
+          }
+        }
+      },
+      "Validator": {
+        "type": "object",
+        "required": [
+          "address",
+          "pub_key_type",
+          "pub_key",
+          "voting_power",
+          "proposer_priority"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "Uppercase hex consensus address."
+          },
+          "pub_key_type": {
+            "type": "string",
+            "description": "CometBFT public key type, e.g. `tendermint/PubKeyEd25519`."
+          },
+          "pub_key": {
+            "type": "string",
+            "description": "Base64 public key bytes."
+          },
+          "voting_power": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "proposer_priority": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Error": {
         "type": "object",
         "required": [

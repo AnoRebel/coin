@@ -71,7 +71,7 @@ p.bad{color:var(--state-danger-content)}
 </style>
 <header>
 <span class="brand">ARNE explorer</span>
-<nav><a href="#/">blocks</a><a href="#/assets">assets</a></nav>
+<nav><a href="#/">blocks</a><a href="#/assets">assets</a><a href="#/validators">validators</a><a href="#/governance">governance</a></nav>
 <span id="status">loading</span>
 <span class="spacer"></span>
 <form id="search"><input id="q" aria-label="search" placeholder="height, tx hash, address, or asset id"></form>
@@ -157,6 +157,9 @@ function render() {
     : parts[0] === "tx" ? function () { return tx(parts[1]); }
     : parts[0] === "account" ? function () { return account(parts[1]); }
     : parts[0] === "asset" ? function () { return asset(decodeURIComponent(parts.slice(1).join("/"))); }
+    : parts[0] === "validators" ? validators
+    : parts[0] === "governance" ? governance
+    : parts[0] === "proposal" ? function () { return proposal(parts[1]); }
     : function () { return Promise.reject(new Error("unknown route")); };
   run().catch(function (error) { view.append(note(String(error.message || error), true)); });
 }
@@ -226,6 +229,57 @@ function account(address) {
   });
 }
 
+function validators() {
+  view.append(el("h2", "Validators"));
+  return api("/v1/validators").then(function (body) {
+    view.append(note("height " + body.height + " · " + body.total + " validator(s)"));
+    if (!body.items.length) { view.append(note("no validators")); return; }
+    view.append(table(["address", "key type", "voting power", "proposer priority"], body.items.map(function (v) {
+      return [v.address, v.pub_key_type, v.voting_power, v.proposer_priority];
+    }), [2, 3]));
+  });
+}
+
+function governance() {
+  view.append(el("h2", "Governance"));
+  return api("/v1/governance/params").then(function (params) {
+    view.append(el("h3", "Parameters"));
+    view.append(table(["parameter", "value"], Object.keys(params).map(function (key) {
+      return [key, params[key]];
+    }), [1]));
+    return api("/v1/governance/proposals?limit=100");
+  }).then(function (body) {
+    view.append(el("h3", "Proposals (" + body.items.length + ")"));
+    if (!body.items.length) { view.append(note("no proposals")); return; }
+    view.append(table(["id", "kind", "title", "status", "yes", "no", "abstain"], body.items.map(function (p) {
+      return [link("#/proposal/" + p.id, p.id), p.kind, p.title, p.status, p.yes, p.no, p.abstain];
+    }), [4, 5, 6]));
+  });
+}
+
+function proposal(id) {
+  if (!id) return Promise.reject(new Error("missing proposal id"));
+  return api("/v1/governance/proposals/" + encodeURIComponent(id)).then(function (p) {
+    view.append(el("h2", p.title || "Proposal " + p.id));
+    view.append(table(["field", "value"], [
+      ["id", p.id], ["kind", p.kind], ["status", p.status], ["proposer", p.proposer],
+      ["deposit", p.deposit], ["total power", p.total_power],
+      ["yes", p.yes], ["no", p.no], ["abstain", p.abstain],
+      ["created", p.created_at ? time(p.created_at) : ""],
+      ["voting ends", p.voting_end ? time(p.voting_end) : ""],
+      ["timelock ends", p.timelock_end ? time(p.timelock_end) : ""],
+    ]));
+    view.append(el("h3", "Actions"));
+    view.append(json(p.actions || []));
+    var votes = Object.keys(p.votes || {});
+    view.append(el("h3", "Votes (" + votes.length + ")"));
+    view.append(votes.length ? table(["voter", "option", "weight"], votes.map(function (key) {
+      var v = p.votes[key];
+      return [key, v.option, v.weight];
+    }), [2]) : note("no votes"));
+  });
+}
+
 function assets() {
   view.append(el("h2", "Assets"));
   return api("/v1/assets?limit=200").then(function (body) {
@@ -255,6 +309,7 @@ document.getElementById("search").addEventListener("submit", function (event) {
   if (/^[0-9]+$/.test(q)) location.hash = "#/block/" + q;
   else if (q.indexOf(":") > 0) location.hash = "#/asset/" + encodeURIComponent(q);
   else if (/^[0-9a-f]{64}$/.test(q)) location.hash = "#/tx/" + q;
+  else if (/^[0-9a-f]{32}$/.test(q)) location.hash = "#/proposal/" + q;
   else location.hash = "#/account/" + encodeURIComponent(q);
 });
 

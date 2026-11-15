@@ -30,6 +30,8 @@ func TestExplorerServesReadOnlyPage(t *testing.T) {
 	body := w.Body.String()
 	for _, want := range []string{
 		"ARNE explorer", "/v1/blocks?limit=20", "/v1/transactions/", "/v1/accounts/",
+		"/v1/validators", "/v1/governance/params", "/v1/governance/proposals?limit=100",
+		"#/validators", "#/governance",
 		`<link rel="stylesheet" href="/explorer/theme.css">`,
 		`data-material="signal"`, `data-theme="dark"`, `data-density="comfortable"`,
 	} {
@@ -39,8 +41,8 @@ func TestExplorerServesReadOnlyPage(t *testing.T) {
 	}
 
 	referenced := map[string]bool{}
-	for _, match := range regexp.MustCompile(`"/v1/[a-z]+`).FindAllString(body, -1) {
-		referenced[strings.Trim(match, `"`)] = true
+	for _, match := range regexp.MustCompile(`"/v1/[a-z/]+`).FindAllString(body, -1) {
+		referenced[strings.TrimSuffix(strings.Trim(match, `"`), "/")] = true
 	}
 	registered := map[string]bool{}
 	for _, route := range e.Router().Routes() {

@@ -350,8 +350,11 @@ no external requests, so it works on an air-gapped node:
 - a transaction receipt, including `transfer` and other receipt events
 - an account's nonce, auth, and balances
 - the asset list and one asset's supply, burned amount, and issuer
+- the consensus validator set, with voting power and proposer priority
+- governance parameters, the proposal list, and one proposal with its actions
+  and votes
 - a search box that accepts a block height, 64-character transaction hash,
-  account address, or asset id
+  32-character proposal ID, account address, or asset id
 
 Styling comes from the crystal-neuo v4 design system, vendored as
 `internal/api/explorer/theme.css` and served at `/explorer/theme.css`. The page

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -312,6 +313,9 @@ func startCmd() *cobra.Command {
 				Devnet: devnet, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
 				PProf: pprof, Log: appLog, Messages: messages, Tracing: tracer, Shared: shared,
+				Validators: func(ctx context.Context) (api.ValidatorsPage, error) {
+					return fetchValidators(ctx, rpc)
+				},
 			}
 			enabled, err := telemetryEnabled(class, metricsMode)
 			if err != nil {
@@ -484,4 +488,31 @@ func ledgerGenesis(doc *cmttypes.GenesisDoc) (ledger.Genesis, error) {
 		return g, fmt.Errorf("genesis app_state chain %q does not match %q", g.Chain, doc.ChainID)
 	}
 	return g, nil
+}
+
+// fetchValidators pages through CometBFT's validator set so the console shows
+// the same set consensus is using, not a second registry.
+func fetchValidators(ctx context.Context, client *cmtrpc.HTTP) (api.ValidatorsPage, error) {
+	const perPage = 100
+	perPageInt := perPage
+	out := api.ValidatorsPage{Items: []api.Validator{}}
+	for page := 1; ; page++ {
+		res, err := client.Validators(ctx, nil, &page, &perPageInt)
+		if err != nil {
+			return api.ValidatorsPage{}, err
+		}
+		out.Height, out.Total = res.BlockHeight, res.Total
+		for _, v := range res.Validators {
+			out.Items = append(out.Items, api.Validator{
+				Address:          v.Address.String(),
+				PubKeyType:       v.PubKey.Type(),
+				PubKey:           base64.StdEncoding.EncodeToString(v.PubKey.Bytes()),
+				VotingPower:      v.VotingPower,
+				ProposerPriority: v.ProposerPriority,
+			})
+		}
+		if page*perPage >= res.Total || len(res.Validators) == 0 {
+			return out, nil
+		}
+	}
 }
