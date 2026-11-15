@@ -37,6 +37,14 @@ Derive more accounts from the same mnemonic (BIP-44 path
 go run ./cmd/arned wallet address --mnemonic "..." --index 1
 ```
 
+### The browser wallet
+
+Every node serves a self-custody wallet at `/wallet` with the same features as
+the CLI: create or restore a wallet, check balances, receive, send, review
+history, and bond or unbond. The recovery phrase is generated in the browser
+and stays there, so it is the easiest way to try a devnet without copying a
+mnemonic around. See the operator guide for the trust model.
+
 ## 2. Get devnet funds
 
 ```sh

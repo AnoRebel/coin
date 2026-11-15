@@ -120,6 +120,15 @@ func MnemonicToSeed(mnemonic, passphrase string) ([]byte, error) {
 	return pbkdf2.Key([]byte(mnemonic), []byte("mnemonic"+passphrase), 2048, 64, sha512.New), nil
 }
 
+// EnglishWordlist returns the BIP-39 English word list, so a client can
+// generate and validate a recovery phrase without a second copy.
+func EnglishWordlist() []string {
+	loadWords()
+	out := make([]string, len(words))
+	copy(out, words)
+	return out
+}
+
 // ValidateMnemonic checks word count, vocabulary, and checksum.
 func ValidateMnemonic(mnemonic string) error {
 	loadWords()

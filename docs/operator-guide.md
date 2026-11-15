@@ -373,6 +373,39 @@ API, or leave reads public as designed. `/explorer` and `/explorer/theme.css`
 are excluded from the OpenAPI document because they are HTML and CSS, not JSON
 endpoints.
 
+## Self-custody wallet
+
+Every node also serves a wallet at `/wallet`, next to the explorer and with the
+same shell and crystal-neuo appearance controls:
+
+- create a wallet from browser randomness or restore one from a recovery
+  phrase, with the BIP-39 checksum verified before use
+- balances for every asset the account holds, the account nonce, and a devnet
+  faucet button when the node reports `devnet: true`
+- receive: the address and an `arce:` payment URI scoped to the node's network
+- send: asset, recipient, amount, and an optional public memo, reviewed before
+  signing, then signed and submitted as one canonical-CBOR envelope
+- history: transfers in the newest blocks, read from the same receipts the
+  explorer shows
+- staking: bonded stake, delegation, pending unbonds, and bond/unbond forms
+
+Keys never leave the browser. The page generates the key with WebCrypto,
+derives the account at `m/44'/9999'/0'/0/0`, and keeps the recovery phrase in
+this origin's IndexedDB; the only request that carries anything derived from
+the key is the signed transaction to `/v1/transactions`, and it holds the public
+key and signature, never the seed. `internal/api/wallet/wallet.js` is the whole
+client, and `node --test internal/api/wallet/wallet.test.js` replays the Go
+vectors in `spec/vectors` so the browser and the node cannot drift.
+
+Two consequences of a browser-held key are worth stating. Anyone who can run
+script on the origin, or who has the browser profile, has the funds; use a
+throwaway wallet on a devnet and a hardware signer for value. And the recovery
+phrase is shown once, at creation, so write it down then; "Forget this wallet"
+deletes the only copy the browser keeps.
+
+`/wallet`, `/wallet/wallet.js`, and `/wallet/wordlist.txt` are HTML, JavaScript,
+and text, so they are excluded from the OpenAPI document like the explorer.
+
 ## Docker Compose
 
 ```sh

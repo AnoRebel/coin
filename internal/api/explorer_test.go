@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/labstack/echo/v5"
 )
 
 // TestExplorerServesReadOnlyPage checks the explorer is served as HTML and
@@ -44,14 +46,7 @@ func TestExplorerServesReadOnlyPage(t *testing.T) {
 	for _, match := range regexp.MustCompile(`"/v1/[a-z/]+`).FindAllString(body, -1) {
 		referenced[strings.TrimSuffix(strings.Trim(match, `"`), "/")] = true
 	}
-	registered := map[string]bool{}
-	for _, route := range e.Router().Routes() {
-		path := route.Path
-		if index := strings.Index(path, ":"); index >= 0 {
-			path = path[:index]
-		}
-		registered[strings.TrimSuffix(path, "/")] = true
-	}
+	registered := registeredPrefixes(e)
 	var missing []string
 	for path := range referenced {
 		if !registered[path] {
@@ -62,6 +57,20 @@ func TestExplorerServesReadOnlyPage(t *testing.T) {
 	if len(missing) > 0 {
 		t.Fatalf("explorer calls unregistered endpoints: %v", missing)
 	}
+}
+
+// registeredPrefixes maps each route to its literal prefix before the first
+// parameter, which is the form the HTML pages reference.
+func registeredPrefixes(e *echo.Echo) map[string]bool {
+	out := map[string]bool{}
+	for _, route := range e.Router().Routes() {
+		path := route.Path
+		if index := strings.Index(path, ":"); index >= 0 {
+			path = path[:index]
+		}
+		out[strings.TrimSuffix(path, "/")] = true
+	}
+	return out
 }
 
 func TestExplorerThemeStylesheet(t *testing.T) {

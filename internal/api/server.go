@@ -99,6 +99,9 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 
 	e.GET("/explorer", s.explorer)
 	e.GET("/explorer/theme.css", s.explorerCSS)
+	e.GET("/wallet", s.walletPage)
+	e.GET("/wallet/wallet.js", s.walletScript)
+	e.GET("/wallet/wordlist.txt", s.walletWordlist)
 	e.GET("/", func(c *echo.Context) error {
 		return c.Redirect(http.StatusFound, "/explorer")
 	})
@@ -134,6 +137,7 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.GET("/v1/governance/proposals", s.listProposals)
 	e.GET("/v1/governance/proposals/:id", s.getProposal)
 	e.GET("/v1/validators", s.listValidators)
+	e.GET("/v1/staking/accounts/:address", s.getStake)
 
 	e.POST("/v1/transactions", s.submitTx, s.require("write"), s.workspaceAction(workspace.ActionPaymentWrite))
 	e.POST("/v1/transactions/simulate", s.simulateTx, s.workspaceAction(workspace.ActionPaymentRead))

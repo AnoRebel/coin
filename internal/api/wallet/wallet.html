@@ -1,0 +1,530 @@
+<!doctype html>
+<html lang="en" data-material="signal" data-theme="dark" data-density="comfortable" data-platform="web">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ARNE wallet</title>
+<link rel="stylesheet" href="/explorer/theme.css">
+<style>
+body{margin:0}
+header{display:flex;gap:var(--space-4);align-items:center;flex-wrap:wrap;padding:var(--space-3) var(--space-5);background:var(--surface-raised-1);border-bottom:var(--border-width-default) solid var(--border-subtle)}
+header .brand{font-family:var(--font-family-display);font-weight:var(--weight-bold);letter-spacing:var(--tracking-tight);color:var(--content-primary)}
+header nav{display:flex;gap:var(--space-4)}
+header nav a{color:var(--content-secondary);text-decoration:none}
+header nav a:hover{color:var(--accent-primary-base);text-decoration:underline}
+.spacer{flex:1}
+#status{padding:var(--space-1) var(--space-3);border:var(--border-width-hairline) solid var(--border-subtle);border-radius:var(--radius-sm);background:var(--surface-raised-2);color:var(--content-secondary);white-space:nowrap}
+#status.bad{color:var(--state-danger-content);border-color:var(--state-danger-base)}
+details.appearance{position:relative}
+details.appearance summary{cursor:pointer;color:var(--content-secondary);list-style:none}
+details.appearance summary::-webkit-details-marker{display:none}
+details.appearance summary::after{content:" ▾"}
+details.appearance .panel{position:absolute;right:0;top:calc(100% + var(--space-2));z-index:10;display:grid;gap:var(--space-3);min-width:16rem;padding:var(--space-4);background:var(--surface-overlay);border:var(--border-width-default) solid var(--border-subtle);border-radius:var(--radius-md);box-shadow:var(--shadow-md)}
+details.appearance label{display:grid;gap:var(--space-1)}
+details.appearance select{padding:var(--space-1) var(--space-2);font:inherit;color:var(--content-primary);background:var(--surface-raised-2);border:var(--border-width-default) solid var(--border-default);border-radius:var(--radius-sm)}
+main{display:grid;gap:var(--space-5);padding:var(--space-5);max-width:70rem;margin:0 auto}
+section.card{display:grid;gap:var(--space-3);padding:var(--space-4);background:var(--surface-raised-1);border:var(--border-width-hairline) solid var(--border-subtle);border-radius:var(--radius-md)}
+section.card h2{margin:0;font-size:var(--type-heading-sm)}
+label{display:grid;gap:var(--space-1);color:var(--content-secondary);font-size:var(--type-caption)}
+input,select,textarea{width:100%;box-sizing:border-box;padding:var(--space-2) var(--space-3);font:inherit;color:var(--content-primary);background:var(--surface-raised-2);border:var(--border-width-default) solid var(--border-default);border-radius:var(--radius-sm)}
+textarea{min-height:5rem;font-family:var(--font-family-mono)}
+button{padding:var(--space-2) var(--space-3);font:inherit;color:var(--content-primary);background:var(--surface-raised-2);border:var(--border-width-default) solid var(--border-default);border-radius:var(--radius-sm);cursor:pointer}
+button:hover{border-color:var(--accent-primary-base)}
+button.primary{background:var(--accent-primary-base);border-color:var(--accent-primary-base);color:var(--content-inverted)}
+button:disabled{opacity:.5;cursor:not-allowed}
+.row{display:flex;gap:var(--space-3);flex-wrap:wrap;align-items:end}
+.row > label{flex:1;min-width:12rem}
+dl{display:grid;grid-template-columns:auto 1fr;gap:var(--space-1) var(--space-3);margin:0;font-size:var(--type-body-sm)}
+dt{color:var(--content-secondary)}
+dd{margin:0;font-family:var(--font-family-mono);overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;font-size:var(--type-body-sm)}
+th,td{text-align:left;padding:var(--space-2) var(--space-3);border-bottom:var(--border-width-hairline) solid var(--border-subtle);overflow-wrap:anywhere}
+th{color:var(--content-secondary);font-size:var(--type-caption);text-transform:var(--type-label-transform);letter-spacing:var(--tracking-wide)}
+tbody tr:last-child td{border-bottom:0}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+p{margin:0}
+.muted{color:var(--content-secondary)}
+.bad{color:var(--state-danger-content)}
+.ok{color:var(--state-success-content)}
+.mono{font-family:var(--font-family-mono);overflow-wrap:anywhere}
+#words{columns:4;gap:var(--space-4);margin:0;padding-left:var(--space-5);font-family:var(--font-family-mono)}
+@media (max-width:40rem){#words{columns:2}}
+</style>
+<header>
+<span class="brand">ARNE wallet</span>
+<nav><a href="/explorer">explorer</a><a href="/wallet">wallet</a></nav>
+<span id="status">loading</span>
+<span class="spacer"></span>
+<details class="appearance">
+<summary>appearance</summary>
+<div class="panel">
+<label><span class="cn-label">material</span>
+<select id="material">
+<option value="refraction">refraction</option>
+<option value="tactile">tactile</option>
+<option value="signal" selected>signal</option>
+<option value="folio">folio</option>
+<option value="bloom">bloom</option>
+<option value="hybrid">hybrid</option>
+</select></label>
+<label><span class="cn-label">theme</span>
+<select id="theme">
+<option value="dark" selected>dark</option>
+<option value="light">light</option>
+<option value="high-contrast">high contrast</option>
+</select></label>
+<label><span class="cn-label">density</span>
+<select id="density">
+<option value="compact">compact</option>
+<option value="comfortable" selected>comfortable</option>
+<option value="spacious">spacious</option>
+</select></label>
+</div>
+</details>
+</header>
+<main>
+<section class="card" id="setup" hidden>
+<h2>Create or restore a wallet</h2>
+<p class="muted">The recovery phrase is generated in this browser, kept in this
+browser's IndexedDB, and never sent to the node. Use a throwaway wallet on a
+devnet.</p>
+<button id="create" class="primary">Create a new wallet</button>
+<label>Restore from a recovery phrase
+<textarea id="mnemonic" spellcheck="false" autocomplete="off" placeholder="twelve or twenty-four words"></textarea></label>
+<div class="row">
+<label>Account index <input id="account" type="number" min="0" value="0"></label>
+<button id="restore">Restore</button>
+</div>
+<p id="setup-error" class="bad" role="alert"></p>
+</section>
+<section class="card" id="new-wallet" hidden>
+<h2>Write down your recovery phrase</h2>
+<p class="muted">Anyone with these words controls the account. They are shown
+once and stored only in this browser.</p>
+<ol id="words"></ol>
+<button id="saved" class="primary">I saved the phrase</button>
+</section>
+<section class="card" id="account-card" hidden>
+<h2>Account</h2>
+<dl>
+<dt>address</dt><dd id="address"></dd>
+<dt>network</dt><dd id="network"></dd>
+<dt>nonce</dt><dd id="nonce"></dd>
+</dl>
+<div class="row">
+<button id="copy">Copy address</button>
+<button id="faucet" hidden>Get devnet funds</button>
+<button id="refresh">Refresh</button>
+<button id="forget">Forget this wallet</button>
+</div>
+<p id="account-status" class="muted" role="status"></p>
+</section>
+<section class="card" id="balances-card" hidden>
+<h2>Balances</h2>
+<table>
+<thead><tr><th>asset</th><th>symbol</th><th class="num">amount</th></tr></thead>
+<tbody id="balances"></tbody>
+</table>
+<p id="balances-empty" class="muted" hidden>No balances yet. On a devnet, use
+“Get devnet funds”.</p>
+</section>
+<section class="card" id="receive-card" hidden>
+<h2>Receive</h2>
+<p class="muted">Share this address or the payment URI. Both are checked
+against the network before a sender can use them.</p>
+<dl>
+<dt>address</dt><dd id="receive-address" class="mono"></dd>
+<dt>payment URI</dt><dd id="receive-uri" class="mono"></dd>
+</dl>
+<button id="copy-uri">Copy payment URI</button>
+</section>
+<section class="card" id="send-card" hidden>
+<h2>Send</h2>
+<form id="send-form">
+<div class="row">
+<label>Asset <select id="send-asset"></select></label>
+<label>Amount <input id="send-amount" inputmode="decimal" placeholder="0.0" required></label>
+</div>
+<label>Recipient address <input id="send-to" spellcheck="false" required></label>
+<label>Memo (optional, public on chain) <input id="send-memo" maxlength="256"></label>
+<div class="row"><button id="review" type="submit" class="primary">Review</button></div>
+</form>
+<div id="confirm" hidden>
+<h3>Confirm</h3>
+<dl id="confirm-detail"></dl>
+<p class="muted">Signing happens in this browser. The node only receives the
+signed envelope.</p>
+<div class="row">
+<button id="sign-send" class="primary">Sign and send</button>
+<button id="cancel">Cancel</button>
+</div>
+</div>
+<p id="send-status" class="muted" role="status"></p>
+</section>
+<section class="card" id="history-card" hidden>
+<h2>History</h2>
+<div class="row"><button id="history-refresh">Refresh</button></div>
+<table>
+<thead><tr><th>height</th><th>direction</th><th>counterparty</th><th class="num">amount</th><th>fee</th><th>transaction</th></tr></thead>
+<tbody id="history"></tbody>
+</table>
+<p id="history-note" class="muted"></p>
+</section>
+<section class="card" id="staking-card" hidden>
+<h2>Staking</h2>
+<dl>
+<dt>bonded</dt><dd id="stake-amount"></dd>
+<dt>delegated to</dt><dd id="stake-delegate"></dd>
+</dl>
+<table>
+<thead><tr><th class="num">unbonding</th><th>releases</th></tr></thead>
+<tbody id="unbonding"></tbody>
+</table>
+<form id="stake-form">
+<div class="row">
+<label>Amount (ARCE) <input id="stake-value" inputmode="decimal" placeholder="0.0" required></label>
+</div>
+<div class="row">
+<button id="bond" type="submit" class="primary">Bond</button>
+<button id="unbond" type="button">Unbond</button>
+</div>
+</form>
+<p id="stake-status" class="muted" role="status"></p>
+</section>
+</main>
+<script type="module">
+import * as arne from "/wallet/wallet.js";
+
+const DB = "arne-wallet";
+const STORE = "keys";
+const state = { status: null, wallet: null, assets: [], account: null, words: [], pending: null };
+
+const $ = (id) => document.getElementById(id);
+const show = (id, visible = true) => { $(id).hidden = !visible; };
+
+function el(tag, text, attrs) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  if (attrs) for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  return node;
+}
+
+function status(text, bad) {
+  const node = $("send-status");
+  node.textContent = text;
+  node.className = bad ? "bad" : "muted";
+}
+
+// --- local key storage ----------------------------------------------------
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(STORE);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function store(action) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, "readwrite");
+    const request = action(tx.objectStore(STORE));
+    tx.oncomplete = () => { db.close(); resolve(request?.result); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
+
+const loadKey = () => store((keys) => keys.get("wallet"));
+const saveKey = (record) => store((keys) => keys.put(record, "wallet"));
+const forgetKey = () => store((keys) => keys.delete("wallet"));
+
+// --- rendering ------------------------------------------------------------
+
+function assetInfo(id) {
+  const known = state.assets.find((asset) => asset.id === id);
+  if (known) return known;
+  if (id === arne.nativeAsset(state.status.network)) return { id, symbol: "ARCE", decimals: 8 };
+  return { id, symbol: id.split(":")[0].toUpperCase(), decimals: 0 };
+}
+
+function formatAmount(id, value) {
+  return arne.formatUnits(value, assetInfo(id).decimals);
+}
+
+async function refresh() {
+  const [account, assets] = await Promise.all([
+    arne.account("", state.wallet.address),
+    arne.assets("").catch(() => []),
+  ]);
+  state.account = account;
+  state.assets = assets;
+  $("nonce").textContent = account.nonce;
+  $("network").textContent = state.status.network;
+
+  const balances = Object.entries(account.balances ?? {}).sort(([a], [b]) => a.localeCompare(b));
+  const body = $("balances");
+  body.replaceChildren();
+  for (const [asset, amount] of balances) {
+    const info = assetInfo(asset);
+    const row = el("tr");
+    row.append(el("td", asset), el("td", info.symbol), el("td", formatAmount(asset, amount), { class: "num" }));
+    body.append(row);
+  }
+  show("balances-empty", balances.length === 0);
+
+  const select = $("send-asset");
+  select.replaceChildren();
+  const options = balances.length
+    ? balances.map(([asset]) => asset)
+    : [arne.nativeAsset(state.status.network)];
+  for (const asset of options) {
+    const info = assetInfo(asset);
+    select.append(el("option", `${info.symbol} · ${asset}`, { value: asset }));
+  }
+  return account;
+}
+
+function renderWallet() {
+  $("address").textContent = state.wallet.address;
+  $("receive-address").textContent = state.wallet.address;
+  $("receive-uri").textContent =
+    "arce:" + state.wallet.address + "?network=" + encodeURIComponent(state.status.network);
+  show("setup", false);
+  show("new-wallet", false);
+  for (const id of ["account-card", "balances-card", "receive-card", "send-card", "history-card", "staking-card"]) {
+    show(id, true);
+  }
+  $("status").textContent = state.status.network + " · " + state.wallet.address.slice(0, 14) + "…";
+  $("status").className = "";
+  $("faucet").hidden = !state.status.devnet;
+}
+
+async function loadStake() {
+  const stake = await arne.stakeOf("", state.wallet.address).catch(() => null);
+  if (!stake) return;
+  $("stake-amount").textContent = formatAmount(arne.nativeAsset(state.status.network), stake.stake);
+  $("stake-delegate").textContent = stake.delegation || "—";
+  const body = $("unbonding");
+  body.replaceChildren();
+  for (const entry of stake.unbonding ?? []) {
+    const row = el("tr");
+    row.append(
+      el("td", formatAmount(arne.nativeAsset(state.status.network), entry.amount), { class: "num" }),
+      el("td", new Date(entry.release * 1000).toISOString()),
+    );
+    body.append(row);
+  }
+}
+
+async function loadHistory() {
+  const note = $("history-note");
+  note.textContent = "scanning the newest blocks…";
+  const history = await arne.historyFor("", state.wallet.address, 25);
+  const body = $("history");
+  body.replaceChildren();
+  for (const row of history.rows) {
+    const line = el("tr");
+    line.append(
+      el("td", row.height),
+      el("td", row.direction),
+      el("td", row.counterparty, { class: "mono" }),
+      el("td", formatAmount(row.asset, row.amount) + " " + assetInfo(row.asset).symbol, { class: "num" }),
+      el("td", row.success ? formatAmount(row.fee_asset, row.fee) : "failed"),
+    );
+    const link = el("a", row.hash.slice(0, 12) + "…", { href: "/explorer#/tx/" + row.hash });
+    const cell = el("td");
+    cell.append(link);
+    line.append(cell);
+    body.append(line);
+  }
+  note.textContent = history.rows.length
+    ? `looked back ${history.scanned} block(s)` + (history.truncated ? ", older transactions not shown" : "")
+    : `no transfers in the last ${history.scanned} block(s)`;
+}
+
+// --- wallet lifecycle -----------------------------------------------------
+
+async function openWallet(record) {
+  state.wallet = await arne.walletFromMnemonic(record.mnemonic, state.status.network, { index: record.index ?? 0 });
+  renderWallet();
+  await refresh();
+  await Promise.all([loadHistory(), loadStake()]);
+}
+
+async function createWallet() {
+  $("setup-error").textContent = "";
+  try {
+    const words = await arne.loadWordlist();
+    const mnemonic = await arne.newMnemonic(words);
+    await arne.validateMnemonic(mnemonic, words);
+    state.words = mnemonic.split(" ");
+    const list = $("words");
+    list.replaceChildren(...state.words.map((word) => el("li", word)));
+    show("setup", false);
+    show("new-wallet", true);
+  } catch (error) {
+    $("setup-error").textContent = error.message;
+  }
+}
+
+async function restoreWallet() {
+  $("setup-error").textContent = "";
+  try {
+    const words = await arne.loadWordlist();
+    const mnemonic = $("mnemonic").value.trim().replace(/\s+/g, " ");
+    await arne.validateMnemonic(mnemonic, words);
+    const index = Number($("account").value || 0);
+    await saveKey({ mnemonic, index });
+    await openWallet({ mnemonic, index });
+  } catch (error) {
+    $("setup-error").textContent = error.message;
+  }
+}
+
+// --- send -----------------------------------------------------------------
+
+function review(event) {
+  event.preventDefault();
+  $("send-status").textContent = "";
+  try {
+    const asset = $("send-asset").value;
+    const to = $("send-to").value.trim();
+    arne.validateAddress(to, state.status.network);
+    const amount = arne.parseUnits($("send-amount").value, assetInfo(asset).decimals);
+    const balance = BigInt(state.account?.balances?.[asset] ?? 0);
+    if (amount > balance) throw new Error("amount above your balance");
+    const memo = $("send-memo").value.trim();
+    if (memo.length > 256) throw new Error("memo above 256 bytes");
+    state.pending = { asset, to, amount, memo };
+    const detail = $("confirm-detail");
+    detail.replaceChildren(
+      el("dt", "from"), el("dd", state.wallet.address),
+      el("dt", "to"), el("dd", to),
+      el("dt", "amount"), el("dd", formatAmount(asset, amount) + " " + assetInfo(asset).symbol),
+      el("dt", "memo"), el("dd", memo || "—"),
+      el("dt", "fee cap"), el("dd", "10000 base units of " + arne.nativeAsset(state.status.network)),
+      el("dt", "expires"), el("dd", "one hour after signing"),
+    );
+    show("confirm", true);
+  } catch (error) {
+    status(error.message, true);
+  }
+}
+
+async function signAndSend() {
+  if (!state.pending) return;
+  const button = $("sign-send");
+  button.disabled = true;
+  status("signing and submitting…");
+  try {
+    const account = await arne.account("", state.wallet.address);
+    const built = await arne.buildTransfer(state.wallet, {
+      ...state.pending,
+      nonce: account.nonce,
+      feeAsset: arne.nativeAsset(state.status.network),
+    });
+    const result = await arne.submitTx("", built.bytes);
+    status("accepted: " + built.hash + " (check the explorer)", false);
+    $("send-status").className = "ok";
+    show("confirm", false);
+    state.pending = null;
+    $("send-form").reset();
+    await refresh();
+    await loadHistory();
+  } catch (error) {
+    status(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// --- staking --------------------------------------------------------------
+
+async function stakeTx(type) {
+  const value = $("stake-value").value.trim();
+  const statusNode = $("stake-status");
+  try {
+    const amount = arne.parseUnits(value, 8);
+    const account = await arne.account("", state.wallet.address);
+    const built = await arne.buildTx(state.wallet, type, { amount }, {
+      nonce: account.nonce,
+      feeAsset: arne.nativeAsset(state.status.network),
+    });
+    await arne.submitTx("", built.bytes);
+    statusNode.textContent = type + " accepted: " + built.hash;
+    statusNode.className = "ok";
+    $("stake-form").reset();
+    await refresh();
+    await loadStake();
+  } catch (error) {
+    statusNode.textContent = error.message;
+    statusNode.className = "bad";
+  }
+}
+
+// --- appearance and boot --------------------------------------------------
+
+for (const axis of ["material", "theme", "density"]) {
+  const key = "arne-explorer-" + axis;
+  const saved = localStorage.getItem(key);
+  if (saved) document.documentElement.setAttribute("data-" + axis, saved);
+  const select = $(axis);
+  select.value = document.documentElement.getAttribute("data-" + axis);
+  select.addEventListener("change", () => {
+    document.documentElement.setAttribute("data-" + axis, select.value);
+    localStorage.setItem(key, select.value);
+  });
+}
+
+$("create").addEventListener("click", createWallet);
+$("restore").addEventListener("click", restoreWallet);
+$("saved").addEventListener("click", async () => {
+  const mnemonic = state.words.join(" ");
+  await saveKey({ mnemonic, index: 0 });
+  await openWallet({ mnemonic, index: 0 });
+});
+$("copy").addEventListener("click", () => navigator.clipboard.writeText(state.wallet.address));
+$("copy-uri").addEventListener("click", () => navigator.clipboard.writeText($("receive-uri").textContent));
+$("refresh").addEventListener("click", async () => { await refresh(); await loadHistory(); await loadStake(); });
+$("forget").addEventListener("click", async () => {
+  await forgetKey();
+  location.reload();
+});
+$("faucet").addEventListener("click", async () => {
+  const node = $("account-status");
+  try {
+    await arne.faucet("", state.wallet.address);
+    node.textContent = "faucet transaction submitted";
+    node.className = "ok";
+    setTimeout(refresh, 1500);
+  } catch (error) {
+    node.textContent = error.message;
+    node.className = "bad";
+  }
+});
+$("send-form").addEventListener("submit", review);
+$("cancel").addEventListener("click", () => { state.pending = null; show("confirm", false); });
+$("sign-send").addEventListener("click", signAndSend);
+$("history-refresh").addEventListener("click", loadHistory);
+$("stake-form").addEventListener("submit", (event) => { event.preventDefault(); stakeTx("bond"); });
+$("unbond").addEventListener("click", () => stakeTx("unbond"));
+
+(async function boot() {
+  try {
+    state.status = await arne.status("");
+    const record = await loadKey();
+    if (record) {
+      await openWallet(record);
+    } else {
+      show("setup", true);
+      $("status").textContent = state.status.network;
+    }
+  } catch (error) {
+    $("status").textContent = "node unreachable";
+    $("status").className = "bad";
+    show("setup", true);
+    $("setup-error").textContent = "Could not read the node: " + error.message;
+  }
+})();
+</script>

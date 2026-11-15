@@ -12,9 +12,11 @@ Protocol `arne/1`, API `v1`, transaction version `1`.
 - Auth: `Authorization: Bearer <key or JWT>` on protected operations; reads are public
 
 Every node also serves a read-only HTML explorer at `/explorer` (and `/`
-redirects to it). It is not part of this document: it calls the same public
-`/v1` endpoints and cannot write anything. See
-[operator-guide.md](operator-guide.md#read-only-explorer).
+redirects to it) and a self-custody wallet at `/wallet`. Neither is part of this
+document: they call the same public `/v1` endpoints, and the wallet's only write
+is a signed transaction. See
+[operator-guide.md](operator-guide.md#read-only-explorer) and
+[operator-guide.md](operator-guide.md#self-custody-wallet).
 
 ## Authentication
 
@@ -305,6 +307,26 @@ devnet ledger loop, returns `503 UNAVAILABLE`.
   ]
 }
 ```
+
+### Staking
+
+| Method | Path | Query | Description |
+| --- | --- | --- | --- |
+| GET | `/v1/staking/accounts/{address}` | — | Bonded stake, delegation, and pending unbonds |
+
+```json
+{
+  "address": "arce-devnet1…", "stake": 500000000,
+  "delegation": "arce-devnet1…",
+  "unbonding": [{"amount": 100000000, "release": 1762000000}]
+}
+```
+
+`stake` is bonded native ARCE in base units, `release` is the Unix time when an
+unbond becomes withdrawable, and `delegation` is omitted when the account votes
+for itself. The position comes from the ledger, so the route works on a node
+without a consensus engine. Bond, unbond, delegate, and withdraw with the
+signed transactions `bond`, `unbond`, `delegate`, and `withdraw_unbonded`.
 
 ### Blocks and transactions
 

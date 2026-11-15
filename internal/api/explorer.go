@@ -71,7 +71,7 @@ p.bad{color:var(--state-danger-content)}
 </style>
 <header>
 <span class="brand">ARNE explorer</span>
-<nav><a href="#/">blocks</a><a href="#/assets">assets</a><a href="#/validators">validators</a><a href="#/governance">governance</a></nav>
+<nav><a href="#/">blocks</a><a href="#/assets">assets</a><a href="#/validators">validators</a><a href="#/governance">governance</a><a href="/wallet">wallet</a></nav>
 <span id="status">loading</span>
 <span class="spacer"></span>
 <form id="search"><input id="q" aria-label="search" placeholder="height, tx hash, address, or asset id"></form>

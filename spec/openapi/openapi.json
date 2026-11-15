@@ -2818,10 +2818,95 @@
           }
         }
       }
+    },
+    "/v1/staking/accounts/{address}": {
+      "get": {
+        "tags": [
+          "Staking"
+        ],
+        "summary": "Read one account's staking position",
+        "description": "Bonded stake, delegation, and pending unbonds come from the ledger, so the route works without a consensus engine.",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "description": "Bech32m account address.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The account's staking position.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Stake"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "Stake": {
+        "type": "object",
+        "required": [
+          "address",
+          "stake",
+          "unbonding"
+        ],
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "stake": {
+            "type": "integer",
+            "format": "uint64",
+            "description": "Bonded native ARCE in base units."
+          },
+          "delegation": {
+            "type": "string",
+            "description": "Account this voter delegated to, when set."
+          },
+          "unbonding": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "amount",
+                "release"
+              ],
+              "properties": {
+                "amount": {
+                  "type": "integer",
+                  "format": "uint64"
+                },
+                "release": {
+                  "type": "integer",
+                  "format": "uint64",
+                  "description": "Unix time when the entry becomes withdrawable."
+                }
+              }
+            }
+          }
+        }
+      },
       "ValidatorSet": {
         "type": "object",
         "required": [

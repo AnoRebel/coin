@@ -36,6 +36,10 @@ The node prints its funder and faucet addresses. The funder (account index 0)
 holds 1,000 ARCE; the faucet (index 1) hands out devnet funds. Use the mnemonic
 the node printed for both accounts.
 
+Then open <http://127.0.0.1:8080/wallet> for a self-custody wallet served by the
+same node: create a wallet, press "Get devnet funds", and send a payment without
+copying a mnemonic into a terminal. The explorer is at `/explorer`.
+
 Set these shell variables once so the rest of the page works unchanged:
 
 ```sh
@@ -255,7 +259,8 @@ and the JSON-RPC methods.
 
 ## What is not a live demo
 
-The shielded transfer pool, MLS group messaging, a browser wallet, the web
-console, Helm/Terraform deployment, and automatic validator key rotation are
-specified or partially built, not shipped. Each guide marks what is real, and
-the code wins over the docs.
+The shielded transfer pool, MLS group messaging, the team workspace console,
+Helm/Terraform deployment, and automatic validator key rotation are specified
+or partially built, not shipped. The explorer, the browser wallet, and the
+read-only API are live on every node. Each guide marks what is real, and the
+code wins over the docs.

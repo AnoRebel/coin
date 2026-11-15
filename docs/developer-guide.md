@@ -90,7 +90,7 @@ Point the SDKs and CLI at that address for local work.
 | `internal/profile` | Network profiles: identity, genesis pin, seed peers, release channel |
 | `internal/timesync` | SNTP clock-skew measurement and the validator signing gate |
 | `internal/statesync` | Snapshot trust: digest, chained blocks, commit certificate, quorum |
-| `internal/api` | Echo REST `/v1`, JSON-RPC, SSE, read-only explorer, auth, rate limit |
+| `internal/api` | Echo REST `/v1`, JSON-RPC, SSE, read-only explorer, browser wallet, auth, rate limit |
 | `python/arne` | Full parity node (same module split) |
 | `python/arne/rocksstore.py` | RocksDB store with the Go key schema and atomic commits |
 | `apps/docs` | Docus documentation site for `coin.anorebel.net` |
