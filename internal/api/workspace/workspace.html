@@ -1,0 +1,1039 @@
+<!doctype html>
+<html lang="en" data-material="folio" data-theme="dark" data-density="comfortable" data-platform="web">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ARNE workspace</title>
+<meta name="description" content="Channels, invoices, payroll, members, and the audit trail for a team on an AnoRebelNetwork node.">
+<link rel="stylesheet" href="/explorer/theme.css">
+<link rel="stylesheet" href="/explorer/app.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+<a class="brand" href="/workspace">ARNE workspace</a>
+<nav class="site-nav" aria-label="Sections">
+<a href="/explorer">Explorer</a>
+<a href="/wallet">Wallet</a>
+<a href="/workspace" aria-current="page">Workspace</a>
+</nav>
+<span class="spacer"></span>
+<span id="status" class="status-pill" role="status">connecting</span>
+<details class="appearance">
+<summary>Appearance</summary>
+<div class="panel">
+<label><span class="cn-label">material</span>
+<select id="material">
+<option value="refraction">refraction</option>
+<option value="tactile">tactile</option>
+<option value="signal">signal</option>
+<option value="folio" selected>folio</option>
+<option value="bloom">bloom</option>
+<option value="hybrid">hybrid</option>
+</select></label>
+<label><span class="cn-label">theme</span>
+<select id="theme">
+<option value="dark" selected>dark</option>
+<option value="light">light</option>
+<option value="high-contrast">high contrast</option>
+</select></label>
+<label><span class="cn-label">density</span>
+<select id="density">
+<option value="compact">compact</option>
+<option value="comfortable" selected>comfortable</option>
+<option value="spacious">spacious</option>
+</select></label>
+</div>
+</details>
+</header>
+
+<main id="main" class="page" tabindex="-1">
+
+<header class="page-head">
+<p class="eyebrow">Team</p>
+<h1>Work together on one ledger</h1>
+<p class="lede">A workspace binds an API key to a role, keeps a channel log, and lets the browser key sign invoices and payroll. Everything below runs against the node that served this page.</p>
+</header>
+
+<section class="panel" id="session-panel">
+<div class="panel-head"><h2>Session</h2><span class="hint" id="session-hint">No API key</span></div>
+<div id="session-open">
+<div class="form-grid two">
+<label class="field"><span>API key</span><input id="api-key" type="password" autocomplete="off" spellcheck="false">
+<span class="hint">Kept in this tab's session storage, never in the URL.</span></label>
+<label class="field"><span>Display name</span><input id="sender" maxlength="128" placeholder="ada">
+<span class="hint">Used only when this node has no workspace file.</span></label>
+</div>
+<div class="btn-row"><button id="connect" class="btn primary">Connect</button></div>
+</div>
+<div id="session-identity" hidden>
+<dl class="facts">
+<dt>Actor</dt><dd id="actor" class="mono"></dd>
+<dt>Role</dt><dd id="role"></dd>
+<dt>Permissions</dt><dd id="permissions" class="chips"></dd>
+</dl>
+<div class="btn-row"><button id="forget-session" class="btn ghost danger">Forget key</button></div>
+</div>
+<p id="session-error" class="alert bad" role="alert"></p>
+<p id="session-note" class="alert" hidden></p>
+</section>
+
+<nav class="subnav" aria-label="Workspace sections">
+<a href="#/channels" data-view="channels">Channels</a>
+<a href="#/invoices" data-view="invoices">Invoices</a>
+<a href="#/payroll" data-view="payroll">Payroll</a>
+<a href="#/members" data-view="members">Members</a>
+<a href="#/audit" data-view="audit">Audit</a>
+</nav>
+
+<!-- channels ------------------------------------------------------------- -->
+<section id="view-channels" hidden>
+<header class="page-head">
+<h2>Channels</h2>
+<p class="lede">Ordered, replayable messages. With a passphrase, each message is sealed in this tab before it reaches the node; without one, the node stores plaintext.</p>
+</header>
+
+<div class="panel">
+<div class="form-grid two">
+<label class="field"><span>Channel</span><input id="channel" value="general" maxlength="128"></label>
+<label class="field"><span>Passphrase</span><input id="channel-pass" type="password" autocomplete="off">
+<span class="hint">Everyone on the channel types the same one. Kept for this tab only.</span></label>
+</div>
+<div class="btn-row">
+<button id="unlock" class="btn primary">Unlock</button>
+<button id="lock" class="btn ghost" hidden>Lock</button>
+<button id="reload" class="btn ghost">Reload</button>
+</div>
+<p id="channel-state" class="muted" role="status"></p>
+</div>
+
+<div class="panel">
+<div class="panel-head"><h3>Messages</h3><span class="hint" id="channel-count"></span></div>
+<ol id="messages" class="messages"></ol>
+<p id="messages-empty" class="empty" hidden><strong>No messages yet</strong><span>Send the first one below.</span></p>
+<form id="composer" class="form-grid">
+<label class="field"><span>Message</span><textarea id="message-text" maxlength="4096" required placeholder="What does the team need to know?"></textarea></label>
+<div class="btn-row"><button class="btn primary" type="submit">Send</button>
+<span class="hint" id="seal-hint">Plaintext: unlock a channel to seal messages.</span></div>
+</form>
+<p id="send-state" class="muted" role="status"></p>
+</div>
+</section>
+
+<!-- invoices ------------------------------------------------------------- -->
+<section id="view-invoices" hidden>
+<header class="page-head">
+<h2>Invoices</h2>
+<p class="lede">An invoice is an on-chain intent signed by your account: a reference, an amount, and optionally an expiry. The payer attaches the intent to a transfer, so the chain records who paid it and when.</p>
+</header>
+
+<p id="invoice-wallet" class="alert" hidden></p>
+
+<div class="pair">
+<section class="panel">
+<div class="panel-head"><h3>New invoice</h3></div>
+<form id="invoice-form" class="form-grid">
+<div class="form-grid two">
+<label class="field"><span>Reference</span><input id="invoice-reference" required placeholder="INV-2041" maxlength="64">
+<span class="hint">Letters, digits, <code>_</code> and <code>-</code>.</span></label>
+<label class="field"><span>Amount</span><input id="invoice-amount" inputmode="decimal" required placeholder="0.0"></label>
+</div>
+<div class="form-grid two">
+<label class="field"><span>Asset</span><select id="invoice-asset"></select></label>
+<label class="field"><span>Expires in</span><input id="invoice-expiry" type="number" min="0" value="0" placeholder="0">
+<span class="hint">Minutes. 0 means no expiry.</span></label>
+</div>
+<label class="field"><span>Memo</span><input id="invoice-memo" maxlength="256">
+<span class="hint">Public on chain and inside the payment URI.</span></label>
+<div class="btn-row"><button id="invoice-review" type="submit" class="btn primary">Review</button></div>
+</form>
+<div id="invoice-confirm" hidden>
+<div class="panel quiet">
+<div class="panel-head"><h3>Confirm</h3></div>
+<dl id="invoice-detail" class="facts"></dl>
+<div class="btn-row">
+<button id="invoice-sign" class="btn primary">Sign and send</button>
+<button id="invoice-cancel" class="btn ghost">Cancel</button>
+</div>
+</div>
+</div>
+<p id="invoice-status" class="muted" role="status"></p>
+</section>
+
+<section class="panel">
+<div class="panel-head"><h3>Look up</h3></div>
+<form id="lookup-form" class="form-grid">
+<label class="field"><span>Intent ID</span><input id="lookup-id" class="mono" placeholder="32 hex characters" maxlength="32"></label>
+<div class="btn-row"><button class="btn" type="submit">Find</button></div>
+</form>
+<div id="lookup-result"></div>
+</section>
+</div>
+
+<div class="panel" id="invoice-share" hidden>
+<div class="panel-head"><h3>Share this invoice</h3><span class="hint" id="invoice-id" class="mono"></span></div>
+<label class="field"><span>Payment URI</span>
+<span class="copy-row"><span id="invoice-uri" class="value"></span><button id="copy-uri" class="btn" type="button">Copy</button></span>
+<span class="hint">The payer's wallet reads the amount, asset, memo, and intent from this string.</span></label>
+</div>
+</section>
+
+<!-- payroll -------------------------------------------------------------- -->
+<section id="view-payroll" hidden>
+<header class="page-head">
+<h2>Payroll</h2>
+<p class="lede">One signed batch pays many addresses. Atomic rejects the whole run if any row fails; best effort pays what it can and reports each row.</p>
+</header>
+
+<p id="payroll-wallet" class="alert" hidden></p>
+
+<div class="pair">
+<section class="panel">
+<div class="panel-head"><h3>Rows</h3><span class="hint">One per line: address and amount</span></div>
+<form id="payroll-form" class="form-grid">
+<label class="field"><span>Payments</span>
+<textarea id="payroll-rows" class="mono" spellcheck="false" rows="8" placeholder="arce-devnet1…  1250&#10;arce-devnet1…  980.5"></textarea>
+<span class="hint">Separate the address and the amount with a space, tab, or comma.</span></label>
+<div class="form-grid two">
+<label class="field"><span>Asset</span><select id="payroll-asset"></select></label>
+<label class="field"><span>If a row fails</span><select id="payroll-mode">
+<option value="atomic" selected>Reject the whole batch</option>
+<option value="best_effort">Pay the other rows</option>
+</select></label>
+</div>
+<div class="btn-row"><button class="btn primary" type="submit">Sign and send</button></div>
+</form>
+<p id="payroll-status" class="muted" role="status"></p>
+</section>
+
+<section class="panel">
+<div class="panel-head"><h3>Preview</h3><span class="hint" id="payroll-total"></span></div>
+<div id="payroll-preview"><p class="muted">Paste rows to see the run before signing.</p></div>
+</section>
+</div>
+
+<section class="panel" id="payroll-result" hidden>
+<div class="panel-head"><h3>Result</h3><span class="hint" id="payroll-hash" class="mono"></span></div>
+<div id="payroll-events"></div>
+</section>
+</section>
+
+<!-- members -------------------------------------------------------------- -->
+<section id="view-members" hidden>
+<header class="page-head">
+<h2>Members</h2>
+<p class="lede">Roles decide what a key may do. The last owner cannot be removed, so a workspace cannot lock itself out.</p>
+</header>
+<p id="members-locked" class="alert" hidden>Connect a workspace API key to see members.</p>
+<div class="panel" id="members-body" hidden>
+<div class="panel-head"><h3>People</h3><span class="hint" id="members-count"></span></div>
+<div class="table-wrap">
+<table class="data">
+<thead><tr><th>Member</th><th>Role</th><th class="right">Action</th></tr></thead>
+<tbody id="members"></tbody>
+</table>
+</div>
+<p class="hint">Members are added in the node's workspace file. Roles and removals here are written back to it.</p>
+<p id="members-status" class="muted" role="status"></p>
+</div>
+</section>
+
+<!-- audit ---------------------------------------------------------------- -->
+<section id="view-audit" hidden>
+<header class="page-head">
+<h2>Audit</h2>
+<p class="lede">Every privileged attempt, allowed or refused, in the order the node recorded it.</p>
+</header>
+<p id="audit-locked" class="alert" hidden>Connect a workspace API key with the audit permission to read the log.</p>
+<div class="panel" id="audit-body" hidden>
+<div class="panel-head"><h3>Entries</h3><span class="hint" id="audit-count"></span></div>
+<div class="table-wrap">
+<table class="data">
+<thead><tr><th>Seq</th><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Result</th></tr></thead>
+<tbody id="audit"></tbody>
+</table>
+</div>
+<p id="audit-empty" class="empty" hidden><strong>Nothing recorded yet</strong><span>The log fills as members act.</span></p>
+<p id="audit-status" class="muted" role="status"></p>
+</div>
+</section>
+
+</main>
+
+<script type="module">
+import * as arne from "/wallet/wallet.js";
+import { channelKey, openMessage, sealMessage } from "/workspace/channel.js";
+
+const SESSION_KEY = "arne-workspace-key";
+const SESSION_SENDER = "arne-workspace-sender";
+const SESSION_PASS = "arne-workspace-pass:";
+const views = ["channels", "invoices", "payroll", "members", "audit"];
+
+const state = {
+  key: "", actor: "", role: "", permissions: [], open: false,
+  status: null, assets: [], wallet: null,
+  channel: "general", channelCrypto: null, messages: [], pending: null,
+};
+
+const $ = (id) => document.getElementById(id);
+const show = (id, visible = true) => { $(id).hidden = !visible; };
+
+function el(tag, text, attrs) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  if (attrs) {
+    for (const [key, value] of Object.entries(attrs)) {
+      if (value === null || value === undefined || value === false) continue;
+      node.setAttribute(key, value);
+    }
+  }
+  return node;
+}
+
+// api calls the node with the workspace key when one is connected, and keeps
+// the node's error code so callers can tell "no workspace file" from "bad key".
+async function api(path, options = {}) {
+  const headers = { Accept: "application/json", ...(options.headers || {}) };
+  if (state.key) headers.Authorization = "Bearer " + state.key;
+  const response = await fetch(path, { ...options, headers });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error((body.error && body.error.message) || response.statusText || "request failed");
+    error.status = response.status;
+    error.code = (body.error && body.error.code) || "";
+    throw error;
+  }
+  return body;
+}
+
+const say = (id, text, tone) => {
+  const node = $(id);
+  node.textContent = text || "";
+  node.className = tone || "muted";
+};
+
+// --- appearance and status ------------------------------------------------
+
+for (const axis of ["material", "theme", "density"]) {
+  const key = "arne-explorer-" + axis;
+  const saved = localStorage.getItem(key);
+  if (saved) document.documentElement.setAttribute("data-" + axis, saved);
+  const select = $(axis);
+  select.value = document.documentElement.getAttribute("data-" + axis);
+  select.addEventListener("change", () => {
+    document.documentElement.setAttribute("data-" + axis, select.value);
+    localStorage.setItem(key, select.value);
+  });
+}
+
+async function refreshStatus() {
+  try {
+    const status = await arne.status("");
+    state.status = status;
+    $("status").textContent = status.network + " · height " + status.height + (status.halted ? " · halted" : "");
+    $("status").classList.toggle("bad", Boolean(status.halted));
+  } catch {
+    $("status").textContent = "node unreachable";
+    $("status").classList.add("bad");
+  }
+}
+
+// --- wallet (shared with /wallet, same origin) ----------------------------
+
+function openDB() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open("arne-wallet", 1);
+    request.onupgradeneeded = () => request.result.createObjectStore("keys");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function loadWalletRecord() {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("keys", "readonly");
+    const request = tx.objectStore("keys").get("wallet");
+    tx.oncomplete = () => { db.close(); resolve(request.result); };
+    tx.onerror = () => { db.close(); reject(tx.error); };
+  });
+}
+
+function assetInfo(id) {
+  const known = state.assets.find((asset) => asset.id === id);
+  if (known) return known;
+  if (id === arne.nativeAsset(state.status.network)) return { id, symbol: "ARCE", decimals: 8 };
+  return { id, symbol: id.split(":")[0].toUpperCase(), decimals: 0 };
+}
+
+const formatAmount = (id, value) => arne.formatUnits(value, assetInfo(id).decimals);
+
+// shortAddress keeps a table column narrow without hiding which account it is.
+function shortAddress(address) {
+  const text = String(address || "");
+  return text.length > 24 ? text.slice(0, 12) + "…" + text.slice(-6) : text;
+}
+
+function fillAssetSelect(select, preferred) {
+  const balances = Object.keys(state.account?.balances ?? {}).sort();
+  const ids = balances.length ? balances : [arne.nativeAsset(state.status.network)];
+  select.replaceChildren();
+  for (const id of ids) {
+    const info = assetInfo(id);
+    select.append(el("option", info.symbol + " · " + id, { value: id }));
+  }
+  if (preferred && ids.includes(preferred)) select.value = preferred;
+}
+
+async function loadWallet() {
+  try {
+    const record = await loadWalletRecord();
+    if (!record) return null;
+    state.wallet = await arne.walletFromMnemonic(record.mnemonic, state.status.network, { index: record.index ?? 0 });
+    state.account = await arne.account("", state.wallet.address);
+    return state.wallet;
+  } catch {
+    return null;
+  }
+}
+
+async function refreshAssets() {
+  state.assets = await arne.assets("").catch(() => []);
+  fillAssetSelect($("invoice-asset"));
+  fillAssetSelect($("payroll-asset"));
+}
+
+// Submit a signed envelope with the workspace key attached, then wait for the
+// receipt so the page can report per-item results.
+async function submitAndWait(bytes, timeout = 15000) {
+  const accepted = await api("/v1/transactions", {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: bytes,
+  });
+  const hash = accepted.hash;
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    try {
+      return { hash, receipt: await api("/v1/transactions/" + hash) };
+    } catch (error) {
+      if (error.status !== 404) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+  return { hash, receipt: null };
+}
+
+async function nextNonce() {
+  const account = await arne.account("", state.wallet.address);
+  state.account = account;
+  return account.nonce;
+}
+
+// --- session --------------------------------------------------------------
+
+function renderSession() {
+  const connected = Boolean(state.key);
+  show("session-open", !connected);
+  show("session-identity", connected);
+  $("session-hint").textContent = connected ? "Connected" : "No API key";
+  if (connected) {
+    $("actor").textContent = state.actor || "—";
+    $("role").textContent = state.role || "no workspace file";
+    $("permissions").replaceChildren(...(state.permissions.length
+      ? state.permissions.map((action) => el("span", action, { class: "badge plain" }))
+      : [el("span", "open node: every action allowed", { class: "muted" })]));
+  }
+  if (state.open) {
+    $("session-note").textContent =
+      "This node has no workspace file, so it accepts anonymous writes. A display name is attached to channel messages; roles and audit stay empty.";
+    show("session-note", true);
+  } else {
+    show("session-note", false);
+  }
+  // Re-render the visible view: a connect or a forget changes what the node
+  // will answer, and a stale error from before the key must not survive it.
+  route();
+}
+
+async function connect(key) {
+  state.key = key.trim();
+  state.actor = "";
+  state.role = "";
+  state.permissions = [];
+  state.open = false;
+  $("session-error").textContent = "";
+  try {
+    const ws = await api("/v1/workspace");
+    state.actor = ws.actor;
+    state.role = ws.role;
+    state.permissions = ws.permissions || [];
+  } catch (error) {
+    if (error.status === 404) {
+      state.open = true;
+    } else {
+      state.key = "";
+      sessionStorage.removeItem(SESSION_KEY);
+      $("session-error").textContent = error.message;
+    }
+  }
+  if (state.key) sessionStorage.setItem(SESSION_KEY, state.key);
+  renderSession();
+}
+
+// --- channels -------------------------------------------------------------
+
+function randomID() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function channelName() {
+  return $("channel").value.trim() || "general";
+}
+
+function renderChannelState() {
+  $("channel-state").className = "muted";
+  const locked = state.channelCrypto === null;
+  $("channel-state").textContent = locked
+    ? "Locked. Sealed messages stay unreadable here until you unlock; plaintext ones show as sent."
+    : "Unlocked for " + state.channel + ". New messages are sealed in this tab before sending.";
+  show("lock", !locked);
+  show("unlock", locked);
+  $("seal-hint").textContent = locked
+    ? "Plaintext: unlock the channel to seal messages."
+    : "Sealed with the channel passphrase before sending.";
+}
+
+async function unlockChannel() {
+  const name = channelName();
+  const passphrase = $("channel-pass").value;
+  try {
+    state.channelCrypto = await channelKey(passphrase, name);
+    state.channel = name;
+    sessionStorage.setItem(SESSION_PASS + name, passphrase);
+    renderChannelState();
+    await loadMessages();
+  } catch (error) {
+    say("channel-state", error.message, "bad");
+  }
+}
+
+function lockChannel() {
+  state.channelCrypto = null;
+  $("channel-pass").value = "";
+  sessionStorage.removeItem(SESSION_PASS + state.channel);
+  renderChannelState();
+  loadMessages();
+}
+
+async function loadMessages() {
+  const name = channelName();
+  state.channel = name;
+  try {
+    const body = await api("/v1/channels/" + encodeURIComponent(name) + "/messages?limit=200");
+    state.messages = body.items ?? [];
+    $("channel-count").textContent = state.messages.length + " in view";
+    renderChannelState();
+    await renderMessages();
+  } catch (error) {
+    say("channel-state", error.message, "bad");
+  }
+}
+
+async function renderMessages() {
+  const list = $("messages");
+  list.replaceChildren();
+  show("messages-empty", state.messages.length === 0);
+  for (const message of state.messages) {
+    const item = el("li");
+    const head = el("div", null, { class: "message-head" });
+    head.append(el("span", message.sender, { class: "mono" }));
+    head.append(el("span", new Date(message.time * 1000).toLocaleString(), { class: "tertiary" }));
+    head.append(el("span", "#" + message.seq, { class: "tertiary num" }));
+    if (message.ciphertext) head.append(el("span", "sealed", { class: "badge plain" }));
+    item.append(head);
+    const body = el("p", null, { class: "message-body" });
+    if (message.ciphertext) {
+      if (state.channelCrypto === null) {
+        body.textContent = "Encrypted message. Unlock the channel to read it.";
+        body.classList.add("muted");
+      } else {
+        try {
+          body.textContent = await openMessage(state.channelCrypto, message.ciphertext);
+        } catch {
+          body.textContent = "Cannot decrypt: this passphrase does not match the sender's.";
+          body.classList.add("bad-text");
+        }
+      }
+    } else {
+      body.textContent = message.text || message.notice || message.payment || "";
+    }
+    item.append(body);
+    list.append(item);
+  }
+}
+
+async function sendMessage(event) {
+  event.preventDefault();
+  const text = $("message-text").value;
+  if (!text.trim()) return;
+  const name = channelName();
+  say("send-state", "sending…");
+  try {
+    const payload = { client_id: randomID(), kind: "text" };
+    if (state.channelCrypto !== null) payload.ciphertext = await sealMessage(state.channelCrypto, text);
+    else payload.text = text;
+    if (!state.key) {
+      const sender = ($("sender").value || sessionStorage.getItem(SESSION_SENDER) || "").trim();
+      if (!sender) throw new Error("enter a display name in Session first");
+      sessionStorage.setItem(SESSION_SENDER, sender);
+      payload.sender = sender;
+    }
+    await api("/v1/channels/" + encodeURIComponent(name) + "/messages", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    $("message-text").value = "";
+    say("send-state", "sent");
+    await loadMessages();
+  } catch (error) {
+    say("send-state", error.message, "bad");
+  }
+}
+
+// --- invoices -------------------------------------------------------------
+
+function intentID(network, payee, reference) {
+  return arne.sha256Hex(new TextEncoder().encode("arne-intent-v1\0" + network + "\0" + payee + "\0" + reference))
+    .then((hex) => hex.slice(0, 32));
+}
+
+function paymentURI(invoice) {
+  const values = [
+    ["amount", invoice.amount],
+    ["asset", invoice.asset],
+    ["expires", invoice.expires],
+    ["intent", invoice.id],
+    ["memo", invoice.memo],
+    ["network", state.status.network],
+  ].filter(([, value]) => value !== undefined && value !== null && value !== "");
+  const scheme = state.status.network.startsWith("arne:consortium/") ? "arne" : "arce";
+  return scheme + ":" + invoice.payee + "?" + values.map(([key, value]) =>
+    encodeURIComponent(key) + "=" + encodeURIComponent(value)).join("&");
+}
+
+function requireWallet(noticeId) {
+  if (state.wallet) { show(noticeId, false); return true; }
+  $(noticeId).replaceChildren(
+    el("span", "No browser key on this origin. "),
+    el("a", "Create or restore one in the wallet", { href: "/wallet" }),
+    el("span", ", then come back."),
+  );
+  show(noticeId, true);
+  return false;
+}
+
+async function reviewInvoice(event) {
+  event.preventDefault();
+  say("invoice-status", "");
+  if (!requireWallet("invoice-wallet")) return;
+  try {
+    const reference = $("invoice-reference").value.trim();
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(reference)) throw new Error("reference: letters, digits, _ or -, up to 64");
+    const asset = $("invoice-asset").value;
+    const amount = arne.parseUnits($("invoice-amount").value, assetInfo(asset).decimals);
+    if (amount === 0n) throw new Error("amount must be positive");
+    const memo = $("invoice-memo").value.trim();
+    const minutes = Number($("invoice-expiry").value || 0);
+    const expires = minutes > 0 ? BigInt(Math.floor(Date.now() / 1000) + minutes * 60) : 0n;
+    const id = await intentID(state.status.network, state.wallet.address, reference);
+    state.pending = { reference, asset, amount, memo, expires, id };
+    const detail = $("invoice-detail");
+    detail.replaceChildren(
+      el("dt", "payee"), el("dd", state.wallet.address, { class: "mono" }),
+      el("dt", "reference"), el("dd", reference),
+      el("dt", "amount"), el("dd", formatAmount(asset, amount) + " " + assetInfo(asset).symbol),
+      el("dt", "memo"), el("dd", memo || "—"),
+      el("dt", "expires"), el("dd", minutes > 0 ? minutes + " minutes" : "never"),
+      el("dt", "intent id"), el("dd", id, { class: "mono" }),
+      el("dt", "fee cap"), el("dd", "10000 base units of " + arne.nativeAsset(state.status.network)),
+    );
+    show("invoice-confirm", true);
+  } catch (error) {
+    say("invoice-status", error.message, "bad");
+  }
+}
+
+async function signInvoice() {
+  if (!state.pending) return;
+  const button = $("invoice-sign");
+  button.disabled = true;
+  say("invoice-status", "signing…");
+  try {
+    const pending = state.pending;
+    const payload = { reference: pending.reference, asset: pending.asset, amount: pending.amount };
+    if (pending.memo) payload.memo = pending.memo;
+    if (pending.expires > 0n) payload.expires_at = pending.expires;
+    const built = await arne.buildTx(state.wallet, "create_intent", payload, {
+      nonce: await nextNonce(),
+      feeAsset: arne.nativeAsset(state.status.network),
+    });
+    await submitAndWait(built.bytes, 5000);
+    $("invoice-id").textContent = pending.id;
+    $("invoice-uri").textContent = paymentURI({
+      id: pending.id, payee: state.wallet.address, asset: pending.asset,
+      amount: arne.formatUnits(pending.amount, assetInfo(pending.asset).decimals),
+      memo: pending.memo, expires: pending.expires > 0n ? String(pending.expires) : "",
+    });
+    show("invoice-share", true);
+    show("invoice-confirm", false);
+    $("invoice-form").reset();
+    say("invoice-status", "invoice " + pending.id + " is on chain", "ok");
+    state.pending = null;
+  } catch (error) {
+    say("invoice-status", error.message, "bad");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function lookupIntent(event) {
+  event.preventDefault();
+  const id = $("lookup-id").value.trim().toLowerCase();
+  const out = $("lookup-result");
+  out.replaceChildren();
+  out.className = "";
+  try {
+    if (!/^[0-9a-f]{32}$/.test(id)) throw new Error("an intent ID is 32 hex characters");
+    const invoice = await api("/v1/intents/" + id);
+    const list = el("dl", null, { class: "facts" });
+    const pairs = [
+      ["Status", el("span", invoice.status, { class: "badge " + (invoice.status === "paid" ? "ok" : "warn") })],
+      ["Payee", el("span", invoice.payee, { class: "mono" })],
+      ["Reference", invoice.reference],
+      ["Amount", formatAmount(invoice.asset, invoice.amount) + " " + assetInfo(invoice.asset).symbol],
+      ["Memo", invoice.memo || "—"],
+      ["Payer", invoice.payer ? el("a", invoice.payer, { href: "/explorer#/account/" + encodeURIComponent(invoice.payer), class: "mono" }) : "—"],
+      ["Transaction", invoice.tx_hash ? el("a", invoice.tx_hash.slice(0, 16) + "…", { href: "/explorer#/tx/" + invoice.tx_hash }) : "—"],
+    ];
+    for (const [label, value] of pairs) {
+      list.append(el("dt", label));
+      const dd = el("dd");
+      if (value instanceof Node) dd.append(value); else dd.textContent = value;
+      list.append(dd);
+    }
+    out.append(list);
+  } catch (error) {
+    say("lookup-result", error.message, "bad");
+  }
+}
+
+// --- payroll --------------------------------------------------------------
+
+function parseRows() {
+  const asset = $("payroll-asset").value;
+  const decimals = assetInfo(asset).decimals;
+  const rows = [];
+  const lines = $("payroll-rows").value.split("\n");
+  lines.forEach((line, index) => {
+    const trimmed = line.trim();
+    if (!trimmed) return;
+    const parts = trimmed.split(/[\s,]+/).filter(Boolean);
+    if (parts.length !== 2) throw new Error("line " + (index + 1) + ": expected an address and an amount");
+    const [to, amountText] = parts;
+    arne.validateAddress(to, state.status.network);
+    const amount = arne.parseUnits(amountText, decimals);
+    if (amount === 0n) throw new Error("line " + (index + 1) + ": amount must be positive");
+    rows.push({ to, amount });
+  });
+  if (!rows.length) throw new Error("add at least one row");
+  return { asset, rows };
+}
+
+function previewPayroll() {
+  const out = $("payroll-preview");
+  out.replaceChildren();
+  let parsed;
+  try {
+    parsed = parseRows();
+  } catch (error) {
+    out.append(el("p", error.message, { class: "bad-text" }));
+    $("payroll-total").textContent = "";
+    return null;
+  }
+  const table = el("table", null, { class: "data" });
+  const thead = el("thead");
+  const head = el("tr");
+  head.append(el("th", "Address"), el("th", "Amount", { class: "right" }));
+  thead.append(head);
+  table.append(thead);
+  const body = el("tbody");
+  let total = 0n;
+  for (const row of parsed.rows) {
+    total += row.amount;
+    const line = el("tr");
+    line.append(el("td", shortAddress(row.to), { class: "mono", title: row.to }),
+      el("td", formatAmount(parsed.asset, row.amount) + " " + assetInfo(parsed.asset).symbol, { class: "right num" }));
+    body.append(line);
+  }
+  table.append(body);
+  const wrap = el("div", null, { class: "table-wrap" });
+  wrap.append(table);
+  out.append(wrap);
+  $("payroll-total").textContent =
+    parsed.rows.length + " rows · " + formatAmount(parsed.asset, total) + " " + assetInfo(parsed.asset).symbol;
+  return parsed;
+}
+
+async function runPayroll(event) {
+  event.preventDefault();
+  say("payroll-status", "");
+  show("payroll-result", false);
+  if (!requireWallet("payroll-wallet")) return;
+  const parsed = previewPayroll();
+  if (!parsed) return;
+  const mode = $("payroll-mode").value;
+  try {
+    say("payroll-status", "signing…");
+    const built = await arne.buildTx(state.wallet, "batch", {
+      mode,
+      items: parsed.rows.map((row) => ({ to: row.to, asset: parsed.asset, amount: row.amount })),
+    }, { nonce: await nextNonce(), feeAsset: arne.nativeAsset(state.status.network) });
+    say("payroll-status", "waiting for the block…");
+    const { hash, receipt } = await submitAndWait(built.bytes);
+    $("payroll-hash").textContent = hash.slice(0, 16) + "…";
+    const out = $("payroll-events");
+    out.replaceChildren();
+    if (!receipt) {
+      say("payroll-status", "accepted as " + hash + "; no receipt yet, check the explorer", "ok");
+    } else {
+      const events = (receipt.events || []).filter((event) => event.type === "batch_item");
+      const rows = parsed.rows.map((row, index) => {
+        const event = events.find((candidate) => Number(candidate.attrs.index) === index);
+        const ok = !event || event.attrs.success === "true";
+        return [
+          index + 1,
+          el("span", shortAddress(row.to), { class: "mono", title: row.to }),
+          formatAmount(parsed.asset, row.amount),
+          el("span", ok ? "paid" : "failed" + (event && event.attrs.code ? ": " + event.attrs.code : ""),
+            { class: "badge " + (ok ? "ok" : "bad") }),
+        ];
+      });
+      out.append(tableOf(["#", "Address", "Amount", "Result"], rows, [2]));
+      say("payroll-status", (receipt.success ? "batch committed" : "batch rejected: " + (receipt.code || "failed")) + " in " + hash.slice(0, 16) + "…",
+        receipt.success ? "ok" : "bad");
+    }
+    show("payroll-result", true);
+    await refreshAssets();
+  } catch (error) {
+    say("payroll-status", error.message, "bad");
+  }
+}
+
+function tableOf(headers, rows, numeric) {
+  const table = el("table", null, { class: "data" });
+  const thead = el("thead");
+  const head = el("tr");
+  headers.forEach((name, index) => {
+    head.append(el("th", name, numeric && numeric.includes(index) ? { class: "right" } : null));
+  });
+  thead.append(head);
+  table.append(thead);
+  const body = el("tbody");
+  for (const values of rows) {
+    const line = el("tr");
+    values.forEach((value, index) => {
+      const cell = el("td", null, numeric && numeric.includes(index) ? { class: "right num" } : null);
+      if (value instanceof Node) cell.append(value); else cell.textContent = value;
+      line.append(cell);
+    });
+    body.append(line);
+  }
+  table.append(body);
+  const wrap = el("div", null, { class: "table-wrap" });
+  wrap.append(table);
+  return wrap;
+}
+
+// --- members and audit ----------------------------------------------------
+
+async function loadMembers() {
+  const body = $("members-body");
+  if (!state.key) {
+    show("members-locked", true);
+    show("members-body", false);
+    return;
+  }
+  show("members-locked", false);
+  try {
+    const data = await api("/v1/workspace/members");
+    const rows = data.items || [];
+    $("members-count").textContent = rows.length + " people";
+    const tbody = $("members");
+    tbody.replaceChildren();
+    for (const member of rows) {
+      const line = el("tr");
+      line.append(el("td", member.id, { class: "mono" }));
+      const roleCell = el("td");
+      const select = el("select");
+      for (const role of ["owner", "admin", "member", "auditor"]) {
+        select.append(el("option", role, { value: role, selected: member.role === role ? "" : null }));
+      }
+      select.addEventListener("change", () => setRole(member.id, select.value));
+      roleCell.append(select);
+      line.append(roleCell);
+      const action = el("td", null, { class: "right" });
+      const remove = el("button", "Remove", { class: "btn ghost danger" });
+      remove.addEventListener("click", () => removeMember(member.id));
+      action.append(remove);
+      line.append(action);
+      tbody.append(line);
+    }
+    show("members-body", true);
+  } catch (error) {
+    show("members-body", false);
+    $("members-locked").textContent = error.message;
+    show("members-locked", true);
+  }
+}
+
+async function setRole(id, role) {
+  try {
+    await api("/v1/workspace/members/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role }),
+    });
+    say("members-status", id + " is now " + role, "ok");
+    await loadMembers();
+  } catch (error) {
+    say("members-status", error.message, "bad");
+  }
+}
+
+async function removeMember(id) {
+  try {
+    await api("/v1/workspace/members/" + encodeURIComponent(id), { method: "DELETE" });
+    say("members-status", id + " removed", "ok");
+    await loadMembers();
+  } catch (error) {
+    say("members-status", error.message, "bad");
+  }
+}
+
+function resultCell(result) {
+  const cell = el("td");
+  const allowed = result === "ok" || result === "accepted";
+  cell.append(el("span", result, { class: "badge " + (allowed ? "ok" : "bad") }));
+  return cell;
+}
+
+async function loadAudit() {
+  if (!state.key) {
+    show("audit-locked", true);
+    show("audit-body", false);
+    return;
+  }
+  try {
+    const data = await api("/v1/workspace/audit?limit=200");
+    const rows = data.items || [];
+    $("audit-count").textContent = rows.length + " entries";
+    const tbody = $("audit");
+    tbody.replaceChildren();
+    for (const entry of rows) {
+      const line = el("tr");
+      line.append(
+        el("td", entry.seq, { class: "num" }),
+        el("td", new Date(entry.time * 1000).toLocaleString()),
+        el("td", entry.actor, { class: "mono" }),
+        el("td", entry.action),
+        el("td", entry.target || "—", { class: "mono" }),
+        resultCell(entry.result),
+      );
+      tbody.append(line);
+    }
+    show("audit-empty", rows.length === 0);
+    show("audit-body", true);
+    show("audit-locked", false);
+  } catch (error) {
+    show("audit-body", false);
+    $("audit-locked").textContent = error.message;
+    show("audit-locked", true);
+  }
+}
+
+// --- routing and boot -----------------------------------------------------
+
+function route() {
+  const requested = location.hash.replace(/^#\/?/, "").split("/")[0] || "channels";
+  const view = views.includes(requested) ? requested : "channels";
+  for (const name of views) show("view-" + name, name === view);
+  document.querySelectorAll(".subnav a").forEach((link) => {
+    if (link.dataset.view === view) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  });
+  if (view === "channels") loadMessages();
+  if (view === "members") loadMembers();
+  if (view === "audit") loadAudit();
+}
+
+$("connect").addEventListener("click", () => connect($("api-key").value));
+$("forget-session").addEventListener("click", () => {
+  state.key = "";
+  sessionStorage.removeItem(SESSION_KEY);
+  $("api-key").value = "";
+  renderSession();
+});
+$("unlock").addEventListener("click", unlockChannel);
+$("lock").addEventListener("click", lockChannel);
+$("reload").addEventListener("click", loadMessages);
+$("channel").addEventListener("change", loadMessages);
+$("composer").addEventListener("submit", sendMessage);
+$("invoice-form").addEventListener("submit", reviewInvoice);
+$("invoice-sign").addEventListener("click", signInvoice);
+$("invoice-cancel").addEventListener("click", () => { state.pending = null; show("invoice-confirm", false); });
+$("copy-uri").addEventListener("click", () => navigator.clipboard.writeText($("invoice-uri").textContent));
+$("lookup-form").addEventListener("submit", lookupIntent);
+$("payroll-form").addEventListener("submit", runPayroll);
+$("payroll-rows").addEventListener("input", previewPayroll);
+$("payroll-asset").addEventListener("change", previewPayroll);
+window.addEventListener("hashchange", route);
+
+(async function boot() {
+  await refreshStatus();
+  if (!state.status) {
+    $("session-error").textContent = "The node is unreachable, so nothing on this page can load.";
+    renderSession();
+    route();
+    return;
+  }
+  await refreshAssets();
+  await loadWallet();
+  if (state.status) {
+    fillAssetSelect($("invoice-asset"));
+    fillAssetSelect($("payroll-asset"));
+  }
+  $("sender").value = sessionStorage.getItem(SESSION_SENDER) || "";
+  const saved = sessionStorage.getItem(SESSION_KEY);
+  if (saved) {
+    $("api-key").value = saved;
+    await connect(saved);
+  } else {
+    renderSession();
+  }
+  const name = channelName();
+  const passphrase = sessionStorage.getItem(SESSION_PASS + name);
+  if (passphrase) {
+    $("channel-pass").value = passphrase;
+    try { state.channelCrypto = await channelKey(passphrase, name); } catch { state.channelCrypto = null; }
+  }
+  state.channel = name;
+  renderChannelState();
+  route();
+  setInterval(refreshStatus, 10000);
+})();
+</script>
+</body>
+</html>

@@ -16,8 +16,14 @@ import (
 //go:embed explorer/theme.css
 var explorerTheme []byte
 
+// explorerApp is the app layer shared by the node-served pages: shell,
+// layout, tables, forms, and states, all on top of the token sheet.
+//
+//go:embed explorer/app.css
+var explorerApp []byte
+
 // explorer serves a dependency-free, read-only view of the chain. It is one
-// HTML document plus one same-origin stylesheet, and it calls the same public
+// HTML document plus two same-origin stylesheets, and it calls the same public
 // JSON endpoints as any other client, so it can never do more than a read-only
 // API key could.
 func (s *Server) explorer(c *echo.Context) error {
@@ -32,58 +38,48 @@ func (s *Server) explorerCSS(c *echo.Context) error {
 	return c.Blob(http.StatusOK, "text/css; charset=utf-8", explorerTheme)
 }
 
+func (s *Server) explorerAppCSS(c *echo.Context) error {
+	// The app layer changes with every UI release and has no content hash in
+	// its URL, so make the browser revalidate instead of pairing new markup
+	// with a five-minute-old sheet.
+	c.Response().Header().Set("Cache-Control", "no-cache")
+	return c.Blob(http.StatusOK, "text/css; charset=utf-8", explorerApp)
+}
+
 const explorerHTML = `<!doctype html>
-<html lang="en" data-material="signal" data-theme="dark" data-density="comfortable" data-platform="web">
+<html lang="en" data-material="folio" data-theme="dark" data-density="comfortable" data-platform="web">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ARNE explorer</title>
+<meta name="description" content="Blocks, transactions, accounts, assets, validators, and governance for an AnoRebelNetwork node.">
 <link rel="stylesheet" href="/explorer/theme.css">
-<style>
-body{margin:0}
-header{display:flex;gap:var(--space-4);align-items:center;flex-wrap:wrap;padding:var(--space-3) var(--space-5);background:var(--surface-raised-1);border-bottom:var(--border-width-default) solid var(--border-subtle)}
-header .brand{font-family:var(--font-family-display);font-weight:var(--weight-bold);letter-spacing:var(--tracking-tight);color:var(--content-primary)}
-header nav{display:flex;gap:var(--space-4)}
-header nav a{color:var(--content-secondary);text-decoration:none}
-header nav a:hover{color:var(--accent-primary-base);text-decoration:underline}
-.spacer{flex:1}
-#status{padding:var(--space-1) var(--space-3);border:var(--border-width-hairline) solid var(--border-subtle);border-radius:var(--radius-sm);background:var(--surface-raised-2);color:var(--content-secondary);white-space:nowrap}
-#status.bad{color:var(--state-danger-content);border-color:var(--state-danger-base)}
-#search input{width:24rem;max-width:60vw;padding:var(--space-2) var(--space-3);font:inherit;color:var(--content-primary);background:var(--surface-raised-2);border:var(--border-width-default) solid var(--border-default);border-radius:var(--radius-sm)}
-details.appearance{position:relative}
-details.appearance summary{cursor:pointer;color:var(--content-secondary);list-style:none}
-details.appearance summary::-webkit-details-marker{display:none}
-details.appearance summary::after{content:" ▾"}
-details.appearance[open] summary{color:var(--accent-primary-base)}
-details.appearance .panel{position:absolute;right:0;top:calc(100% + var(--space-2));z-index:10;display:grid;gap:var(--space-3);min-width:16rem;padding:var(--space-4);background:var(--surface-overlay);border:var(--border-width-default) solid var(--border-subtle);border-radius:var(--radius-md);box-shadow:var(--shadow-md)}
-details.appearance label{display:grid;gap:var(--space-1)}
-details.appearance select{padding:var(--space-1) var(--space-2);font:inherit;color:var(--content-primary);background:var(--surface-raised-2);border:var(--border-width-default) solid var(--border-default);border-radius:var(--radius-sm)}
-main{padding:var(--space-5);max-width:70rem;margin:0 auto}
-h2{margin-top:0}
-table{width:100%;border-collapse:collapse;margin:var(--space-2) 0 var(--space-6);background:var(--surface-raised-1);border:var(--border-width-hairline) solid var(--border-subtle)}
-th,td{text-align:left;padding:var(--space-2) var(--space-3);border-bottom:var(--border-width-hairline) solid var(--border-subtle);vertical-align:top;overflow-wrap:anywhere}
-th{color:var(--content-secondary);font-size:var(--type-caption);font-weight:var(--weight-semibold);letter-spacing:var(--tracking-wide);text-transform:var(--type-label-transform)}
-tbody tr:last-child td{border-bottom:0}
-tbody tr:hover td{background:var(--surface-raised-2)}
-td.ok{color:var(--state-success-content)}
-td.bad{color:var(--state-danger-content)}
-p.muted{color:var(--content-secondary)}
-p.bad{color:var(--state-danger-content)}
-</style>
-<header>
-<span class="brand">ARNE explorer</span>
-<nav><a href="#/">blocks</a><a href="#/assets">assets</a><a href="#/validators">validators</a><a href="#/governance">governance</a><a href="/wallet">wallet</a></nav>
-<span id="status">loading</span>
+<link rel="stylesheet" href="/explorer/app.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+<a class="brand" href="/explorer">ARNE explorer</a>
+<nav class="site-nav" aria-label="Sections">
+<a href="#/" data-nav="blocks">Blocks</a>
+<a href="#/assets" data-nav="assets">Assets</a>
+<a href="#/validators" data-nav="validators">Validators</a>
+<a href="#/governance" data-nav="governance">Governance</a>
+<a href="/wallet">Wallet</a>
+<a href="/workspace">Workspace</a>
+</nav>
 <span class="spacer"></span>
-<form id="search"><input id="q" aria-label="search" placeholder="height, tx hash, address, or asset id"></form>
+<form id="search" role="search"><input id="q" aria-label="Search height, transaction, address, or asset" placeholder="Search height, tx, address, asset"></form>
+<span id="status" class="status-pill" role="status">connecting</span>
 <details class="appearance">
-<summary>appearance</summary>
+<summary>Appearance</summary>
 <div class="panel">
 <label><span class="cn-label">material</span>
 <select id="material">
 <option value="refraction">refraction</option>
 <option value="tactile">tactile</option>
-<option value="signal" selected>signal</option>
-<option value="folio">folio</option>
+<option value="signal">signal</option>
+<option value="folio" selected>folio</option>
 <option value="bloom">bloom</option>
 <option value="hybrid">hybrid</option>
 </select></label>
@@ -102,10 +98,10 @@ p.bad{color:var(--state-danger-content)}
 </div>
 </details>
 </header>
-<main id="view"></main>
+<main id="main" class="page" tabindex="-1"></main>
 <script>
 "use strict";
-var view = document.getElementById("view");
+var view = document.getElementById("main");
 
 function el(tag, text, attrs) {
   var node = document.createElement(tag);
@@ -113,16 +109,66 @@ function el(tag, text, attrs) {
   if (attrs) Object.keys(attrs).forEach(function (key) { node.setAttribute(key, attrs[key]); });
   return node;
 }
-function link(href, text) { return el("a", text, { href: href }); }
+function link(href, text, attrs) {
+  var node = el("a", text, attrs);
+  node.setAttribute("href", href);
+  return node;
+}
+function mono(text) { return el("span", text, { class: "mono" }); }
+function short(value) {
+  var text = String(value || "");
+  return text.length > 22 ? text.slice(0, 12) + "…" + text.slice(-6) : text;
+}
+function monoShort(value) { return el("span", short(value), { class: "mono", title: String(value || "") }); }
+function badge(text, tone) { return el("span", text, { class: "badge" + (tone ? " " + tone : "") }); }
+function time(seconds) { return new Date(seconds * 1000).toISOString(); }
+function age(seconds) {
+  var delta = Math.max(0, Math.floor(Date.now() / 1000) - seconds);
+  if (delta < 60) return delta + "s ago";
+  if (delta < 3600) return Math.floor(delta / 60) + "m ago";
+  if (delta < 86400) return Math.floor(delta / 3600) + "h ago";
+  return Math.floor(delta / 86400) + "d ago";
+}
+function pageHead(title, lede, backHref, backText) {
+  var head = el("header", null, { class: "page-head" });
+  if (backHref) head.append(link(backHref, backText || "Back", { class: "backlink" }));
+  head.append(el("h1", title));
+  if (lede) head.append(el("p", lede, { class: "lede" }));
+  return head;
+}
+function facts(pairs) {
+  var dl = el("dl", null, { class: "facts" });
+  pairs.forEach(function (pair) {
+    dl.append(el("dt", pair[0]));
+    var dd = el("dd");
+    var value = pair[1];
+    if (value instanceof Node) dd.append(value);
+    else dd.textContent = value === undefined || value === null || value === "" ? "—" : String(value);
+    dl.append(dd);
+  });
+  return dl;
+}
+function emptyState(title, hint) {
+  var box = el("div", null, { class: "empty" });
+  box.append(el("strong", title));
+  if (hint) box.append(el("span", hint));
+  return box;
+}
+function note(text, bad) { return el("p", text, { class: "alert" + (bad ? " bad" : "") }); }
+function json(value) { return el("pre", JSON.stringify(value, null, 2), { class: "mono" }); }
+
 function cell(value, numeric) {
-  var td = el("td", null, numeric ? { "class": "cn-num" } : null);
-  if (value instanceof Node) td.append(value); else td.textContent = value === undefined || value === null ? "" : String(value);
+  var td = el("td", null, numeric ? { class: "right" } : null);
+  if (value instanceof Node) td.append(value);
+  else td.textContent = value === undefined || value === null ? "" : String(value);
   return td;
 }
 function table(headers, rows, numeric) {
-  var t = el("table"), head = el("thead"), body = el("tbody");
+  var t = el("table", null, { class: "data" }), head = el("thead"), body = el("tbody");
   var hr = el("tr");
-  headers.forEach(function (name) { hr.append(el("th", name)); });
+  headers.forEach(function (name, index) {
+    hr.append(el("th", name, numeric && numeric.indexOf(index) >= 0 ? { class: "right" } : null));
+  });
   head.append(hr);
   rows.forEach(function (values) {
     var tr = el("tr");
@@ -130,11 +176,21 @@ function table(headers, rows, numeric) {
     body.append(tr);
   });
   t.append(head, body);
-  return t;
+  var wrap = el("div", null, { class: "table-wrap" });
+  wrap.append(t);
+  return wrap;
 }
-function note(text, bad) { return el("p", text, { class: bad ? "bad" : "muted" }); }
-function json(value) { return el("pre", JSON.stringify(value, null, 2)); }
-function time(seconds) { return new Date(seconds * 1000).toISOString(); }
+
+// placeholder shows skeleton rows and returns a replace function, so a slow
+// node never leaves the page blank.
+function placeholder(rows) {
+  var box = el("div", null, { class: "skeleton-rows", "aria-hidden": "true" });
+  for (var i = 0; i < (rows || 4); i++) {
+    box.append(el("div", null, { class: "skeleton" + (i % 2 ? " wide" : "") }));
+  }
+  view.append(box);
+  return function replace(node) { box.replaceWith(node); };
+}
 
 function api(path) {
   return fetch(path, { headers: { Accept: "application/json" } }).then(function (response) {
@@ -148,9 +204,21 @@ function api(path) {
   });
 }
 
+function navFor(parts) {
+  var section = parts.length === 0 ? "blocks" : parts[0];
+  if (section === "block" || section === "tx" || section === "account") section = "blocks";
+  if (section === "asset") section = "assets";
+  if (section === "proposal") section = "governance";
+  document.querySelectorAll(".site-nav a[data-nav]").forEach(function (node) {
+    if (node.dataset.nav === section) node.setAttribute("aria-current", "page");
+    else node.removeAttribute("aria-current");
+  });
+}
+
 function render() {
   var parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   view.replaceChildren();
+  navFor(parts);
   var run = parts.length === 0 ? home
     : parts[0] === "assets" ? assets
     : parts[0] === "block" ? function () { return block(parts[1]); }
@@ -161,39 +229,55 @@ function render() {
     : parts[0] === "governance" ? governance
     : parts[0] === "proposal" ? function () { return proposal(parts[1]); }
     : function () { return Promise.reject(new Error("unknown route")); };
-  run().catch(function (error) { view.append(note(String(error.message || error), true)); });
+  run().catch(function (error) {
+    view.querySelectorAll(".skeleton-rows").forEach(function (node) { node.remove(); });
+    view.append(note(String(error.message || error), true));
+  });
 }
 
 function home() {
-  view.append(el("h2", "Latest blocks"));
+  view.append(pageHead("Latest blocks", "Newest first. Select a height to see its proposer, state roots, and every transaction it carried."));
+  var done = placeholder(6);
   return api("/v1/blocks?limit=20").then(function (body) {
-    var rows = body.items.map(function (b) {
-      return [link("#/block/" + b.height, b.height), time(b.time), b.tx_hashes.length, b.proposer];
-    });
-    view.append(rows.length ? table(["height", "time", "txs", "proposer"], rows, [0, 2]) : note("no blocks yet"));
+    if (!body.items.length) { done(emptyState("No blocks yet", "This node has not produced a block.")); return; }
+    done(table(["Height", "Age", "Txs", "Proposer"], body.items.map(function (b) {
+      return [
+        link("#/block/" + b.height, b.height),
+        el("span", age(b.time), { class: "tertiary", title: time(b.time) }),
+        b.tx_hashes.length,
+        monoShort(b.proposer),
+      ];
+    }), [2]));
   });
 }
 
 function block(height) {
   if (!height) return Promise.reject(new Error("missing block height"));
+  var done = placeholder(6);
   return api("/v1/blocks/" + encodeURIComponent(height)).then(function (b) {
-    view.append(el("h2", "Block " + b.height));
-    view.append(table(["field", "value"], [
-      ["hash", b.hash], ["time", time(b.time)], ["proposer", b.proposer],
-      ["previous root", b.prev_root], ["state root", b.state_root], ["tx root", b.tx_root],
+    view.insertBefore(pageHead("Block " + b.height, time(b.time), "#/", "All blocks"), view.firstChild);
+    var panel = el("section", null, { class: "panel" });
+    var head = el("div", null, { class: "panel-head" });
+    head.append(el("h2", "Block details"));
+    panel.append(head);
+    panel.append(facts([
+      ["Hash", mono(b.hash)],
+      ["Proposer", mono(b.proposer)],
+      ["Previous root", mono(b.prev_root)],
+      ["State root", mono(b.state_root)],
+      ["Tx root", mono(b.tx_root)],
     ]));
-    view.append(el("h3", "Transactions (" + b.tx_hashes.length + ")"));
-    if (!b.tx_hashes.length) { view.append(note("no transactions in this block")); return; }
+    done(panel);
+    var heading = el("h2", "Transactions (" + b.tx_hashes.length + ")");
+    view.append(heading);
+    if (!b.tx_hashes.length) { view.append(emptyState("No transactions", "This block was empty.")); return; }
     return Promise.all(b.tx_hashes.map(function (hash) {
       return api("/v1/transactions/" + encodeURIComponent(hash)).catch(function (error) { return { hash: hash, error: String(error.message) }; });
     })).then(function (receipts) {
-      view.append(table(["hash", "result", "fee", "events"], receipts.map(function (r) {
-        var result = el("td");
-        if (r.error) result.className = "bad", result.textContent = r.error;
-        else if (r.success) result.className = "ok", result.textContent = "ok";
-        else result.className = "bad", result.textContent = (r.code || "failed") + (r.error ? ": " + r.error : "");
+      view.append(table(["Hash", "Result", "Fee", "Events"], receipts.map(function (r) {
+        var result = r.error ? badge(r.error, "bad") : badge(r.success ? "ok" : (r.code || "failed"), r.success ? "ok" : "bad");
         var events = (r.events || []).map(function (e) { return e.type; }).join(", ");
-        return [link("#/tx/" + r.hash, r.hash), result, r.fee ? r.fee + " " + r.fee_asset : "", events];
+        return [link("#/tx/" + r.hash, short(r.hash)), result, r.fee ? r.fee + " " + r.fee_asset : "", events];
       }), [2]));
     });
   });
@@ -201,104 +285,144 @@ function block(height) {
 
 function tx(hash) {
   if (!hash) return Promise.reject(new Error("missing transaction hash"));
+  var done = placeholder(3);
   return api("/v1/transactions/" + encodeURIComponent(hash)).then(function (r) {
-    view.append(el("h2", "Transaction"));
-    var result = el("td", r.success ? "ok" : (r.code || "failed") + (r.error ? ": " + r.error : ""), { class: r.success ? "ok" : "bad" });
-    view.append(table(["field", "value"], [
-      ["hash", r.hash], ["block", r.height ? link("#/block/" + r.height, r.height) : ""],
-      ["result", result], ["fee", r.fee + " " + (r.fee_asset || "")],
+    view.insertBefore(pageHead("Transaction", short(r.hash), "#/", "All blocks"), view.firstChild);
+    var panel = el("section", null, { class: "panel" });
+    panel.append(facts([
+      ["Hash", mono(r.hash)],
+      ["Block", r.height ? link("#/block/" + r.height, r.height) : ""],
+      ["Result", badge(r.success ? "ok" : (r.code || "failed"), r.success ? "ok" : "bad")],
+      ["Fee", r.fee ? r.fee + " " + (r.fee_asset || "") : ""],
     ]));
-    view.append(el("h3", "Events"));
-    view.append(table(["type", "attributes"], (r.events || []).map(function (e) { return [e.type, JSON.stringify(e.attrs)]; })));
+    done(panel);
+    view.append(el("h2", "Events"));
+    var events = r.events || [];
+    if (!events.length) { view.append(emptyState("No events", "The transaction changed no state.")); return; }
+    view.append(table(["Type", "Attributes"], events.map(function (e) {
+      return [e.type, mono(JSON.stringify(e.attrs))];
+    })));
   });
 }
 
 function account(address) {
   if (!address) return Promise.reject(new Error("missing account address"));
+  var done = placeholder(2);
   return api("/v1/accounts/" + encodeURIComponent(address)).then(function (a) {
-    view.append(el("h2", "Account"));
-    view.append(table(["field", "value"], [
-      ["address", a.address], ["exists", a.exists ? "yes" : "no"], ["nonce", a.nonce],
-      ["auth", a.auth || ""],
-    ], [2]));
+    view.insertBefore(pageHead("Account", short(a.address), "#/", "All blocks"), view.firstChild);
+    var panel = el("section", null, { class: "panel" });
+    panel.append(facts([
+      ["Address", mono(a.address)],
+      ["State", a.exists ? badge("exists", "ok") : badge("not found", "warn")],
+      ["Nonce", a.nonce],
+      ["Auth", a.auth || "—"],
+    ]));
+    done(panel);
+    view.append(el("h2", "Balances"));
     var balances = Object.keys(a.balances || {});
-    view.append(el("h3", "Balances"));
-    view.append(balances.length ? table(["asset", "amount"], balances.map(function (id) {
+    if (!balances.length) { view.append(emptyState("No balances", "This account holds no assets.")); return; }
+    view.append(table(["Asset", "Amount"], balances.map(function (id) {
       return [link("#/asset/" + encodeURIComponent(id), id), a.balances[id]];
-    }), [1]) : note("no balances"));
+    }), [1]));
   });
 }
 
 function validators() {
-  view.append(el("h2", "Validators"));
+  var done = placeholder(3);
   return api("/v1/validators").then(function (body) {
-    view.append(note("height " + body.height + " · " + body.total + " validator(s)"));
-    if (!body.items.length) { view.append(note("no validators")); return; }
-    view.append(table(["address", "key type", "voting power", "proposer priority"], body.items.map(function (v) {
-      return [v.address, v.pub_key_type, v.voting_power, v.proposer_priority];
+    view.insertBefore(pageHead("Validators", "The consensus set at height " + body.height + ". Voting power decides who proposes the next block."), view.firstChild);
+    if (!body.items.length) { done(emptyState("No validators", "This node has no consensus set.")); return; }
+    done(table(["Address", "Key type", "Voting power", "Proposer priority"], body.items.map(function (v) {
+      return [monoShort(v.address), v.pub_key_type, v.voting_power, v.proposer_priority];
     }), [2, 3]));
   });
 }
 
 function governance() {
-  view.append(el("h2", "Governance"));
+  var done = placeholder(4);
   return api("/v1/governance/params").then(function (params) {
-    view.append(el("h3", "Parameters"));
-    view.append(table(["parameter", "value"], Object.keys(params).map(function (key) {
-      return [key, params[key]];
-    }), [1]));
+    view.insertBefore(pageHead("Governance", "Chain parameters and every proposal, with live tallies."), view.firstChild);
+    var panel = el("section", null, { class: "panel" });
+    var head = el("div", null, { class: "panel-head" });
+    head.append(el("h2", "Parameters"));
+    panel.append(head);
+    panel.append(facts(Object.keys(params).map(function (key) { return [key, params[key]]; })));
+    done(panel);
     return api("/v1/governance/proposals?limit=100");
   }).then(function (body) {
-    view.append(el("h3", "Proposals (" + body.items.length + ")"));
-    if (!body.items.length) { view.append(note("no proposals")); return; }
-    view.append(table(["id", "kind", "title", "status", "yes", "no", "abstain"], body.items.map(function (p) {
-      return [link("#/proposal/" + p.id, p.id), p.kind, p.title, p.status, p.yes, p.no, p.abstain];
+    view.append(el("h2", "Proposals (" + body.items.length + ")"));
+    if (!body.items.length) { view.append(emptyState("No proposals", "Governance has nothing open.")); return; }
+    view.append(table(["ID", "Kind", "Title", "Status", "Yes", "No", "Abstain"], body.items.map(function (p) {
+      return [link("#/proposal/" + p.id, short(p.id)), p.kind, p.title, badge(p.status), p.yes, p.no, p.abstain];
     }), [4, 5, 6]));
   });
 }
 
 function proposal(id) {
   if (!id) return Promise.reject(new Error("missing proposal id"));
+  var done = placeholder(4);
   return api("/v1/governance/proposals/" + encodeURIComponent(id)).then(function (p) {
-    view.append(el("h2", p.title || "Proposal " + p.id));
-    view.append(table(["field", "value"], [
-      ["id", p.id], ["kind", p.kind], ["status", p.status], ["proposer", p.proposer],
-      ["deposit", p.deposit], ["total power", p.total_power],
-      ["yes", p.yes], ["no", p.no], ["abstain", p.abstain],
-      ["created", p.created_at ? time(p.created_at) : ""],
-      ["voting ends", p.voting_end ? time(p.voting_end) : ""],
-      ["timelock ends", p.timelock_end ? time(p.timelock_end) : ""],
+    view.insertBefore(pageHead(p.title || "Proposal " + short(p.id), p.kind + " · " + p.status, "#/governance", "All proposals"), view.firstChild);
+    var panel = el("section", null, { class: "panel" });
+    panel.append(facts([
+      ["ID", mono(p.id)],
+      ["Kind", p.kind],
+      ["Status", badge(p.status)],
+      ["Proposer", mono(p.proposer)],
+      ["Deposit", p.deposit],
+      ["Total power", p.total_power],
+      ["Yes", p.yes],
+      ["No", p.no],
+      ["Abstain", p.abstain],
+      ["Created", p.created_at ? time(p.created_at) : ""],
+      ["Voting ends", p.voting_end ? time(p.voting_end) : ""],
+      ["Timelock ends", p.timelock_end ? time(p.timelock_end) : ""],
     ]));
-    view.append(el("h3", "Actions"));
+    done(panel);
+    view.append(el("h2", "Actions"));
     view.append(json(p.actions || []));
     var votes = Object.keys(p.votes || {});
-    view.append(el("h3", "Votes (" + votes.length + ")"));
-    view.append(votes.length ? table(["voter", "option", "weight"], votes.map(function (key) {
+    view.append(el("h2", "Votes (" + votes.length + ")"));
+    if (!votes.length) { view.append(emptyState("No votes yet", "Nobody has voted on this proposal.")); return; }
+    view.append(table(["Voter", "Option", "Weight"], votes.map(function (key) {
       var v = p.votes[key];
-      return [key, v.option, v.weight];
-    }), [2]) : note("no votes"));
+      return [mono(key), v.option, v.weight];
+    }), [2]));
   });
 }
 
 function assets() {
-  view.append(el("h2", "Assets"));
+  var done = placeholder(4);
   return api("/v1/assets?limit=200").then(function (body) {
-    view.append(body.items.length ? table(["id", "symbol", "decimals", "class", "supply"], body.items.map(function (a) {
+    view.insertBefore(pageHead("Assets", "Every asset this chain tracks, native and issued."), view.firstChild);
+    if (!body.items.length) { done(emptyState("No assets", "No asset has been registered.")); return; }
+    done(table(["Asset", "Symbol", "Decimals", "Class", "Supply"], body.items.map(function (a) {
       return [link("#/asset/" + encodeURIComponent(a.id), a.id), a.symbol, a.decimals, a.class, a.supply];
-    }), [2, 4]) : note("no assets"));
+    }), [2, 4]));
   });
 }
 
 function asset(id) {
   if (!id) return Promise.reject(new Error("missing asset id"));
+  var done = placeholder(4);
   return api("/v1/assets/" + encodeURIComponent(id)).then(function (a) {
-    view.append(el("h2", "Asset " + a.id));
-    view.append(table(["field", "value"], [
-      ["symbol", a.symbol], ["name", a.name], ["decimals", a.decimals], ["class", a.class],
-      ["policy", a.policy], ["max supply", a.max_supply], ["supply", a.supply],
-      ["burned", a.burned], ["issuer", a.issuer ? link("#/account/" + encodeURIComponent(a.issuer), a.issuer) : ""],
-    ], [2, 5, 6, 7]));
-    if (a.metadata && Object.keys(a.metadata).length) { view.append(el("h3", "Metadata")); view.append(json(a.metadata)); }
+    view.insertBefore(pageHead(a.symbol || a.id, a.id, "#/assets", "All assets"), view.firstChild);
+    var panel = el("section", null, { class: "panel" });
+    panel.append(facts([
+      ["Name", a.name],
+      ["Decimals", a.decimals],
+      ["Class", a.class],
+      ["Policy", a.policy],
+      ["Max supply", a.max_supply],
+      ["Supply", a.supply],
+      ["Burned", a.burned],
+      ["Issuer", a.issuer ? link("#/account/" + encodeURIComponent(a.issuer), short(a.issuer)) : ""],
+    ]));
+    done(panel);
+    if (a.metadata && Object.keys(a.metadata).length) {
+      view.append(el("h2", "Metadata"));
+      view.append(json(a.metadata));
+    }
   });
 }
 
@@ -327,14 +451,13 @@ axes.forEach(function (axis) {
 });
 
 function refreshStatus() {
+  var status = document.getElementById("status");
   api("/v1/status").then(function (s) {
-    var status = document.getElementById("status");
     status.textContent = s.network + " · height " + s.height + " · " + (s.halted ? "halted: " + s.halted : "running");
-    status.className = s.halted ? "bad" : "";
+    status.classList.toggle("bad", Boolean(s.halted));
   }).catch(function () {
-    var status = document.getElementById("status");
     status.textContent = "node unreachable";
-    status.className = "bad";
+    status.classList.add("bad");
   });
 }
 
@@ -343,5 +466,6 @@ render();
 refreshStatus();
 setInterval(refreshStatus, 10000);
 </script>
+</body>
 </html>
 `

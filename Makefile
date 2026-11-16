@@ -3,7 +3,7 @@ UV ?= uv
 BIN := bin/arned
 PKG := ./...
 
-.PHONY: all build dev devnet test test-go test-py test-wallet-js test-wasm test-crypto crypto conformance lint fmt generate clean
+.PHONY: all build dev devnet test test-go test-py test-js test-wasm test-crypto crypto conformance lint fmt generate clean
 
 all: lint test
 
@@ -27,8 +27,8 @@ test-py:
 	$(UV) run pytest tests -q
 
 # Browser wallet vectors: the same keys and transactions the node accepts.
-test-wallet-js:
-	node --test internal/api/wallet/wallet.test.js
+test-js:
+	node --test internal/api/wallet/wallet.test.js internal/api/workspace/channel.test.js
 
 # Deterministic wasm runtime and Go/Python fuel parity; CI runs this.
 test-wasm:

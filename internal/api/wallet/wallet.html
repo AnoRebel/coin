@@ -1,68 +1,33 @@
 <!doctype html>
-<html lang="en" data-material="signal" data-theme="dark" data-density="comfortable" data-platform="web">
+<html lang="en" data-material="folio" data-theme="dark" data-density="comfortable" data-platform="web">
+<head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>ARNE wallet</title>
+<meta name="description" content="A self-custody wallet for AnoRebelCoin that signs in the browser and never sends the recovery phrase to the node.">
 <link rel="stylesheet" href="/explorer/theme.css">
-<style>
-body{margin:0}
-header{display:flex;gap:var(--space-4);align-items:center;flex-wrap:wrap;padding:var(--space-3) var(--space-5);background:var(--surface-raised-1);border-bottom:var(--border-width-default) solid var(--border-subtle)}
-header .brand{font-family:var(--font-family-display);font-weight:var(--weight-bold);letter-spacing:var(--tracking-tight);color:var(--content-primary)}
-header nav{display:flex;gap:var(--space-4)}
-header nav a{color:var(--content-secondary);text-decoration:none}
-header nav a:hover{color:var(--accent-primary-base);text-decoration:underline}
-.spacer{flex:1}
-#status{padding:var(--space-1) var(--space-3);border:var(--border-width-hairline) solid var(--border-subtle);border-radius:var(--radius-sm);background:var(--surface-raised-2);color:var(--content-secondary);white-space:nowrap}
-#status.bad{color:var(--state-danger-content);border-color:var(--state-danger-base)}
-details.appearance{position:relative}
-details.appearance summary{cursor:pointer;color:var(--content-secondary);list-style:none}
-details.appearance summary::-webkit-details-marker{display:none}
-details.appearance summary::after{content:" ▾"}
-details.appearance .panel{position:absolute;right:0;top:calc(100% + var(--space-2));z-index:10;display:grid;gap:var(--space-3);min-width:16rem;padding:var(--space-4);background:var(--surface-overlay);border:var(--border-width-default) solid var(--border-subtle);border-radius:var(--radius-md);box-shadow:var(--shadow-md)}
-details.appearance label{display:grid;gap:var(--space-1)}
-details.appearance select{padding:var(--space-1) var(--space-2);font:inherit;color:var(--content-primary);background:var(--surface-raised-2);border:var(--border-width-default) solid var(--border-default);border-radius:var(--radius-sm)}
-main{display:grid;gap:var(--space-5);padding:var(--space-5);max-width:70rem;margin:0 auto}
-section.card{display:grid;gap:var(--space-3);padding:var(--space-4);background:var(--surface-raised-1);border:var(--border-width-hairline) solid var(--border-subtle);border-radius:var(--radius-md)}
-section.card h2{margin:0;font-size:var(--type-heading-sm)}
-label{display:grid;gap:var(--space-1);color:var(--content-secondary);font-size:var(--type-caption)}
-input,select,textarea{width:100%;box-sizing:border-box;padding:var(--space-2) var(--space-3);font:inherit;color:var(--content-primary);background:var(--surface-raised-2);border:var(--border-width-default) solid var(--border-default);border-radius:var(--radius-sm)}
-textarea{min-height:5rem;font-family:var(--font-family-mono)}
-button{padding:var(--space-2) var(--space-3);font:inherit;color:var(--content-primary);background:var(--surface-raised-2);border:var(--border-width-default) solid var(--border-default);border-radius:var(--radius-sm);cursor:pointer}
-button:hover{border-color:var(--accent-primary-base)}
-button.primary{background:var(--accent-primary-base);border-color:var(--accent-primary-base);color:var(--content-inverted)}
-button:disabled{opacity:.5;cursor:not-allowed}
-.row{display:flex;gap:var(--space-3);flex-wrap:wrap;align-items:end}
-.row > label{flex:1;min-width:12rem}
-dl{display:grid;grid-template-columns:auto 1fr;gap:var(--space-1) var(--space-3);margin:0;font-size:var(--type-body-sm)}
-dt{color:var(--content-secondary)}
-dd{margin:0;font-family:var(--font-family-mono);overflow-wrap:anywhere}
-table{width:100%;border-collapse:collapse;font-size:var(--type-body-sm)}
-th,td{text-align:left;padding:var(--space-2) var(--space-3);border-bottom:var(--border-width-hairline) solid var(--border-subtle);overflow-wrap:anywhere}
-th{color:var(--content-secondary);font-size:var(--type-caption);text-transform:var(--type-label-transform);letter-spacing:var(--tracking-wide)}
-tbody tr:last-child td{border-bottom:0}
-.num{text-align:right;font-variant-numeric:tabular-nums}
-p{margin:0}
-.muted{color:var(--content-secondary)}
-.bad{color:var(--state-danger-content)}
-.ok{color:var(--state-success-content)}
-.mono{font-family:var(--font-family-mono);overflow-wrap:anywhere}
-#words{columns:4;gap:var(--space-4);margin:0;padding-left:var(--space-5);font-family:var(--font-family-mono)}
-@media (max-width:40rem){#words{columns:2}}
-</style>
-<header>
-<span class="brand">ARNE wallet</span>
-<nav><a href="/explorer">explorer</a><a href="/wallet">wallet</a></nav>
-<span id="status">loading</span>
+<link rel="stylesheet" href="/explorer/app.css">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+<a class="brand" href="/wallet">ARNE wallet</a>
+<nav class="site-nav" aria-label="Sections">
+<a href="/explorer">Explorer</a>
+<a href="/wallet" aria-current="page">Wallet</a>
+<a href="/workspace">Workspace</a>
+</nav>
 <span class="spacer"></span>
+<span id="status" class="status-pill" role="status">connecting</span>
 <details class="appearance">
-<summary>appearance</summary>
+<summary>Appearance</summary>
 <div class="panel">
 <label><span class="cn-label">material</span>
 <select id="material">
 <option value="refraction">refraction</option>
 <option value="tactile">tactile</option>
-<option value="signal" selected>signal</option>
-<option value="folio">folio</option>
+<option value="signal">signal</option>
+<option value="folio" selected>folio</option>
 <option value="bloom">bloom</option>
 <option value="hybrid">hybrid</option>
 </select></label>
@@ -81,115 +46,154 @@ p{margin:0}
 </div>
 </details>
 </header>
-<main>
-<section class="card" id="setup" hidden>
-<h2>Create or restore a wallet</h2>
-<p class="muted">The recovery phrase is generated in this browser, kept in this
-browser's IndexedDB, and never sent to the node. Use a throwaway wallet on a
-devnet.</p>
-<button id="create" class="primary">Create a new wallet</button>
-<label>Restore from a recovery phrase
-<textarea id="mnemonic" spellcheck="false" autocomplete="off" placeholder="twelve or twenty-four words"></textarea></label>
-<div class="row">
-<label>Account index <input id="account" type="number" min="0" value="0"></label>
-<button id="restore">Restore</button>
+<main id="main" class="page narrow" tabindex="-1">
+
+<section id="setup" hidden>
+<header class="page-head">
+<p class="eyebrow">Self-custody</p>
+<h1>Your keys stay in this browser</h1>
+<p class="lede">The recovery phrase is generated here, stored in this origin's IndexedDB, and never sent to the node. Treat a devnet wallet as a throwaway.</p>
+</header>
+<div class="pair">
+<div class="panel">
+<div class="panel-head"><h2>Create a wallet</h2></div>
+<ol class="steps">
+<li>A 24-word phrase is generated locally with your browser's own randomness.</li>
+<li>You write it down. Nothing is saved until you confirm you have.</li>
+<li>The address works on this network only; balances arrive with a transfer or the devnet faucet.</li>
+</ol>
+<div class="btn-row"><button id="create" class="btn primary">Create a wallet</button></div>
 </div>
-<p id="setup-error" class="bad" role="alert"></p>
+<div class="panel">
+<div class="panel-head"><h2>Restore a phrase</h2></div>
+<label class="field"><span>Recovery phrase</span>
+<textarea id="mnemonic" class="mono" spellcheck="false" autocomplete="off" placeholder="twelve or twenty-four words"></textarea>
+<span class="hint">Words in order, separated by spaces.</span></label>
+<div class="form-grid two">
+<label class="field"><span>Account index</span><input id="account" type="number" min="0" value="0">
+<span class="hint">Use 0 unless you derived more than one account.</span></label>
+</div>
+<div class="btn-row"><button id="restore" class="btn">Restore</button></div>
+</div>
+</div>
+<p id="setup-error" class="alert bad" role="alert"></p>
 </section>
-<section class="card" id="new-wallet" hidden>
-<h2>Write down your recovery phrase</h2>
-<p class="muted">Anyone with these words controls the account. They are shown
-once and stored only in this browser.</p>
-<ol id="words"></ol>
-<button id="saved" class="primary">I saved the phrase</button>
+
+<section class="panel" id="new-wallet" hidden>
+<header class="page-head">
+<p class="eyebrow">Last step</p>
+<h1>Write these words down</h1>
+<p class="lede">Anyone holding this phrase controls the account. It is shown once and stored only in this browser.</p>
+</header>
+<ol id="words" class="words"></ol>
+<div class="btn-row">
+<button id="saved" class="btn primary">I saved the phrase</button>
+<span class="hint muted">Nothing is saved until you press this.</span>
+</div>
 </section>
-<section class="card" id="account-card" hidden>
-<h2>Account</h2>
-<dl>
-<dt>address</dt><dd id="address"></dd>
-<dt>network</dt><dd id="network"></dd>
-<dt>nonce</dt><dd id="nonce"></dd>
+
+<section class="panel" id="account-card" hidden>
+<div class="panel-head"><h2>Account</h2><span class="hint">Signed in this browser</span></div>
+<div class="field"><span>Address</span>
+<span class="copy-row"><span id="address" class="value"></span><button id="copy" class="btn" type="button">Copy</button></span>
+</div>
+<div class="split">
+<dl class="facts">
+<dt>Network</dt><dd id="network" class="mono"></dd>
+<dt>Nonce</dt><dd id="nonce" class="num"></dd>
 </dl>
-<div class="row">
-<button id="copy">Copy address</button>
-<button id="faucet" hidden>Get devnet funds</button>
-<button id="refresh">Refresh</button>
-<button id="forget">Forget this wallet</button>
+<div id="balances-card">
+<div class="panel-head"><h3>Balances</h3></div>
+<table class="data" id="balances-table">
+<thead><tr><th>Asset</th><th>Symbol</th><th class="right">Amount</th></tr></thead>
+<tbody id="balances"></tbody>
+</table>
+<p id="balances-empty" class="muted" hidden>No balances yet. On a devnet, use “Get devnet funds”.</p>
+</div>
+</div>
+<div class="btn-row">
+<button id="faucet" class="btn" hidden>Get devnet funds</button>
+<button id="refresh" class="btn ghost">Refresh</button>
+<button id="forget" class="btn ghost danger">Forget wallet</button>
 </div>
 <p id="account-status" class="muted" role="status"></p>
 </section>
-<section class="card" id="balances-card" hidden>
-<h2>Balances</h2>
-<table>
-<thead><tr><th>asset</th><th>symbol</th><th class="num">amount</th></tr></thead>
-<tbody id="balances"></tbody>
-</table>
-<p id="balances-empty" class="muted" hidden>No balances yet. On a devnet, use
-“Get devnet funds”.</p>
-</section>
-<section class="card" id="receive-card" hidden>
-<h2>Receive</h2>
-<p class="muted">Share this address or the payment URI. Both are checked
-against the network before a sender can use them.</p>
-<dl>
-<dt>address</dt><dd id="receive-address" class="mono"></dd>
-<dt>payment URI</dt><dd id="receive-uri" class="mono"></dd>
-</dl>
-<button id="copy-uri">Copy payment URI</button>
-</section>
-<section class="card" id="send-card" hidden>
-<h2>Send</h2>
-<form id="send-form">
-<div class="row">
-<label>Asset <select id="send-asset"></select></label>
-<label>Amount <input id="send-amount" inputmode="decimal" placeholder="0.0" required></label>
+
+<div class="pair">
+<section class="panel" id="send-card" hidden>
+<div class="panel-head"><h2>Send</h2><span class="hint">Fees are capped before signing</span></div>
+<form id="send-form" class="form-grid">
+<div class="form-grid two">
+<label class="field"><span>Asset</span><select id="send-asset"></select></label>
+<label class="field"><span>Amount</span><input id="send-amount" inputmode="decimal" placeholder="0.0" required></label>
 </div>
-<label>Recipient address <input id="send-to" spellcheck="false" required></label>
-<label>Memo (optional, public on chain) <input id="send-memo" maxlength="256"></label>
-<div class="row"><button id="review" type="submit" class="primary">Review</button></div>
+<label class="field"><span>Recipient address</span><input id="send-to" spellcheck="false" required>
+<span class="hint">Checked against this network before it is used.</span></label>
+<label class="field"><span>Memo</span><input id="send-memo" maxlength="256">
+<span class="hint">Optional, and public on chain.</span></label>
+<div class="btn-row"><button id="review" type="submit" class="btn primary">Review</button></div>
 </form>
 <div id="confirm" hidden>
-<h3>Confirm</h3>
-<dl id="confirm-detail"></dl>
-<p class="muted">Signing happens in this browser. The node only receives the
-signed envelope.</p>
-<div class="row">
-<button id="sign-send" class="primary">Sign and send</button>
-<button id="cancel">Cancel</button>
+<div class="panel quiet">
+<div class="panel-head"><h3>Confirm</h3></div>
+<dl id="confirm-detail" class="facts"></dl>
+<p class="muted">Signing happens in this browser. The node only receives the signed envelope.</p>
+<div class="btn-row">
+<button id="sign-send" class="btn primary">Sign and send</button>
+<button id="cancel" class="btn ghost">Cancel</button>
+</div>
 </div>
 </div>
 <p id="send-status" class="muted" role="status"></p>
 </section>
-<section class="card" id="history-card" hidden>
-<h2>History</h2>
-<div class="row"><button id="history-refresh">Refresh</button></div>
-<table>
-<thead><tr><th>height</th><th>direction</th><th>counterparty</th><th class="num">amount</th><th>fee</th><th>transaction</th></tr></thead>
+
+<section class="panel" id="receive-card" hidden>
+<div class="panel-head"><h2>Receive</h2></div>
+<p class="muted">Share the address or the payment URI. Both carry the network, so a sender cannot confuse chains.</p>
+<div class="field"><span>Address</span>
+<span class="copy-row"><span id="receive-address" class="value"></span><button id="copy-address" class="btn" type="button">Copy</button></span>
+</div>
+<div class="field"><span>Payment URI</span>
+<span class="copy-row"><span id="receive-uri" class="value"></span><button id="copy-uri" class="btn" type="button">Copy</button></span>
+</div>
+</section>
+</div>
+
+<section class="panel" id="history-card" hidden>
+<div class="panel-head"><h2>History</h2><button id="history-refresh" class="btn ghost" type="button">Refresh</button></div>
+<div class="table-wrap">
+<table class="data" id="history-table">
+<thead><tr><th>Height</th><th>Direction</th><th>Counterparty</th><th class="right">Amount</th><th class="right">Fee</th><th>Transaction</th></tr></thead>
 <tbody id="history"></tbody>
 </table>
+</div>
 <p id="history-note" class="muted"></p>
 </section>
-<section class="card" id="staking-card" hidden>
-<h2>Staking</h2>
-<dl>
-<dt>bonded</dt><dd id="stake-amount"></dd>
-<dt>delegated to</dt><dd id="stake-delegate"></dd>
+
+<section class="panel" id="staking-card" hidden>
+<div class="panel-head"><h2>Staking</h2><span class="hint">Bond ARCE to a validator</span></div>
+<div class="split">
+<div>
+<dl class="facts">
+<dt>Bonded</dt><dd id="stake-amount" class="num"></dd>
+<dt>Delegated to</dt><dd id="stake-delegate" class="mono"></dd>
 </dl>
-<table>
-<thead><tr><th class="num">unbonding</th><th>releases</th></tr></thead>
+<table class="data" id="unbonding-table">
+<thead><tr><th class="right">Unbonding</th><th>Releases</th></tr></thead>
 <tbody id="unbonding"></tbody>
 </table>
-<form id="stake-form">
-<div class="row">
-<label>Amount (ARCE) <input id="stake-value" inputmode="decimal" placeholder="0.0" required></label>
 </div>
-<div class="row">
-<button id="bond" type="submit" class="primary">Bond</button>
-<button id="unbond" type="button">Unbond</button>
+<form id="stake-form" class="form-grid">
+<label class="field"><span>Amount (ARCE)</span><input id="stake-value" inputmode="decimal" placeholder="0.0" required></label>
+<div class="btn-row">
+<button id="bond" type="submit" class="btn primary">Bond</button>
+<button id="unbond" type="button" class="btn">Unbond</button>
 </div>
 </form>
+</div>
 <p id="stake-status" class="muted" role="status"></p>
 </section>
+
 </main>
 <script type="module">
 import * as arne from "/wallet/wallet.js";
@@ -268,9 +272,10 @@ async function refresh() {
   for (const [asset, amount] of balances) {
     const info = assetInfo(asset);
     const row = el("tr");
-    row.append(el("td", asset), el("td", info.symbol), el("td", formatAmount(asset, amount), { class: "num" }));
+    row.append(el("td", asset), el("td", info.symbol), el("td", formatAmount(asset, amount), { class: "right num" }));
     body.append(row);
   }
+  $("balances-table").hidden = balances.length === 0;
   show("balances-empty", balances.length === 0);
 
   const select = $("send-asset");
@@ -292,11 +297,11 @@ function renderWallet() {
     "arce:" + state.wallet.address + "?network=" + encodeURIComponent(state.status.network);
   show("setup", false);
   show("new-wallet", false);
-  for (const id of ["account-card", "balances-card", "receive-card", "send-card", "history-card", "staking-card"]) {
+  for (const id of ["account-card", "receive-card", "send-card", "history-card", "staking-card"]) {
     show(id, true);
   }
-  $("status").textContent = state.status.network + " · " + state.wallet.address.slice(0, 14) + "…";
-  $("status").className = "";
+  $("status").textContent = state.status.network;
+  $("status").classList.remove("bad");
   $("faucet").hidden = !state.status.devnet;
 }
 
@@ -307,10 +312,11 @@ async function loadStake() {
   $("stake-delegate").textContent = stake.delegation || "—";
   const body = $("unbonding");
   body.replaceChildren();
+  $("unbonding-table").hidden = (stake.unbonding ?? []).length === 0;
   for (const entry of stake.unbonding ?? []) {
     const row = el("tr");
     row.append(
-      el("td", formatAmount(arne.nativeAsset(state.status.network), entry.amount), { class: "num" }),
+      el("td", formatAmount(arne.nativeAsset(state.status.network), entry.amount), { class: "right num" }),
       el("td", new Date(entry.release * 1000).toISOString()),
     );
     body.append(row);
@@ -329,8 +335,8 @@ async function loadHistory() {
       el("td", row.height),
       el("td", row.direction),
       el("td", row.counterparty, { class: "mono" }),
-      el("td", formatAmount(row.asset, row.amount) + " " + assetInfo(row.asset).symbol, { class: "num" }),
-      el("td", row.success ? formatAmount(row.fee_asset, row.fee) : "failed"),
+      el("td", formatAmount(row.asset, row.amount) + " " + assetInfo(row.asset).symbol, { class: "right num" }),
+      el("td", row.success ? formatAmount(row.fee_asset, row.fee) : "failed", { class: "right num" }),
     );
     const link = el("a", row.hash.slice(0, 12) + "…", { href: "/explorer#/tx/" + row.hash });
     const cell = el("td");
@@ -338,6 +344,7 @@ async function loadHistory() {
     line.append(cell);
     body.append(line);
   }
+  $("history-table").hidden = history.rows.length === 0;
   note.textContent = history.rows.length
     ? `looked back ${history.scanned} block(s)` + (history.truncated ? ", older transactions not shown" : "")
     : `no transfers in the last ${history.scanned} block(s)`;
@@ -399,8 +406,8 @@ function review(event) {
     state.pending = { asset, to, amount, memo };
     const detail = $("confirm-detail");
     detail.replaceChildren(
-      el("dt", "from"), el("dd", state.wallet.address),
-      el("dt", "to"), el("dd", to),
+      el("dt", "from"), el("dd", state.wallet.address, { class: "mono" }),
+      el("dt", "to"), el("dd", to, { class: "mono" }),
       el("dt", "amount"), el("dd", formatAmount(asset, amount) + " " + assetInfo(asset).symbol),
       el("dt", "memo"), el("dd", memo || "—"),
       el("dt", "fee cap"), el("dd", "10000 base units of " + arne.nativeAsset(state.status.network)),
@@ -424,7 +431,7 @@ async function signAndSend() {
       nonce: account.nonce,
       feeAsset: arne.nativeAsset(state.status.network),
     });
-    const result = await arne.submitTx("", built.bytes);
+    await arne.submitTx("", built.bytes);
     status("accepted: " + built.hash + " (check the explorer)", false);
     $("send-status").className = "ok";
     show("confirm", false);
@@ -485,6 +492,7 @@ $("saved").addEventListener("click", async () => {
   await openWallet({ mnemonic, index: 0 });
 });
 $("copy").addEventListener("click", () => navigator.clipboard.writeText(state.wallet.address));
+$("copy-address").addEventListener("click", () => navigator.clipboard.writeText(state.wallet.address));
 $("copy-uri").addEventListener("click", () => navigator.clipboard.writeText($("receive-uri").textContent));
 $("refresh").addEventListener("click", async () => { await refresh(); await loadHistory(); await loadStake(); });
 $("forget").addEventListener("click", async () => {
@@ -522,9 +530,11 @@ $("unbond").addEventListener("click", () => stakeTx("unbond"));
     }
   } catch (error) {
     $("status").textContent = "node unreachable";
-    $("status").className = "bad";
+    $("status").classList.add("bad");
     show("setup", true);
     $("setup-error").textContent = "Could not read the node: " + error.message;
   }
 })();
 </script>
+</body>
+</html>

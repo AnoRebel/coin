@@ -55,10 +55,10 @@ func liveRoutes(t *testing.T) []string {
 	e := New(nil, Config{})
 	var keys []string
 	for _, route := range e.Router().Routes() {
-		// The explorer, the wallet, their assets, and the root redirect are
-		// HTML pages, not JSON API routes.
+		// The explorer, the wallet, the workspace, their assets, and the root
+		// redirect are HTML pages, not JSON API routes.
 		if route.Path == "/" || strings.HasPrefix(route.Path, "/explorer") ||
-			strings.HasPrefix(route.Path, "/wallet") {
+			strings.HasPrefix(route.Path, "/wallet") || strings.HasPrefix(route.Path, "/workspace") {
 			continue
 		}
 		path := route.Path

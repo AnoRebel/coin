@@ -45,6 +45,18 @@ history, and bond or unbond. The recovery phrase is generated in the browser
 and stays there, so it is the easiest way to try a devnet without copying a
 mnemonic around. See the operator guide for the trust model.
 
+### The team workspace
+
+`/workspace` on the same node is where a team works: encrypted channels,
+invoices, one-shot payroll, member roles, and the audit trail. Connect with a
+workspace API key, or with a display name on a node that has no workspace file.
+Invoices and payroll sign with the wallet key from `/wallet` on that origin, so
+create or restore a wallet first. Channels take a shared passphrase: with one,
+messages are sealed in the tab before they reach the node; without one, the node
+stores plaintext. That passphrase encryption is interim group encryption, not
+the full MLS protocol, and the operator guide says exactly what it does and does
+not hide.
+
 ## 2. Get devnet funds
 
 ```sh

@@ -357,13 +357,16 @@ no external requests, so it works on an air-gapped node:
   32-character proposal ID, account address, or asset id
 
 Styling comes from the crystal-neuo v4 design system, vendored as
-`internal/api/explorer/theme.css` and served at `/explorer/theme.css`. The page
-sets `data-material`, `data-theme`, and `data-density` on `<html>`; the
-`appearance` control in the header switches between the six materials
-(refraction, tactile, signal, folio, bloom, hybrid), three themes (light, dark,
-high contrast), and three densities. Choices persist in `localStorage` under
-`arne-explorer-<axis>`. Defaults are signal, dark, comfortable, web. Fonts are
-the system stack the tokens declare, so nothing is fetched from a font CDN.
+`internal/api/explorer/theme.css` and served at `/explorer/theme.css`, with the
+shared page layer at `/explorer/app.css` (explorer, wallet, and workspace all
+load both). The page sets `data-material`, `data-theme`, and `data-density` on
+`<html>`; the `appearance` control in the header switches between the six
+materials (refraction, tactile, signal, folio, bloom, hybrid), three themes
+(light, dark, high contrast), and three densities. Choices persist in
+`localStorage` under `arne-explorer-<axis>`. Defaults are folio, dark,
+comfortable, web. Fonts are the system stack the tokens declare, so nothing is
+fetched from a font CDN. `app.css` is served `no-cache` because its URL carries
+no content hash; `theme.css` may be cached for five minutes.
 
 The page calls the same public `/v1` endpoints as any other client, so it shows
 exactly what an unauthenticated read can see: no keys, no writes. When the node
@@ -405,6 +408,44 @@ deletes the only copy the browser keeps.
 
 `/wallet`, `/wallet/wallet.js`, and `/wallet/wordlist.txt` are HTML, JavaScript,
 and text, so they are excluded from the OpenAPI document like the explorer.
+
+## Team workspace
+
+Every node serves a workspace at `/workspace`: channels, invoices, payroll,
+members, and the audit trail in one page, next to the explorer and wallet and in
+the same shell. It is the browser face of the JSON endpoints an integration
+would call, so anything it does, an API client can do with the same key.
+
+Connect with a workspace API key (the same bearer keys the node accepts). The
+key is held in `sessionStorage`, never in the URL, and "Forget key" clears it.
+With no `--workspace` file the node runs open: anonymous writes are accepted, a
+display name is attached to channel messages, and roles and audit stay empty.
+
+- channels: ordered, replayable messages with a cursor. Type a passphrase and
+  the page seals each message in the tab before sending (PBKDF2-SHA-256, then
+  AES-256-GCM with a fresh nonce, base64 in the node's `ciphertext` field). The
+  passphrase is kept per channel in `sessionStorage`. This is interim group
+  encryption, not MLS: every member holds the same key, the node still sees
+  sender, order, and size, and removing a member does not rotate the key.
+  Without a passphrase the node stores plaintext.
+- invoices: an on-chain intent signed by the browser key, with a reference,
+  amount, asset, memo, and optional expiry. The page shows the payment URI a
+  payer's wallet can read, and looks up an intent by ID to show whether it is
+  open or paid and by whom.
+- payroll: paste `address amount` rows (space, tab, or comma separated) for a
+  live preview, then sign one `batch` transaction, atomic or best effort. The
+  receipt's per-row result is shown for each address.
+- members: roles per key (`owner`, `admin`, `member`, `auditor`). Only an owner
+  manages owners, and the last owner cannot be demoted or removed.
+- audit: every privileged attempt, allowed or refused, in node order.
+
+Invoices and payroll need a wallet on the same origin (the `/wallet` page's
+IndexedDB key), because the page signs in the browser like the wallet does.
+
+`/workspace` and `/workspace/channel.js` are HTML and JavaScript, so they are
+excluded from the OpenAPI document. The channel seal is covered by
+`node --test internal/api/workspace/channel.test.js` (round trip, wrong
+passphrase, and tamper cases), which also runs under `make test-js`.
 
 ## Docker Compose
 

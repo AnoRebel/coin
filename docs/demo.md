@@ -38,7 +38,8 @@ the node printed for both accounts.
 
 Then open <http://127.0.0.1:8080/wallet> for a self-custody wallet served by the
 same node: create a wallet, press "Get devnet funds", and send a payment without
-copying a mnemonic into a terminal. The explorer is at `/explorer`.
+copying a mnemonic into a terminal. The explorer is at `/explorer`, and
+`/workspace` is the team page: channels, invoices, payroll, roles, and audit.
 
 Set these shell variables once so the rest of the page works unchanged:
 
@@ -259,8 +260,8 @@ and the JSON-RPC methods.
 
 ## What is not a live demo
 
-The shielded transfer pool, MLS group messaging, the team workspace console,
-Helm/Terraform deployment, and automatic validator key rotation are specified
-or partially built, not shipped. The explorer, the browser wallet, and the
-read-only API are live on every node. Each guide marks what is real, and the
-code wins over the docs.
+The shielded transfer pool, MLS group messaging, Helm/Terraform deployment, and
+automatic validator key rotation are specified or partially built, not shipped.
+The explorer, the browser wallet, the team workspace, and the read-only API are
+live on every node. Each guide marks what is real, and the code wins over the
+docs.

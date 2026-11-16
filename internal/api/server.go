@@ -99,9 +99,12 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 
 	e.GET("/explorer", s.explorer)
 	e.GET("/explorer/theme.css", s.explorerCSS)
+	e.GET("/explorer/app.css", s.explorerAppCSS)
 	e.GET("/wallet", s.walletPage)
 	e.GET("/wallet/wallet.js", s.walletScript)
 	e.GET("/wallet/wordlist.txt", s.walletWordlist)
+	e.GET("/workspace", s.workspacePage)
+	e.GET("/workspace/channel.js", s.workspaceChannelScript)
 	e.GET("/", func(c *echo.Context) error {
 		return c.Redirect(http.StatusFound, "/explorer")
 	})
@@ -431,6 +434,8 @@ func (s *Server) setWorkspaceMember(c *echo.Context) error {
 	actor, _ := c.Get("actor").(string)
 	id := c.Param("id")
 	if err := s.cfg.Workspace.SetRole(actor, id, in.Role); err != nil {
+		// A refused change is still an attempt worth keeping in the log.
+		_ = s.cfg.Workspace.Audit(actor, workspace.ActionMemberManage, id, "denied", err.Error())
 		return workspaceError(err)
 	}
 	return c.JSON(http.StatusOK, map[string]any{"id": id, "role": in.Role})
@@ -439,6 +444,7 @@ func (s *Server) setWorkspaceMember(c *echo.Context) error {
 func (s *Server) deleteWorkspaceMember(c *echo.Context) error {
 	actor, _ := c.Get("actor").(string)
 	if err := s.cfg.Workspace.Remove(actor, c.Param("id")); err != nil {
+		_ = s.cfg.Workspace.Audit(actor, workspace.ActionMemberManage, c.Param("id"), "denied", err.Error())
 		return workspaceError(err)
 	}
 	return c.NoContent(http.StatusNoContent)

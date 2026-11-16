@@ -35,7 +35,8 @@ func TestExplorerServesReadOnlyPage(t *testing.T) {
 		"/v1/validators", "/v1/governance/params", "/v1/governance/proposals?limit=100",
 		"#/validators", "#/governance",
 		`<link rel="stylesheet" href="/explorer/theme.css">`,
-		`data-material="signal"`, `data-theme="dark"`, `data-density="comfortable"`,
+		`<link rel="stylesheet" href="/explorer/app.css">`,
+		`data-material="folio"`, `data-theme="dark"`, `data-density="comfortable"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("explorer is missing %q", want)
@@ -89,6 +90,32 @@ func TestExplorerThemeStylesheet(t *testing.T) {
 	for _, want := range []string{"--surface-app:", "--content-primary:", `[data-material="signal"]`, `[data-theme="dark"]`} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Fatalf("theme.css is missing %q", want)
+		}
+	}
+}
+
+func TestExplorerAppStylesheet(t *testing.T) {
+	n, _ := newTestNode(t, 0)
+	e := New(n, Config{})
+	w := httptest.NewRecorder()
+	e.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/explorer/app.css", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/css") {
+		t.Fatalf("content type = %q", ct)
+	}
+	// The app layer must stay token-driven: no hard-coded palette, and the
+	// shared shell classes every page uses.
+	body := w.Body.String()
+	for _, want := range []string{".site-header", ".panel", "table.data", ".status-pill", "var(--accent-primary-base)"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("app.css is missing %q", want)
+		}
+	}
+	for _, avoid := range []string{"#000000", "#ffffff", "#FFFFFF"} {
+		if strings.Contains(body, avoid) {
+			t.Fatalf("app.css hard-codes %q; use a semantic token", avoid)
 		}
 	}
 }
