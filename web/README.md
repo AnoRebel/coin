@@ -1,13 +1,30 @@
 # Web clients
 
-The browser clients are not built yet. Planned work:
+The browser clients are served by the node itself, with no build step and no
+bundler:
 
-- explorer and operator console
-- wallet UI with local signing
-- team workspace with channels, invoices, payroll, and roles
-- live updates, accessibility, CSP/CSRF defaults, and performance budgets
+- `/explorer`: blocks, transactions, accounts, assets, validators, and
+  governance, plus a live block stream.
+- `/wallet`: keys generated and kept in the browser, transactions signed there.
+- `/workspace`: channels, invoices, payroll, members, and the audit log.
 
-The REST and SSE surface they will use is documented in
-[`docs/api-reference.md`](../docs/api-reference.md). Keep generated bundles out
-of git; add the app here and wire its build into `apps/docs` or its own
-workflow.
+They share one shell and stylesheet (`internal/api/explorer/app.css`,
+`internal/api/explorer/theme.css`) and the browser wallet primitives in
+`internal/api/wallet/wallet.js`. The REST and SSE surface they use is
+documented in [`docs/api-reference.md`](../docs/api-reference.md).
+
+## Accessibility and responsive check
+
+`a11y/check.mjs` runs axe-core against every page and workspace view in the
+three themes, at a desktop and a phone width, and fails on horizontal page
+overflow. Start a devnet first, then:
+
+```sh
+cd web/a11y
+bun install
+node check.mjs http://127.0.0.1:8080
+```
+
+It needs a headless browser once: `bunx playwright install chromium-headless-shell`.
+Screenshots of failing cases are written beside the script; keep them out of
+git.

@@ -92,6 +92,11 @@
 </div>
 </section>
 
+<header class="page-head" id="wallet-head" hidden>
+<h1>Your wallet</h1>
+<p class="lede">Balances, history, and staking for the key in this browser. Every transaction is signed here before it reaches the node.</p>
+</header>
+
 <section class="panel" id="account-card" hidden>
 <div class="panel-head"><h2>Account</h2><span class="hint">Signed in this browser</span></div>
 <div class="field"><span>Address</span>
@@ -105,7 +110,7 @@
 <div id="balances-card">
 <div class="panel-head"><h3>Balances</h3></div>
 <table class="data" id="balances-table">
-<thead><tr><th>Asset</th><th>Symbol</th><th class="right">Amount</th></tr></thead>
+<thead><tr><th scope="col">Asset</th><th scope="col">Symbol</th><th scope="col" class="right">Amount</th></tr></thead>
 <tbody id="balances"></tbody>
 </table>
 <p id="balances-empty" class="muted" hidden>No balances yet. On a devnet, use “Get devnet funds”.</p>
@@ -161,9 +166,9 @@
 
 <section class="panel" id="history-card" hidden>
 <div class="panel-head"><h2>History</h2><button id="history-refresh" class="btn ghost" type="button">Refresh</button></div>
-<div class="table-wrap">
+<div class="table-wrap" tabindex="0">
 <table class="data" id="history-table">
-<thead><tr><th>Height</th><th>Direction</th><th>Counterparty</th><th class="right">Amount</th><th class="right">Fee</th><th>Transaction</th></tr></thead>
+<thead><tr><th scope="col">Height</th><th scope="col">Direction</th><th scope="col">Counterparty</th><th scope="col" class="right">Amount</th><th scope="col" class="right">Fee</th><th scope="col">Transaction</th></tr></thead>
 <tbody id="history"></tbody>
 </table>
 </div>
@@ -179,7 +184,7 @@
 <dt>Delegated to</dt><dd id="stake-delegate" class="mono"></dd>
 </dl>
 <table class="data" id="unbonding-table">
-<thead><tr><th class="right">Unbonding</th><th>Releases</th></tr></thead>
+<thead><tr><th scope="col" class="right">Unbonding</th><th scope="col">Releases</th></tr></thead>
 <tbody id="unbonding"></tbody>
 </table>
 </div>
@@ -316,7 +321,7 @@ function renderWallet() {
     "arce:" + state.wallet.address + "?network=" + encodeURIComponent(state.status.network);
   show("setup", false);
   show("new-wallet", false);
-  for (const id of ["account-card", "receive-card", "send-card", "history-card", "staking-card"]) {
+  for (const id of ["wallet-head", "account-card", "receive-card", "send-card", "history-card", "staking-card"]) {
     show(id, true);
   }
   paintStatus();

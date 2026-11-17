@@ -108,7 +108,7 @@
 </div>
 
 <div class="panel">
-<div class="panel-head"><h3>Messages</h3><span class="hint" id="channel-count"></span></div>
+<div class="panel-head"><h3>Messages</h3><span class="hint" id="channel-count" role="status"></span></div>
 <ol id="messages" class="messages"></ol>
 <p id="messages-empty" class="empty" hidden><strong>No messages yet</strong><span>Send the first one below.</span></p>
 <form id="composer" class="form-grid">
@@ -227,9 +227,9 @@
 <p id="members-locked" class="alert" hidden>Connect a workspace API key to see members.</p>
 <div class="panel" id="members-body" hidden>
 <div class="panel-head"><h3>People</h3><span class="hint" id="members-count"></span></div>
-<div class="table-wrap">
+<div class="table-wrap" tabindex="0">
 <table class="data">
-<thead><tr><th>Member</th><th>Role</th><th class="right">Action</th></tr></thead>
+<thead><tr><th scope="col">Member</th><th scope="col">Role</th><th scope="col" class="right">Action</th></tr></thead>
 <tbody id="members"></tbody>
 </table>
 </div>
@@ -247,9 +247,9 @@
 <p id="audit-locked" class="alert" hidden>Connect a workspace API key with the audit permission to read the log.</p>
 <div class="panel" id="audit-body" hidden>
 <div class="panel-head"><h3>Entries</h3><span class="hint" id="audit-count"></span></div>
-<div class="table-wrap">
+<div class="table-wrap" tabindex="0">
 <table class="data">
-<thead><tr><th>Seq</th><th>Time</th><th>Actor</th><th>Action</th><th>Target</th><th>Result</th></tr></thead>
+<thead><tr><th scope="col">Seq</th><th scope="col">Time</th><th scope="col">Actor</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Result</th></tr></thead>
 <tbody id="audit"></tbody>
 </table>
 </div>
@@ -805,7 +805,7 @@ function previewPayroll() {
     body.append(line);
   }
   table.append(body);
-  const wrap = el("div", null, { class: "table-wrap" });
+  const wrap = el("div", null, { class: "table-wrap", tabindex: "0" });
   wrap.append(table);
   out.append(wrap);
   $("payroll-total").textContent =
@@ -863,7 +863,9 @@ function tableOf(headers, rows, numeric) {
   const thead = el("thead");
   const head = el("tr");
   headers.forEach((name, index) => {
-    head.append(el("th", name, numeric && numeric.includes(index) ? { class: "right" } : null));
+    const attrs = { scope: "col" };
+    if (numeric && numeric.includes(index)) attrs.class = "right";
+    head.append(el("th", name, attrs));
   });
   thead.append(head);
   table.append(thead);
@@ -878,7 +880,7 @@ function tableOf(headers, rows, numeric) {
     body.append(line);
   }
   table.append(body);
-  const wrap = el("div", null, { class: "table-wrap" });
+  const wrap = el("div", null, { class: "table-wrap", tabindex: "0" });
   wrap.append(table);
   return wrap;
 }
@@ -903,7 +905,7 @@ async function loadMembers() {
       const line = el("tr");
       line.append(el("td", member.id, { class: "mono" }));
       const roleCell = el("td");
-      const select = el("select");
+      const select = el("select", null, { "aria-label": "Role for " + member.id });
       for (const role of ["owner", "admin", "member", "auditor"]) {
         select.append(el("option", role, { value: role, selected: member.role === role ? "" : null }));
       }
@@ -996,6 +998,7 @@ function route() {
   const requested = location.hash.replace(/^#\/?/, "").split("/")[0] || "channels";
   const view = views.includes(requested) ? requested : "channels";
   state.view = view;
+  $("main").focus();
   for (const name of views) show("view-" + name, name === view);
   document.querySelectorAll(".subnav a").forEach((link) => {
     if (link.dataset.view === view) link.setAttribute("aria-current", "page");

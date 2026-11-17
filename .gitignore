@@ -11,6 +11,7 @@ wheels/
 
 # Documentation site
 apps/docs/node_modules/
+web/a11y/node_modules/
 apps/docs/.nuxt/
 apps/docs/.output/
 apps/docs/.data/

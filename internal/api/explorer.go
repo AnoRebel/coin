@@ -113,6 +113,7 @@ const explorerHTML = `<!doctype html>
 <main id="main" class="page" tabindex="-1"></main>
 <script type="module">
 import { follow } from "/explorer/live.js";
+import { formatUnits } from "/wallet/wallet.js";
 
 "use strict";
 var view = document.getElementById("main");
@@ -184,7 +185,9 @@ function table(headers, rows, numeric) {
   var t = el("table", null, { class: "data" }), head = el("thead"), body = el("tbody");
   var hr = el("tr");
   headers.forEach(function (name, index) {
-    hr.append(el("th", name, numeric && numeric.indexOf(index) >= 0 ? { class: "right" } : null));
+    var attrs = { scope: "col" };
+    if (numeric && numeric.indexOf(index) >= 0) attrs.class = "right";
+    hr.append(el("th", name, attrs));
   });
   head.append(hr);
   rows.forEach(function (values) {
@@ -193,7 +196,7 @@ function table(headers, rows, numeric) {
     body.append(tr);
   });
   t.append(head, body);
-  var wrap = el("div", null, { class: "table-wrap" });
+  var wrap = el("div", null, { class: "table-wrap", tabindex: "0" });
   wrap.append(t);
   return wrap;
 }
@@ -207,6 +210,22 @@ function placeholder(rows) {
   }
   view.append(box);
   return function replace(node) { box.replaceWith(node); };
+}
+
+// Amounts are shown in whole units, using the decimals from the asset list
+// fetched once per page load. An unknown asset falls back to the raw base-unit
+// integer, which is still exact and still copyable.
+var assetList = null;
+function loadAssets() {
+  if (assetList) return Promise.resolve(assetList);
+  return api("/v1/assets?limit=200").then(function (body) {
+    assetList = body.items || [];
+    return assetList;
+  });
+}
+function amount(id, value) {
+  var found = assetList && assetList.find(function (a) { return a.id === id; });
+  return found ? formatUnits(value, found.decimals) : String(value);
 }
 
 function api(path) {
@@ -232,9 +251,12 @@ function navFor(parts) {
   });
 }
 
+var lastRoute = null;
 function render() {
   var parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   view.replaceChildren();
+  // move focus to the new view, but not when a live event repaints the same one
+  if (parts.join("/") !== lastRoute) { lastRoute = parts.join("/"); view.focus(); }
   live.body = null;
   navFor(parts);
   var run = parts.length === 0 ? home
@@ -249,6 +271,11 @@ function render() {
     : function () { return Promise.reject(new Error("unknown route")); };
   run().catch(function (error) {
     view.querySelectorAll(".skeleton-rows").forEach(function (node) { node.remove(); });
+    // a failed fetch still needs a heading, or the page has no name at all
+    if (!view.querySelector("h1")) {
+      var titles = { "": "Latest blocks", block: "Block", tx: "Transaction", account: "Account", assets: "Assets", asset: "Asset", validators: "Validators", governance: "Governance", proposal: "Proposal" };
+      view.insertBefore(pageHead(titles[parts[0]] || "Explorer", ""), view.firstChild);
+    }
     view.append(note(String(error.message || error), true));
   });
 }
@@ -342,7 +369,9 @@ function tx(hash) {
 function account(address) {
   if (!address) return Promise.reject(new Error("missing account address"));
   var done = placeholder(2);
-  return api("/v1/accounts/" + encodeURIComponent(address)).then(function (a) {
+  return loadAssets().then(function () {
+    return api("/v1/accounts/" + encodeURIComponent(address));
+  }).then(function (a) {
     view.insertBefore(pageHead("Account", short(a.address), "#/", "All blocks"), view.firstChild);
     var panel = el("section", null, { class: "panel" });
     panel.append(facts([
@@ -427,11 +456,11 @@ function proposal(id) {
 
 function assets() {
   var done = placeholder(4);
-  return api("/v1/assets?limit=200").then(function (body) {
+  return loadAssets().then(function (items) {
     view.insertBefore(pageHead("Assets", "Every asset this chain tracks, native and issued."), view.firstChild);
-    if (!body.items.length) { done(emptyState("No assets", "No asset has been registered.")); return; }
-    done(table(["Asset", "Symbol", "Decimals", "Class", "Supply"], body.items.map(function (a) {
-      return [link("#/asset/" + encodeURIComponent(a.id), a.id), a.symbol, a.decimals, a.class, a.supply];
+    if (!items.length) { done(emptyState("No assets", "No asset has been registered.")); return; }
+    done(table(["Asset", "Symbol", "Decimals", "Class", "Supply"], items.map(function (a) {
+      return [link("#/asset/" + encodeURIComponent(a.id), a.id), a.symbol, a.decimals, a.class, amount(a.id, a.supply)];
     }), [2, 4]));
   });
 }
@@ -439,7 +468,9 @@ function assets() {
 function asset(id) {
   if (!id) return Promise.reject(new Error("missing asset id"));
   var done = placeholder(4);
-  return api("/v1/assets/" + encodeURIComponent(id)).then(function (a) {
+  return loadAssets().then(function () {
+    return api("/v1/assets/" + encodeURIComponent(id));
+  }).then(function (a) {
     view.insertBefore(pageHead(a.symbol || a.id, a.id, "#/assets", "All assets"), view.firstChild);
     var panel = el("section", null, { class: "panel" });
     panel.append(facts([
@@ -447,9 +478,9 @@ function asset(id) {
       ["Decimals", a.decimals],
       ["Class", a.class],
       ["Policy", a.policy],
-      ["Max supply", a.max_supply],
-      ["Supply", a.supply],
-      ["Burned", a.burned],
+      ["Max supply", amount(a.id, a.max_supply)],
+      ["Supply", amount(a.id, a.supply)],
+      ["Burned", amount(a.id, a.burned)],
       ["Issuer", a.issuer ? link("#/account/" + encodeURIComponent(a.issuer), short(a.issuer)) : ""],
     ]));
     done(panel);

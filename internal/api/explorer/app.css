@@ -348,6 +348,10 @@
   border-radius: var(--radius-md);
   background: var(--surface-raised-1);
 }
+.table-wrap:focus-visible {
+  outline: 2px solid var(--accent-primary-base);
+  outline-offset: 2px;
+}
 table.data {
   inline-size: 100%;
   border-collapse: collapse;

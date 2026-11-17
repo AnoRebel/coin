@@ -474,6 +474,36 @@ nothing new repaints the clock only, so the list does not flicker.
 `GET /v1/channels/{channel}/messages` whenever a workspace file is loaded; it is
 not a second, unauthenticated door to the same log.
 
+## Accessibility, formatting, and language
+
+The explorer, wallet, and workspace aim at WCAG 2.2 AA. A skip link precedes
+the header, the main region takes focus on navigation, every table header names
+its column, and a wide table can be focused and scrolled without a mouse.
+Focus is always visible, the member role select is labelled with the member it
+changes, and the channel count is a live region, so a screen reader hears it
+change rather than finding it later.
+
+`web/a11y/check.mjs` runs axe-core over every view in all three themes at a
+desktop and a phone width, and fails on a violation or on horizontal page
+overflow. Run it against a devnet before changing a page; see
+[`web/README.md`](../web/README.md).
+
+Three themes (dark, light, high contrast), six materials, and three densities
+are switchable in the appearance menu and remembered per browser. The default
+is folio, dark, comfortable.
+
+Amounts are shown in whole units using the asset's decimals, with trailing
+zeros trimmed and no thousands separators, so a value copies into a CLI or a
+payment URI unchanged. An asset whose decimals are unknown shows the raw
+base-unit integer. Times in the workspace follow the browser's locale; the
+explorer keeps ISO timestamps because they sort and compare.
+
+The interface text is English only. Machine-readable error codes
+(`INSUFFICIENT_FUNDS`, `LIMIT_EXCEEDED`, `UNAUTHORIZED`, …) are part of the API
+contract and are shown verbatim next to the human sentence, so an operator can
+act on them and a translation layer can key off them later. Nothing is
+machine-translated at runtime.
+
 ## Docker Compose
 
 ```sh
