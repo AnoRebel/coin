@@ -36,6 +36,7 @@ func TestExplorerServesReadOnlyPage(t *testing.T) {
 		"#/validators", "#/governance",
 		`<link rel="stylesheet" href="/explorer/theme.css">`,
 		`<link rel="stylesheet" href="/explorer/app.css">`,
+		`<script type="module">`, `from "/explorer/live.js"`, `/v1/events?stream=blocks`,
 		`data-material="folio"`, `data-theme="dark"`, `data-density="comfortable"`,
 	} {
 		if !strings.Contains(body, want) {
@@ -117,6 +118,31 @@ func TestExplorerAppStylesheet(t *testing.T) {
 		if strings.Contains(body, avoid) {
 			t.Fatalf("app.css hard-codes %q; use a semantic token", avoid)
 		}
+	}
+}
+
+func TestExplorerLiveScript(t *testing.T) {
+	n, _ := newTestNode(t, 0)
+	e := New(n, Config{})
+	w := httptest.NewRecorder()
+	e.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/explorer/live.js", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status = %d", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/javascript") {
+		t.Fatalf("content type = %q", ct)
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-cache" {
+		t.Fatalf("cache control = %q", got)
+	}
+	body := w.Body.String()
+	for _, want := range []string{"export function follow", "EventSource", "reconnecting", "stale", "Last-Event-ID"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("live.js is missing %q", want)
+		}
+	}
+	if strings.Contains(body, "http://") || strings.Contains(body, "https://") {
+		t.Fatal("live.js references an absolute URL")
 	}
 }
 

@@ -22,10 +22,15 @@ var explorerTheme []byte
 //go:embed explorer/app.css
 var explorerApp []byte
 
+// explorerLive is the SSE helper shared by the node-served pages.
+//
+//go:embed explorer/live.js
+var explorerLive []byte
+
 // explorer serves a dependency-free, read-only view of the chain. It is one
-// HTML document plus two same-origin stylesheets, and it calls the same public
-// JSON endpoints as any other client, so it can never do more than a read-only
-// API key could.
+// HTML document plus same-origin assets, and it calls the same public JSON
+// endpoints as any other client, so it can never do more than a read-only API
+// key could.
 func (s *Server) explorer(c *echo.Context) error {
 	c.Response().Header().Set("Cache-Control", "no-store")
 	return c.HTML(http.StatusOK, explorerHTML)
@@ -44,6 +49,13 @@ func (s *Server) explorerAppCSS(c *echo.Context) error {
 	// with a five-minute-old sheet.
 	c.Response().Header().Set("Cache-Control", "no-cache")
 	return c.Blob(http.StatusOK, "text/css; charset=utf-8", explorerApp)
+}
+
+func (s *Server) explorerLiveJS(c *echo.Context) error {
+	// Same reasoning as the app sheet: a page and the module it imports must
+	// come from one release.
+	c.Response().Header().Set("Cache-Control", "no-cache")
+	return c.Blob(http.StatusOK, "text/javascript; charset=utf-8", explorerLive)
 }
 
 const explorerHTML = `<!doctype html>
@@ -99,9 +111,14 @@ const explorerHTML = `<!doctype html>
 </details>
 </header>
 <main id="main" class="page" tabindex="-1"></main>
-<script>
+<script type="module">
+import { follow } from "/explorer/live.js";
+
 "use strict";
 var view = document.getElementById("main");
+// The live connection and the last status the node reported. One object, so a
+// block event and the slower status poll paint the same pill.
+var live = { body: null, heights: {}, state: "connecting", height: 0, network: "", halted: "" };
 
 function el(tag, text, attrs) {
   var node = document.createElement(tag);
@@ -218,6 +235,7 @@ function navFor(parts) {
 function render() {
   var parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   view.replaceChildren();
+  live.body = null;
   navFor(parts);
   var run = parts.length === 0 ? home
     : parts[0] === "assets" ? assets
@@ -235,20 +253,36 @@ function render() {
   });
 }
 
+function blockCells(b) {
+  return [
+    link("#/block/" + b.height, b.height),
+    el("span", age(b.time), { class: "tertiary", title: time(b.time), "data-age": b.time }),
+    (b.tx_hashes || []).length,
+    monoShort(b.proposer),
+  ];
+}
+
 function home() {
   view.append(pageHead("Latest blocks", "Newest first. Select a height to see its proposer, state roots, and every transaction it carried."));
   var done = placeholder(6);
-  return api("/v1/blocks?limit=20").then(function (body) {
-    if (!body.items.length) { done(emptyState("No blocks yet", "This node has not produced a block.")); return; }
-    done(table(["Height", "Age", "Txs", "Proposer"], body.items.map(function (b) {
-      return [
-        link("#/block/" + b.height, b.height),
-        el("span", age(b.time), { class: "tertiary", title: time(b.time) }),
-        b.tx_hashes.length,
-        monoShort(b.proposer),
-      ];
-    }), [2]));
+  return api("/v1/blocks?limit=20").then(function (list) {
+    if (!list.items.length) { done(emptyState("No blocks yet", "This node has not produced a block.")); return; }
+    done(table(["Height", "Age", "Txs", "Proposer"], list.items.map(blockCells), [2]));
+    live.body = view.querySelector("table.data tbody");
+    live.heights = {};
+    list.items.forEach(function (b) { live.heights[b.height] = true; });
   });
+}
+
+// prependBlock adds a block that arrived while the list is on screen. It never
+// rewrites the list, so a reader's scroll position and open selection survive.
+function prependBlock(b) {
+  var body = live.body;
+  if (!body || !view.contains(body) || live.heights[b.height]) return;
+  live.heights[b.height] = true;
+  var tr = el("tr");
+  blockCells(b).forEach(function (value, index) { tr.append(cell(value, index === 2)); });
+  body.prepend(tr);
 }
 
 function block(height) {
@@ -450,21 +484,64 @@ axes.forEach(function (axis) {
   });
 });
 
+// paintStatus composes one pill from the slow status poll and the live state,
+// so the reader sees both the height and whether it is still moving.
+function paintStatus() {
+  var pill = document.getElementById("status");
+  var parts = [];
+  if (live.network) parts.push(live.network);
+  if (live.height) parts.push("height " + live.height);
+  parts.push(live.halted ? "halted" : live.state);
+  pill.textContent = parts.join(" · ");
+  pill.classList.toggle("bad", Boolean(live.halted) || live.state === "reconnecting");
+  pill.classList.toggle("stale", !live.halted && live.state === "stale");
+}
+
 function refreshStatus() {
-  var status = document.getElementById("status");
   api("/v1/status").then(function (s) {
-    status.textContent = s.network + " · height " + s.height + " · " + (s.halted ? "halted: " + s.halted : "running");
-    status.classList.toggle("bad", Boolean(s.halted));
+    live.network = s.network;
+    // The poll is authoritative, including after a node restart on a new
+    // chain, where a remembered higher height would be a lie.
+    live.height = s.height;
+    live.halted = s.halted || "";
+    paintStatus();
   }).catch(function () {
-    status.textContent = "node unreachable";
-    status.classList.add("bad");
+    var pill = document.getElementById("status");
+    pill.textContent = "node unreachable";
+    pill.classList.add("bad");
+    pill.classList.remove("stale");
   });
 }
 
 window.addEventListener("hashchange", render);
 render();
 refreshStatus();
-setInterval(refreshStatus, 10000);
+setInterval(refreshStatus, 30000);
+
+// Blocks arrive live; the ages in the list would otherwise freeze at render
+// time, so repaint them on a slow tick.
+follow("/v1/events?stream=blocks", {
+  onState: function (state) {
+    var was = live.state;
+    live.state = state;
+    paintStatus();
+    // A reconnect can land on a restarted node with a different chain, so
+    // repaint the view once instead of trusting what was on screen.
+    if (state === "live" && (was === "stale" || was === "reconnecting")) render();
+  },
+  onEvent: function (name, block) {
+    if (name !== "block") return;
+    live.height = Math.max(live.height, block.height);
+    paintStatus();
+    prependBlock(block);
+  },
+});
+
+setInterval(function () {
+  document.querySelectorAll("[data-age]").forEach(function (node) {
+    node.textContent = age(Number(node.dataset.age));
+  });
+}, 10000);
 </script>
 </body>
 </html>

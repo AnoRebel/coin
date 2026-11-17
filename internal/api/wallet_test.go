@@ -22,7 +22,8 @@ func TestWalletPageServesLocalSigningShell(t *testing.T) {
 	}
 	page := string(body)
 	for _, want := range []string{
-		`<script type="module">`, `from "/wallet/wallet.js"`, `id="send-form"`,
+		`<script type="module">`, `from "/wallet/wallet.js"`, `from "/explorer/live.js"`,
+		`/v1/events?stream=transactions`, `id="send-form"`,
 		`id="history"`, `id="staking-card"`, `id="words"`,
 	} {
 		if !strings.Contains(page, want) {

@@ -197,10 +197,12 @@
 </main>
 <script type="module">
 import * as arne from "/wallet/wallet.js";
+import { follow } from "/explorer/live.js";
 
 const DB = "arne-wallet";
 const STORE = "keys";
 const state = { status: null, wallet: null, assets: [], account: null, words: [], pending: null };
+const live = { state: "connecting" };
 
 const $ = (id) => document.getElementById(id);
 const show = (id, visible = true) => { $(id).hidden = !visible; };
@@ -216,6 +218,23 @@ function status(text, bad) {
   const node = $("send-status");
   node.textContent = text;
   node.className = bad ? "bad" : "muted";
+}
+
+// paintStatus keeps the header honest: the network it talks to, and whether
+// the live stream is still delivering events.
+function paintStatus() {
+  if (!state.status) return;
+  const pill = $("status");
+  pill.textContent = state.status.network + " · " + live.state;
+  pill.classList.toggle("stale", live.state === "stale");
+  pill.classList.toggle("bad", live.state === "reconnecting");
+}
+
+// touches reports whether a receipt moved the given account, which is the only
+// kind of event the wallet needs to repaint for.
+function touches(address, receipt) {
+  return (receipt.events || []).some((event) =>
+    event.attrs && (event.attrs.to === address || event.attrs.from === address));
 }
 
 // --- local key storage ----------------------------------------------------
@@ -300,8 +319,7 @@ function renderWallet() {
   for (const id of ["account-card", "receive-card", "send-card", "history-card", "staking-card"]) {
     show(id, true);
   }
-  $("status").textContent = state.status.network;
-  $("status").classList.remove("bad");
+  paintStatus();
   $("faucet").hidden = !state.status.devnet;
 }
 
@@ -518,6 +536,37 @@ $("history-refresh").addEventListener("click", loadHistory);
 $("stake-form").addEventListener("submit", (event) => { event.preventDefault(); stakeTx("bond"); });
 $("unbond").addEventListener("click", () => stakeTx("unbond"));
 
+// Incoming and outgoing transfers repaint the account without a manual
+// refresh; a burst in one block collapses into one repaint.
+let repaint = null;
+function followLedger() {
+  follow("/v1/events?stream=transactions", {
+    onState: (next) => {
+      const was = live.state;
+      live.state = next;
+      paintStatus();
+      // A reconnect can land on a restarted node; repaint the account once.
+      if (next === "live" && (was === "stale" || was === "reconnecting") && state.wallet) {
+        refresh().then(loadHistory).then(loadStake).catch(() => {});
+      }
+    },
+    onEvent: (name, event) => {
+      if (name !== "transaction" || !state.wallet || !event.receipt) return;
+      if (!touches(state.wallet.address, event.receipt)) return;
+      clearTimeout(repaint);
+      repaint = setTimeout(async () => {
+        try {
+          await refresh();
+          await loadHistory();
+          await loadStake();
+        } catch {
+          // The next event or a manual refresh will try again.
+        }
+      }, 400);
+    },
+  });
+}
+
 (async function boot() {
   try {
     state.status = await arne.status("");
@@ -526,7 +575,7 @@ $("unbond").addEventListener("click", () => stakeTx("unbond"));
       await openWallet(record);
     } else {
       show("setup", true);
-      $("status").textContent = state.status.network;
+      paintStatus();
     }
   } catch (error) {
     $("status").textContent = "node unreachable";
@@ -534,6 +583,7 @@ $("unbond").addEventListener("click", () => stakeTx("unbond"));
     show("setup", true);
     $("setup-error").textContent = "Could not read the node: " + error.message;
   }
+  followLedger();
 })();
 </script>
 </body>

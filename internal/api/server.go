@@ -100,6 +100,7 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.GET("/explorer", s.explorer)
 	e.GET("/explorer/theme.css", s.explorerCSS)
 	e.GET("/explorer/app.css", s.explorerAppCSS)
+	e.GET("/explorer/live.js", s.explorerLiveJS)
 	e.GET("/wallet", s.walletPage)
 	e.GET("/wallet/wallet.js", s.walletScript)
 	e.GET("/wallet/wordlist.txt", s.walletWordlist)
@@ -1022,7 +1023,7 @@ func (s *Server) webhookKey(c *echo.Context) error {
 
 func blockEvent(b ledger.Block) node.Event {
 	h, _ := b.Hash()
-	return node.Event{Type: "block", Height: b.Height, Time: b.Time, Hash: h, TxHashes: b.TxHashes}
+	return node.Event{Type: "block", Height: b.Height, Time: b.Time, Hash: h, Proposer: b.Proposer, TxHashes: b.TxHashes}
 }
 
 // --- errors ---

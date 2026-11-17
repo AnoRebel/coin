@@ -447,6 +447,33 @@ excluded from the OpenAPI document. The channel seal is covered by
 `node --test internal/api/workspace/channel.test.js` (round trip, wrong
 passphrase, and tamper cases), which also runs under `make test-js`.
 
+## Live updates
+
+The explorer and wallet follow the node instead of polling it for blocks:
+`/explorer/live.js` opens one `EventSource` on `/v1/events` (blocks for the
+explorer, transactions for the wallet) and the browser reconnects on its own,
+resuming from `Last-Event-ID` so nothing is replayed twice. The module adds the
+part the browser does not: a three-state signal in the header pill.
+
+- `live`: an event arrived in the last 30 seconds.
+- `reconnecting`: the stream dropped and the browser is retrying.
+- `stale`: nothing arrived for 30 seconds. A halted chain and a broken proxy
+  look the same, which is the honest reading.
+
+A reconnect repaints the view once, because the node behind it may have
+restarted on another chain. The explorer prepends new blocks to the open list
+rather than re-rendering it, so scroll position and selection survive.
+
+The workspace channel log cannot use `EventSource`: the browser cannot attach
+the `Authorization` header, and the message stream is role-gated like the JSON
+read. The page polls the authenticated read every five seconds instead, and the
+count line says `live` or `stale · cannot reach the node`. A poll that finds
+nothing new repaints the clock only, so the list does not flicker.
+
+`/v1/events?stream=messages` requires the same `channel.read` permission as
+`GET /v1/channels/{channel}/messages` whenever a workspace file is loaded; it is
+not a second, unauthenticated door to the same log.
+
 ## Docker Compose
 
 ```sh

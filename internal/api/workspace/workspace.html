@@ -272,8 +272,14 @@ const views = ["channels", "invoices", "payroll", "members", "audit"];
 const state = {
   key: "", actor: "", role: "", permissions: [], open: false,
   status: null, assets: [], wallet: null,
-  channel: "general", channelCrypto: null, messages: [], pending: null,
+  channel: "general", channelCrypto: null, messages: [], lastSeq: 0, pending: null,
+  view: "channels",
 };
+
+// The channel log refreshes on a slow tick while the view is open. EventSource
+// cannot send the workspace key, so the page polls the authenticated read it
+// already uses and says how fresh the list is.
+const live = { at: 0 };
 
 const $ = (id) => document.getElementById(id);
 const show = (id, visible = true) => { $(id).hidden = !visible; };
@@ -527,16 +533,36 @@ function lockChannel() {
   loadMessages();
 }
 
-async function loadMessages() {
+function freshness() {
+  if (!live.at) return "loading";
+  const seconds = Math.round((Date.now() - live.at) / 1000);
+  return seconds < 12 ? "live" : "stale · last update " + seconds + "s ago";
+}
+
+// quiet reloads come from the tick: a failed poll marks the list stale instead
+// of replacing the channel state line, which explains the lock, not the network.
+async function loadMessages(quiet) {
   const name = channelName();
   state.channel = name;
   try {
     const body = await api("/v1/channels/" + encodeURIComponent(name) + "/messages?limit=200");
-    state.messages = body.items ?? [];
-    $("channel-count").textContent = state.messages.length + " in view";
+    const items = body.items ?? [];
+    const seq = items.length ? items[items.length - 1].seq : 0;
+    // A tick that finds nothing new repaints the clock only, so the list does
+    // not flicker (or re-decrypt) every five seconds.
+    const same = Boolean(quiet) && seq === state.lastSeq && items.length === state.messages.length;
+    state.messages = items;
+    state.lastSeq = seq;
+    live.at = Date.now();
+    $("channel-count").textContent = items.length + " in view · " + freshness();
+    if (same) return;
     renderChannelState();
     await renderMessages();
   } catch (error) {
+    if (quiet) {
+      $("channel-count").textContent = "stale · cannot reach the node";
+      return;
+    }
     say("channel-state", error.message, "bad");
   }
 }
@@ -969,12 +995,13 @@ async function loadAudit() {
 function route() {
   const requested = location.hash.replace(/^#\/?/, "").split("/")[0] || "channels";
   const view = views.includes(requested) ? requested : "channels";
+  state.view = view;
   for (const name of views) show("view-" + name, name === view);
   document.querySelectorAll(".subnav a").forEach((link) => {
     if (link.dataset.view === view) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
-  if (view === "channels") loadMessages();
+  if (view === "channels") { live.at = 0; loadMessages(); }
   if (view === "members") loadMembers();
   if (view === "audit") loadAudit();
 }
@@ -1033,6 +1060,14 @@ window.addEventListener("hashchange", route);
   renderChannelState();
   route();
   setInterval(refreshStatus, 10000);
+  // The browser throttles timers in a background tab, and the visibility
+  // handler catches up the moment the reader comes back.
+  setInterval(() => {
+    if (state.view === "channels") loadMessages(true);
+  }, 5000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && state.view === "channels") loadMessages(true);
+  });
 })();
 </script>
 </body>

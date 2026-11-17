@@ -13,6 +13,7 @@ import (
 
 	"github.com/anorebel/coin/internal/channel"
 	"github.com/anorebel/coin/internal/node"
+	"github.com/anorebel/coin/internal/workspace"
 )
 
 // eventCursor identifies the last event a client saw. Block streams use the
@@ -202,6 +203,19 @@ func (s *Server) messageEvents(c *echo.Context) error {
 	// still be JSON.
 	if _, err := s.cfg.Messages.Read(channelName, 0, 1); err != nil {
 		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "invalid channel")
+	}
+	// The JSON read route is role-gated, so the stream must be too, or the same
+	// messages would leak through a second door. EventSource cannot send an
+	// Authorization header, which is why the workspace page polls instead of
+	// streaming while a workspace file is loaded.
+	if s.cfg.Workspace != nil {
+		actor, err := s.principal(c)
+		if err != nil {
+			return err
+		}
+		if err := s.cfg.Workspace.Require(actor, workspace.ActionChannelRead, channelName); err != nil {
+			return apiErr(http.StatusForbidden, "FORBIDDEN", "role cannot "+string(workspace.ActionChannelRead))
+		}
 	}
 	var last uint64
 	if cursorRaw != "" {

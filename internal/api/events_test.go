@@ -13,6 +13,7 @@ import (
 
 	"github.com/anorebel/coin/internal/channel"
 	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/workspace"
 )
 
 // replaySSE calls the stream with an already-cancelled request context, so the
@@ -49,6 +50,12 @@ func TestBlockStreamReplaysAfterCursor(t *testing.T) {
 	}
 	if strings.Contains(body, "id: 1\nevent: block") {
 		t.Fatalf("replay included the cursor block: %s", body)
+	}
+	// The live explorer row needs the proposer, and an empty block omits
+	// tx_hashes, so the event carries what the page cannot fetch without a
+	// second round trip.
+	if !strings.Contains(body, `"proposer":"`) {
+		t.Fatalf("block event has no proposer: %s", body)
 	}
 
 	exclusive := replaySSE(t, e, "/v1/events?from=3", nil)
@@ -289,4 +296,39 @@ func TestLiveBlockStream(t *testing.T) {
 		}
 	}
 	t.Fatalf("no live block event: %v", scanner.Err())
+}
+
+// TestMessageStreamRequiresChannelRead checks the message stream cannot bypass
+// the workspace role that guards the same messages over JSON.
+func TestMessageStreamRequiresChannelRead(t *testing.T) {
+	n, _ := newTestNode(t, 0)
+	store, err := channel.New(channel.Config{Retention: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws, err := workspace.New(
+		map[string]workspace.Role{"ada": workspace.RoleMember, "root": workspace.RoleOwner},
+		map[string]string{"key-ada": "ada", "key-root": "root"}, "",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(n, Config{Messages: store, Workspace: ws})
+
+	recorder := httptest.NewRecorder()
+	e.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/events?stream=messages&channel=team", nil))
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous stream: %d %s", recorder.Code, recorder.Body)
+	}
+	if strings.Contains(recorder.Body.String(), "event: message") {
+		t.Fatal("anonymous stream leaked a message")
+	}
+
+	if _, _, err := store.Publish(channel.Message{Channel: "team", Sender: "ada", ClientID: "one", Text: "hi"}); err != nil {
+		t.Fatal(err)
+	}
+	body := replaySSE(t, e, "/v1/events?stream=messages&channel=team", map[string]string{"Authorization": "Bearer key-ada"})
+	if !strings.Contains(body, "id: 1\nevent: message") {
+		t.Fatalf("member stream = %s", body)
+	}
 }

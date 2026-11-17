@@ -50,6 +50,7 @@ type Event struct {
 	Height   uint64          `json:"height"`
 	Time     uint64          `json:"time"`
 	Hash     string          `json:"hash"`
+	Proposer string          `json:"proposer,omitempty"`
 	TxHashes []string        `json:"tx_hashes,omitempty"`
 	Receipt  *ledger.Receipt `json:"receipt,omitempty"`
 	Index    int             `json:"index,omitempty"`
@@ -538,7 +539,7 @@ func (n *Node) CommitBlock() error {
 	n.submitBlock(*b)
 	n.broadcast(Event{
 		Type: "block", Height: b.Height, Time: b.Time,
-		Hash: mustHash(*b), TxHashes: b.TxHashes,
+		Hash: mustHash(*b), Proposer: b.Proposer, TxHashes: b.TxHashes,
 	})
 	n.dispatchReceipts(*b, b.Receipts)
 	return nil
@@ -596,7 +597,7 @@ func (n *Node) ProduceBlock(now uint64) (ledger.Block, error) {
 	n.submitBlock(block)
 	n.broadcast(Event{
 		Type: "block", Height: block.Height, Time: block.Time,
-		Hash: mustHash(block), TxHashes: block.TxHashes,
+		Hash: mustHash(block), Proposer: block.Proposer, TxHashes: block.TxHashes,
 	})
 	for index, receipt := range receipts {
 		r := receipt

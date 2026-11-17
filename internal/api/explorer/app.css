@@ -137,6 +137,10 @@
 }
 .status-pill.bad { color: var(--state-danger-content); border-color: var(--state-danger-base); }
 .status-pill.bad::before { background: var(--state-danger-base); animation: none; }
+/* Connected but quiet: the page is no longer current, which is a warning, not
+   a failure. The dot stops pulsing so it reads as frozen. */
+.status-pill.stale { color: var(--state-warning-content); border-color: var(--state-warning-base); }
+.status-pill.stale::before { background: var(--state-warning-base); animation: none; }
 
 @keyframes live {
   50% { opacity: 0.35; }

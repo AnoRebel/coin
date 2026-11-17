@@ -28,7 +28,7 @@ test-py:
 
 # Browser wallet vectors: the same keys and transactions the node accepts.
 test-js:
-	node --test internal/api/wallet/wallet.test.js internal/api/workspace/channel.test.js
+	node --test internal/api/wallet/wallet.test.js internal/api/workspace/channel.test.js internal/api/explorer/live.test.js
 
 # Deterministic wasm runtime and Go/Python fuel parity; CI runs this.
 test-wasm:
