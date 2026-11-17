@@ -90,6 +90,7 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.Use(s.authenticate)
 	e.Use(s.limitMiddleware)
 	e.Use(s.corsMiddleware)
+	e.Use(s.originCheck)
 	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			c.Set("started", time.Now())
@@ -162,14 +163,83 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	return e
 }
 
+// cspNonceKey holds the per-response nonce the HTML pages put on their one
+// inline module script. It is generated for every request so a page cannot
+// reuse another response's nonce.
+const cspNonceKey = "csp-nonce"
+
 func (s *Server) securityHeaders(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		w := c.Response()
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
+		var buf [16]byte
+		if _, err := rand.Read(buf[:]); err != nil {
+			return err
+		}
+		nonce := base64.RawURLEncoding.EncodeToString(buf[:])
+		c.Set(cspNonceKey, nonce)
+		// The pages are one HTML document plus same-origin CSS and modules, so
+		// nothing but the nonce'd inline module needs to run. Inline style is
+		// not needed either: every page style lives in app.css or theme.css.
+		w.Header().Set("Content-Security-Policy", strings.Join([]string{
+			"default-src 'self'",
+			"script-src 'self' 'nonce-" + nonce + "'",
+			"style-src 'self'",
+			"img-src 'self' data:",
+			"connect-src 'self'",
+			"font-src 'self'",
+			"object-src 'none'",
+			"base-uri 'none'",
+			"form-action 'self'",
+			"frame-ancestors 'none'",
+		}, "; "))
 		return next(c)
 	}
+}
+
+// page serves an embedded HTML page, stamping the request's CSP nonce onto the
+// script tag placeholder so the inline module is allowed and nothing else is.
+func (s *Server) page(c *echo.Context, html []byte) error {
+	nonce, _ := c.Get(cspNonceKey).(string)
+	c.Response().Header().Set("Cache-Control", "no-store")
+	return c.Blob(http.StatusOK, "text/html; charset=utf-8",
+		[]byte(strings.ReplaceAll(string(html), "{{nonce}}", nonce)))
+}
+
+// originCheck refuses a state-changing request that a browser sent from another
+// origin. The API has no cookies to ride on, but a page on another origin must
+// not be able to make a browser sign a request with a key it cannot read. A
+// client with no Origin header (a CLI, a server integration) is unaffected.
+func (s *Server) originCheck(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		request := c.Request()
+		if request.Method != http.MethodGet && request.Method != http.MethodHead && request.Method != http.MethodOptions {
+			origin := request.Header.Get("Origin")
+			if origin != "" && !s.allowedOrigin(request, origin) {
+				return &apiError{status: http.StatusForbidden, code: "ORIGIN_REJECTED",
+					msg: "the request came from an origin this node does not accept"}
+			}
+		}
+		return next(c)
+	}
+}
+
+func (s *Server) allowedOrigin(request *http.Request, origin string) bool {
+	for _, allowed := range s.cfg.AllowedOrigins {
+		if allowed == origin {
+			return true
+		}
+	}
+	scheme := "http"
+	if request.TLS != nil {
+		scheme = "https"
+	}
+	if proto := request.Header.Get("X-Forwarded-Proto"); proto == "http" || proto == "https" {
+		scheme = proto
+	}
+	return origin == scheme+"://"+request.Host
 }
 
 func (s *Server) corsMiddleware(next echo.HandlerFunc) echo.HandlerFunc {

@@ -61,7 +61,9 @@ for (const item of cases) {
       );
       await page.goto(base + item.path, { waitUntil: "networkidle" });
       await page.waitForTimeout(1200);
-      await page.addScriptTag({ content: axe });
+      // The pages ship a nonce CSP, so addScriptTag would be blocked; evaluate
+      // runs through the debugger protocol and is not subject to it.
+      await page.evaluate(axe);
 
       const result = await page.evaluate(async () => {
         const run = await window.axe.run(document, {

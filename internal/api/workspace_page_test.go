@@ -20,7 +20,7 @@ func TestWorkspacePageServesShell(t *testing.T) {
 	}
 	page := string(body)
 	for _, want := range []string{
-		`<script type="module">`, `from "/wallet/wallet.js"`, `from "/workspace/channel.js"`,
+		`<script type="module" nonce="`, `from "/wallet/wallet.js"`, `from "/workspace/channel.js"`,
 		`id="session-panel"`, `id="composer"`, `id="invoice-form"`, `id="payroll-form"`,
 		`id="members"`, `id="audit"`, `id="channel-pass"`,
 		`<link rel="stylesheet" href="/explorer/app.css">`,

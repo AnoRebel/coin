@@ -760,7 +760,9 @@ Branch on `code`.
 | `GRANT_EXISTS` | An identical auditor grant already exists | 409 |
 
 Non-ledger API errors: `INVALID_ARGUMENT` (400), `BODY_TOO_LARGE` (413),
-`FORBIDDEN` (403, missing scope or workspace permission), `AUDIT_SCOPE` (403), `RATE_LIMITED` (429),
+`FORBIDDEN` (403, missing scope or workspace permission), `ORIGIN_REJECTED`
+(403, a browser sent a write from an origin the node does not accept),
+`AUDIT_SCOPE` (403), `RATE_LIMITED` (429),
 `NOT_FOUND` (404, disabled faucet or unconfigured workspace),
 `TX_NOT_FOUND`/`BLOCK_NOT_FOUND`/`TRANSFER_NOT_FOUND` (404), `PRUNED` (410, block
 outside `--keep-blocks`), `UNSUPPORTED` (500).

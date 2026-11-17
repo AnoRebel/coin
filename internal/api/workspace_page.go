@@ -18,8 +18,7 @@ var workspaceChannelJS []byte
 // ordinary JSON endpoint, so the page can do exactly what the connected API
 // key may do and nothing more.
 func (s *Server) workspacePage(c *echo.Context) error {
-	c.Response().Header().Set("Cache-Control", "no-store")
-	return c.Blob(http.StatusOK, "text/html; charset=utf-8", workspaceHTML)
+	return s.page(c, workspaceHTML)
 }
 
 func (s *Server) workspaceChannelScript(c *echo.Context) error {

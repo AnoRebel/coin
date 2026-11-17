@@ -21,8 +21,7 @@ var walletJS []byte
 // public JSON endpoints as any other client, and the only write it makes is a
 // signed transaction.
 func (s *Server) walletPage(c *echo.Context) error {
-	c.Response().Header().Set("Cache-Control", "no-store")
-	return c.Blob(http.StatusOK, "text/html; charset=utf-8", walletHTML)
+	return s.page(c, walletHTML)
 }
 
 func (s *Server) walletScript(c *echo.Context) error {

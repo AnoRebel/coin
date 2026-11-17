@@ -36,7 +36,7 @@ func TestExplorerServesReadOnlyPage(t *testing.T) {
 		"#/validators", "#/governance",
 		`<link rel="stylesheet" href="/explorer/theme.css">`,
 		`<link rel="stylesheet" href="/explorer/app.css">`,
-		`<script type="module">`, `from "/explorer/live.js"`, `/v1/events?stream=blocks`,
+		`<script type="module" nonce="`, `from "/explorer/live.js"`, `/v1/events?stream=blocks`,
 		`data-material="folio"`, `data-theme="dark"`, `data-density="comfortable"`,
 	} {
 		if !strings.Contains(body, want) {

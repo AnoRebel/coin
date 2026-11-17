@@ -275,6 +275,20 @@ The Python node does the same on open and exposes `arne migrate --data-dir DIR
   text only, not sender, recipient, amount, or time.
 - The faucet exists only on devnet and is disabled by `Devnet: false`.
 - Request bodies are capped at 2 MiB; keep proxy limits aligned.
+- Every response carries a Content-Security-Policy with a fresh nonce per
+  request: the pages may run their own inline module and load only same-origin
+  CSS and JavaScript, and cannot be framed or submit a form elsewhere. There is
+  no inline event handler, no inline style, and no third-party origin in any
+  node-served page, so a compromised dependency has little to reach.
+- The node sets no cookies, so there is no session cookie for a cross-site
+  request to ride. As defense in depth, a state-changing request that a browser
+  sends with an `Origin` other than this host, or one listed in
+  `--allow-origin`, is refused with `403 ORIGIN_REJECTED`. A client with no
+  `Origin` header, such as the CLI or a server integration, is unaffected. An
+  origin in `--allow-origin` may therefore write as well as read: add only
+  origins you control.
+- The workspace page keeps its API key in `sessionStorage`, not a cookie, so a
+  new tab starts signed out and closing the tab forgets the key.
 - `--workspace <file>` enables workspace roles. Every request then needs an API
   key listed in the file's `principals` map; roles gate payments, payment reads,
   membership changes, and audit access. Keep the file at mode `0600` because it

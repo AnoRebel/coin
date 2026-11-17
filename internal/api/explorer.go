@@ -32,8 +32,7 @@ var explorerLive []byte
 // endpoints as any other client, so it can never do more than a read-only API
 // key could.
 func (s *Server) explorer(c *echo.Context) error {
-	c.Response().Header().Set("Cache-Control", "no-store")
-	return c.HTML(http.StatusOK, explorerHTML)
+	return s.page(c, []byte(explorerHTML))
 }
 
 func (s *Server) explorerCSS(c *echo.Context) error {
@@ -111,7 +110,7 @@ const explorerHTML = `<!doctype html>
 </details>
 </header>
 <main id="main" class="page" tabindex="-1"></main>
-<script type="module">
+<script type="module" nonce="{{nonce}}">
 import { follow } from "/explorer/live.js";
 import { formatUnits } from "/wallet/wallet.js";
 
