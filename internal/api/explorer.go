@@ -302,6 +302,7 @@ function home() {
 
 // prependBlock adds a block that arrived while the list is on screen. It never
 // rewrites the list, so a reader's scroll position and open selection survive.
+// The list is capped because a tab can stay open for days.
 function prependBlock(b) {
   var body = live.body;
   if (!body || !view.contains(body) || live.heights[b.height]) return;
@@ -309,6 +310,7 @@ function prependBlock(b) {
   var tr = el("tr");
   blockCells(b).forEach(function (value, index) { tr.append(cell(value, index === 2)); });
   body.prepend(tr);
+  while (body.children.length > 50) body.lastElementChild.remove();
 }
 
 function block(height) {

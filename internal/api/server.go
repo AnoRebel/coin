@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v5"
+	"github.com/labstack/echo/v5/middleware"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
@@ -80,6 +81,14 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.HTTPErrorHandler = func(c *echo.Context, err error) {
 		writeError(c, err)
 	}
+	// Compress everything except the event stream: an SSE response must reach
+	// the client as it is written, and the pages are mostly CSS and JSON.
+	e.Use(middleware.GzipWithConfig(middleware.GzipConfig{
+		MinLength: 1024,
+		Skipper: func(c *echo.Context) bool {
+			return strings.HasPrefix(c.Request().URL.Path, "/v1/events")
+		},
+	}))
 	e.Use(s.securityHeaders)
 	if cfg.Log != nil {
 		e.Use(s.logMiddleware)

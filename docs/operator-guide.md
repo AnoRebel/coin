@@ -518,6 +518,40 @@ contract and are shown verbatim next to the human sentence, so an operator can
 act on them and a translation layer can key off them later. Nothing is
 machine-translated at runtime.
 
+## Page weight and performance
+
+The node compresses every response over 1 KiB with gzip, except
+`/v1/events`: an event stream must reach the client as it is written, so it is
+skipped. A browser that does not ask for gzip gets the raw bytes.
+
+The pages have no build step, so their weight is bounded by a test instead of a
+bundler. `TestPageWeightBudget` fails a release that grows past these gzip
+ceilings, and it adds up each page plus the assets it references:
+
+| Asset | Budget |
+| --- | --- |
+| `theme.css` | 16 KiB |
+| `app.css` | 8 KiB |
+| `live.js` | 2 KiB |
+| `wallet.js` | 10 KiB |
+| `channel.js` | 3 KiB |
+| explorer page | 16 KiB |
+| wallet page | 16 KiB |
+| workspace page | 24 KiB |
+| explorer initial load | 36 KiB |
+| wallet initial load | 40 KiB |
+| workspace initial load | 48 KiB |
+
+`theme.css` carries all six materials and three themes and is the largest file;
+it is cached for five minutes. `app.css` and `live.js` change with a release and
+have no content hash in their URL, so they revalidate (`no-cache`), and the HTML
+pages are `no-store`.
+
+Large tables stay bounded. The explorer asks for 20 blocks and 200 assets, and
+the live block list keeps at most 50 rows, dropping the oldest, so a tab left
+open for days does not grow without limit. A slow read paints skeleton rows
+rather than a blank page.
+
 ## Docker Compose
 
 ```sh
