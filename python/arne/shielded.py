@@ -1,8 +1,17 @@
-"""Shielded-pool cryptography: commitments, range proofs, nullifiers, and keys.
+"""Shielded-pool cryptography: algebraic commitments, range proofs, nullifiers
+with a spend proof, and keys. Byte-compatible with internal/shielded.
 
-Amounts and assets are hidden. The note owner is public so the pool can verify
-spend authorization; a zero-knowledge spend proof arrives with the
-shield/transfer/unshield flows. Byte-compatible with internal/shielded.
+The note commitment and the value commitment are Pedersen commitments over
+BLS12-381 G1. A published blinding difference binds them to the same hidden
+amount:
+
+    cm = amount*G + rcm*H + asset*Ha + owner*Ho
+    cv = amount*G + r*H
+    d  = rcm - r
+
+Anyone can check cm - asset*Ha - owner*Ho - cv == d*H without learning the
+amount. Nullifiers are group elements with a Chaum-Pedersen proof that the
+same scalar underlies the public owner key and the nullifier.
 """
 
 from __future__ import annotations
@@ -11,31 +20,31 @@ import hashlib
 import os
 from dataclasses import dataclass
 
-from cryptography.hazmat.primitives.asymmetric.ed25519 import (
-    Ed25519PrivateKey,
-    Ed25519PublicKey,
-)
 from py_ecc.bls.hash_to_curve import hash_to_G1
 from py_ecc.bls.point_compression import compress_G1, decompress_G1
 from py_ecc.optimized_bls12_381 import G1, Z1, add, curve_order, multiply
 
 from . import cbor, memo, smt
 
-VERSION = 1
+VERSION = 2
 RANGE_BITS = 64
 DST = b"ARNE_SHIELDED_V1"
 
-NOTE_DOMAIN = b"arne-note-commit-v1"
-ASSET_DOMAIN = b"arne-asset-tag-v1"
-NULLIFIER_DOMAIN = b"arne-nullifier-v1"
+ASSET_SCALAR_DOMAIN = b"arne-asset-scalar-v1"
+OWNER_SCALAR_DOMAIN = b"arne-owner-scalar-v1"
+CV_BLIND_DOMAIN = b"arne-cv-blind-v1"
+NULLIFIER_DOMAIN = b"arne-nullifier-v2"
 RANGE_DOMAIN = b"arne-range-v1"
+DLEQ_DOMAIN = b"arne-nullifier-proof-v1"
 NK_DOMAIN = b"arne-shielded-nk-v1"
 IVK_DOMAIN = b"arne-shielded-ivk-v1"
 AUDITOR_DOMAIN = b"arne-shielded-audit-v1"
-SPEND_AUTH_DOMAIN = b"arne-spend-auth-v1"
 
 NOTE_PREFIX = "shielded/note/"
+OWNER_PREFIX = "shielded/owner/"
+SPENT_PREFIX = "shielded/spent/"
 NULLIFIER_PREFIX = "shielded/nullifier/"
+MAX_ENVELOPE = 512
 
 
 class ShieldedError(ValueError):
@@ -78,6 +87,12 @@ def _point_from_bytes(raw: bytes):
     return point
 
 
+def parse_point(raw: bytes) -> bytes:
+    """Validate a compressed G1 point and return it unchanged."""
+    _point_from_bytes(raw)
+    return bytes(raw)
+
+
 def _neg(p):
     return (p[0], -p[1], p[2])
 
@@ -101,21 +116,35 @@ def _read(rnd, n: int) -> bytes:
     return raw
 
 
-def _h_generator():
-    return hash_to_G1(b"arne-pedersen-h-v1", DST, hashlib.sha256)
-
-
-H_GENERATOR = _h_generator()
+H_GENERATOR = hash_to_G1(b"arne-pedersen-h-v1", DST, hashlib.sha256)
 ASSET_GENERATOR = hash_to_G1(b"arne-pedersen-asset-v1", DST, hashlib.sha256)
+OWNER_GENERATOR = hash_to_G1(b"arne-pedersen-owner-v1", DST, hashlib.sha256)
+BIT_GENERATORS = [multiply(G1, 1 << i) for i in range(RANGE_BITS)]
 
 
-def generators() -> tuple[bytes, bytes]:
-    """Return the two fixed generators so vectors can pin them."""
-    return _point_bytes(H_GENERATOR), _point_bytes(ASSET_GENERATOR)
+def generators() -> tuple[bytes, bytes, bytes]:
+    """Return the three fixed generators so vectors can pin them."""
+    return (
+        _point_bytes(H_GENERATOR),
+        _point_bytes(ASSET_GENERATOR),
+        _point_bytes(OWNER_GENERATOR),
+    )
 
 
-def asset_tag(asset: str) -> bytes:
-    return _sha(ASSET_DOMAIN, asset.encode())
+def asset_scalar(asset: str) -> int:
+    return _scalar(_sha(ASSET_SCALAR_DOMAIN, asset.encode()))
+
+
+def owner_scalar(owner: bytes) -> int:
+    if len(owner) != 48:
+        raise ShieldedError("owner key length")
+    return _scalar(_sha(OWNER_SCALAR_DOMAIN, owner))
+
+
+def cv_blind(rcm: bytes) -> int:
+    if len(rcm) != 32:
+        raise ShieldedError("note randomness")
+    return _scalar(_sha(CV_BLIND_DOMAIN, rcm))
 
 
 @dataclass
@@ -128,23 +157,59 @@ class Note:
     def commitment(self) -> bytes:
         if not self.asset:
             raise ShieldedError("empty asset")
-        if len(self.owner) != 32:
-            raise ShieldedError("owner key length")
+        if self.owner == b"":
+            raise ShieldedError("owner key")
         if len(self.rcm) != 32:
             raise ShieldedError("note randomness")
-        return _sha(
-            NOTE_DOMAIN,
-            asset_tag(self.asset),
-            self.amount.to_bytes(8, "big"),
-            self.owner,
-            self.rcm,
-        )
+        cm = add(multiply(G1, self.amount), multiply(H_GENERATOR, _scalar(self.rcm)))
+        cm = add(cm, multiply(ASSET_GENERATOR, asset_scalar(self.asset)))
+        cm = add(cm, multiply(OWNER_GENERATOR, owner_scalar(self.owner)))
+        return _point_bytes(cm)
+
+    def blinding(self) -> bytes:
+        return _scalar_bytes(cv_blind(self.rcm))
+
+    def value_commitment(self, rnd=None) -> tuple[bytes, bytes, bytes]:
+        return commit_value(self.amount, rnd, blind=cv_blind(self.rcm))
+
+    def blinding_difference(self, blind: bytes) -> bytes:
+        return _scalar_bytes(_scalar(self.rcm) - _scalar(blind))
 
 
-def derive_nullifier(nullifier_key: bytes, commitment: bytes) -> bytes:
-    if len(nullifier_key) != 32 or len(commitment) != 32:
-        raise ShieldedError("nullifier input length")
-    return _sha(NULLIFIER_DOMAIN, nullifier_key, commitment)
+def net_blinding(notes_in: list[Note], notes_out: list[Note]) -> bytes:
+    total = 0
+    for note in notes_in:
+        total += cv_blind(note.rcm)
+    for note in notes_out:
+        total -= cv_blind(note.rcm)
+    return _scalar_bytes(total)
+
+
+def verify_binding(cm: bytes, cv: bytes, asset: str, owner: bytes, d: bytes) -> None:
+    left = _point_from_bytes(cm)
+    left = _sub(left, multiply(ASSET_GENERATOR, asset_scalar(asset)))
+    left = _sub(left, multiply(OWNER_GENERATOR, owner_scalar(owner)))
+    left = _sub(left, _point_from_bytes(cv))
+    if _point_bytes(left) != _point_bytes(multiply(H_GENERATOR, _scalar(d))):
+        raise ShieldedError("commitment does not bind the value commitment")
+
+
+def verify_balance(
+    inputs: list[bytes],
+    outputs: list[bytes],
+    public_in: int,
+    public_out: int,
+    net_r: bytes,
+) -> None:
+    left = multiply(G1, public_in)
+    for raw in inputs:
+        left = add(left, _point_from_bytes(raw))
+    right = multiply(G1, public_out)
+    for raw in outputs:
+        right = add(right, _point_from_bytes(raw))
+    right = add(right, multiply(H_GENERATOR, _scalar(net_r)))
+    if _point_bytes(left) != _point_bytes(right):
+        raise ShieldedError("transaction does not conserve value")
 
 
 def _challenge(cv, index: int, c, a0, a1) -> int:
@@ -160,27 +225,36 @@ def _challenge(cv, index: int, c, a0, a1) -> int:
     )
 
 
-def commit_value(amount: int, rnd=None) -> tuple[bytes, bytes]:
+def commit_value(amount: int, rnd=None, blind: int | None = None) -> tuple[bytes, bytes, bytes]:
     """Commit to an amount and prove it lies in [0, 2^64).
 
-    Returns (commitment, proof). The proof is a two-branch Chaum-Pedersen
-    argument per bit; the value commitment is the sum of the bit commitments.
+    Returns (commitment, proof, blinding). Each bit gets C_i = b_i*(2^i*G) +
+    r_i*H and a two-branch Chaum-Pedersen argument; the value commitment is the
+    sum of the bit commitments.
     """
     if amount < 0 or amount > 0xFFFFFFFFFFFFFFFF:
         raise ShieldedError("amount out of range")
     bits = RANGE_BITS
+    if blind is None:
+        blind = _scalar(_read(rnd, 32))
     cs, rs, nonces = [], [], []
     a0s, a1s = [], []
     e0s, e1s = [0] * bits, [0] * bits
     s0s, s1s = [0] * bits, [0] * bits
 
-    for i in range(bits):
+    total = 0
+    for _ in range(bits - 1):
         r = _scalar(_read(rnd, 32))
         rs.append(r)
+        total += r
+    rs.append((blind - total) % curve_order)
+
+    for i in range(bits):
+        r = rs[i]
         c = multiply(H_GENERATOR, r)
         bit = (amount >> i) & 1
         if bit == 1:
-            c = add(c, G1)
+            c = add(c, BIT_GENERATORS[i])
         cs.append(c)
         k = _scalar(_read(rnd, 32))
         nonces.append(k)
@@ -190,7 +264,7 @@ def commit_value(amount: int, rnd=None) -> tuple[bytes, bytes]:
             e1s[i] = e1
             s1 = _scalar(_read(rnd, 32))
             s1s[i] = s1
-            a1s.append(_sub(multiply(H_GENERATOR, s1), multiply(_sub(c, G1), e1)))
+            a1s.append(_sub(multiply(H_GENERATOR, s1), multiply(_sub(c, BIT_GENERATORS[i]), e1)))
         else:
             a1s.append(multiply(H_GENERATOR, k))
             e0 = _scalar(_read(rnd, 32))
@@ -223,7 +297,7 @@ def commit_value(amount: int, rnd=None) -> tuple[bytes, bytes]:
             "s1": [_scalar_bytes(s) for s in s1s],
         }
     )
-    return _point_bytes(cv), proof
+    return _point_bytes(cv), proof, _scalar_bytes(blind)
 
 
 def verify_value(commitment: bytes, proof: bytes) -> None:
@@ -256,7 +330,10 @@ def verify_value(commitment: bytes, proof: bytes) -> None:
     for i in range(bits):
         c = cs[i]
         a0 = _sub(multiply(H_GENERATOR, s0s[i]), multiply(c, e0s[i]))
-        a1 = _sub(multiply(H_GENERATOR, s1s[i]), multiply(_sub(c, G1), e1s[i]))
+        a1 = _sub(
+            multiply(H_GENERATOR, s1s[i]),
+            multiply(_sub(c, BIT_GENERATORS[i]), e1s[i]),
+        )
         if (e0s[i] + e1s[i]) % curve_order != _challenge(cv, i, c, a0, a1):
             raise ShieldedError("range proof challenge")
         total = add(total, c)
@@ -268,6 +345,53 @@ def _derive_key(domain: bytes, seed: bytes) -> bytes:
     if len(seed) != 32:
         raise ShieldedError("seed length")
     return _sha(domain, seed)
+
+
+def nullifier_base(commitment: bytes) -> bytes:
+    return NULLIFIER_DOMAIN + commitment
+
+
+def derive_nullifier(nullifier_key: int, commitment: bytes) -> bytes:
+    """nf = nk * H(cm). The key is a scalar, the result a 48-byte G1 point."""
+    if len(commitment) != 48:
+        raise ShieldedError("commitment length")
+    base = hash_to_G1(nullifier_base(commitment), DST, hashlib.sha256)
+    return _point_bytes(multiply(base, nullifier_key % curve_order))
+
+
+def _dleq_challenge(pk: bytes, cm: bytes, nf: bytes, r1, r2) -> int:
+    return _scalar(_sha(DLEQ_DOMAIN, pk, cm, nf, _point_bytes(r1), _point_bytes(r2)))
+
+
+def nullifier_proof(nullifier_key: int, commitment: bytes, rnd=None) -> bytes:
+    nk = nullifier_key % curve_order
+    if nk == 0:
+        raise ShieldedError("zero nullifier key")
+    k = _scalar(_read(rnd, 32))
+    base = hash_to_G1(nullifier_base(commitment), DST, hashlib.sha256)
+    pk = _point_bytes(multiply(G1, nk))
+    nf = _point_bytes(multiply(base, nk))
+    e = _dleq_challenge(pk, commitment, nf, multiply(G1, k), multiply(base, k))
+    s = (k + e * nk) % curve_order
+    return cbor.encode({"v": VERSION, "e": _scalar_bytes(e), "s": _scalar_bytes(s)})
+
+
+def verify_nullifier_proof(pk: bytes, commitment: bytes, nf: bytes, proof: bytes) -> None:
+    try:
+        m = cbor.decode_map(proof)
+    except cbor.CBORError as exc:
+        raise ShieldedError(f"nullifier proof: {exc}") from exc
+    if set(m) != {"v", "e", "s"} or m["v"] != VERSION:
+        raise ShieldedError("nullifier proof fields")
+    e = _scalar(bytes(m["e"]))
+    s = _scalar(bytes(m["s"]))
+    pk_point = _point_from_bytes(pk)
+    nf_point = _point_from_bytes(nf)
+    base = hash_to_G1(nullifier_base(commitment), DST, hashlib.sha256)
+    r1 = _sub(multiply(G1, s), multiply(pk_point, e))
+    r2 = _sub(multiply(base, s), multiply(nf_point, e))
+    if _dleq_challenge(pk, commitment, nf, r1, r2) != e:
+        raise Forged("spend authorization failed")
 
 
 class IncomingKey:
@@ -292,7 +416,7 @@ class ViewKey(IncomingKey):
     """Adds nullifier derivation. It has no signing method, so a leaked view
     key cannot move funds."""
 
-    def __init__(self, seed: bytes, nullifier_key: bytes) -> None:
+    def __init__(self, seed: bytes, nullifier_key: int) -> None:
         super().__init__(seed)
         self.nullifier_key = nullifier_key
 
@@ -305,12 +429,13 @@ class SpendKey:
         if len(seed) != 32:
             raise ShieldedError("seed length")
         self.seed = bytes(seed)
-        self._owner = Ed25519PrivateKey.from_private_bytes(self.seed)
-        self.nullifier_key = _derive_key(NK_DOMAIN, self.seed)
+        self.nullifier_key = _scalar(_derive_key(NK_DOMAIN, self.seed))
+        if self.nullifier_key == 0:
+            raise ShieldedError("degenerate nullifier key")
         self.ivk_seed = _derive_key(IVK_DOMAIN, self.seed)
 
     def owner(self) -> bytes:
-        return self._owner.public_key().public_bytes_raw()
+        return _point_bytes(multiply(G1, self.nullifier_key))
 
     def incoming_key(self) -> IncomingKey:
         return IncomingKey(self.ivk_seed)
@@ -321,8 +446,8 @@ class SpendKey:
     def nullifier(self, commitment: bytes) -> bytes:
         return derive_nullifier(self.nullifier_key, commitment)
 
-    def sign_spend(self, nullifier: bytes, commitment: bytes) -> bytes:
-        return self._owner.sign(SPEND_AUTH_DOMAIN + nullifier + commitment)
+    def sign_spend(self, commitment: bytes, rnd=None) -> bytes:
+        return nullifier_proof(self.nullifier_key, commitment, rnd)
 
 
 class AuditorKey:
@@ -388,54 +513,80 @@ def _decode_note(plaintext: bytes) -> Note:
     return Note(m["asset"], m["amount"], b"", rcm)
 
 
-def _spend_auth_message(nullifier: bytes, commitment: bytes) -> bytes:
-    return SPEND_AUTH_DOMAIN + nullifier + commitment
-
-
 class Pool:
-    """Commitment tree plus nullifier set in one sparse Merkle tree."""
+    """Unspent notes and spent nullifiers over a pluggable key/value store."""
 
-    def __init__(self) -> None:
-        self.tree = smt.Tree()
+    def __init__(self, store=None) -> None:
+        self.store = store if store is not None else smt.Tree()
 
-    def root(self) -> bytes:
-        return self.tree.state_root()
-
-    def insert(self, note: Note) -> bytes:
-        cm = note.commitment()
+    def insert(self, asset: str, output: dict) -> bytes:
+        if not asset:
+            raise ShieldedError("empty asset")
+        cm = bytes(output["cm"])
+        if len(cm) != 48:
+            raise ShieldedError("commitment length")
+        owner = bytes(output["owner"])
+        if len(owner) != 48:
+            raise ShieldedError("owner key length")
+        enc = bytes(output.get("enc", b""))
+        if len(enc) > MAX_ENVELOPE:
+            raise ShieldedError("envelope too large")
         key = NOTE_PREFIX + cm.hex()
-        if self.tree.get(key) is not None:
+        if self.store.get(key) is not None:
             raise ShieldedError("duplicate commitment")
-        self.tree.set(key, cbor.encode({"owner": note.owner}))
+        verify_value(bytes(output["cv"]), bytes(output["proof"]))
+        verify_binding(cm, bytes(output["cv"]), asset, owner, bytes(output["d"]))
+        self.store.set(
+            key,
+            cbor.encode(
+                {
+                    "asset": asset,
+                    "owner": owner,
+                    "cv": bytes(output["cv"]),
+                    "d": bytes(output["d"]),
+                    "enc": enc,
+                }
+            ),
+        )
+        # Derived index so a wallet can find its own notes without scanning the
+        # pool; the note record above stays authoritative.
+        self.store.set(OWNER_PREFIX + owner.hex() + "/" + cm.hex(), cm)
         return cm
 
-    def contains(self, commitment: bytes) -> bool:
-        return self.tree.get(NOTE_PREFIX + commitment.hex()) is not None
-
-    def owner(self, commitment: bytes) -> bytes | None:
-        raw = self.tree.get(NOTE_PREFIX + commitment.hex())
+    def note(self, commitment: bytes) -> dict | None:
+        raw = self.store.get(NOTE_PREFIX + commitment.hex())
         if raw is None:
             return None
         m = cbor.decode_map(raw)
-        owner = m.get("owner")
-        return bytes(owner) if isinstance(owner, (bytes, bytearray)) else None
+        if set(m) != {"asset", "owner", "cv", "d", "enc"}:
+            return None
+        return {
+            "asset": m["asset"],
+            "owner": bytes(m["owner"]),
+            "cv": bytes(m["cv"]),
+            "d": bytes(m["d"]),
+            "enc": bytes(m["enc"]),
+        }
 
-    def spend(self, commitment: bytes, nullifier: bytes, signature: bytes) -> None:
-        owner = self.owner(commitment)
-        if owner is None:
+    def spend(self, asset: str, commitment: bytes, nullifier: bytes, proof: bytes) -> dict:
+        record = self.note(commitment)
+        if record is None:
             raise UnknownNote("unknown note commitment")
-        if len(nullifier) != 32 or nullifier == b"\x00" * 32:
+        if record["asset"] != asset:
+            raise Forged("note is not in this asset")
+        if nullifier == b"\x00" * 48:
             raise Forged("empty nullifier")
-        try:
-            Ed25519PublicKey.from_public_bytes(owner).verify(
-                signature, _spend_auth_message(nullifier, commitment)
-            )
-        except Exception as exc:  # noqa: BLE001 - any failure is a bad signature
-            raise Forged("spend authorization failed") from exc
+        verify_binding(commitment, record["cv"], record["asset"], record["owner"], record["d"])
+        verify_nullifier_proof(record["owner"], commitment, nullifier, proof)
         key = NULLIFIER_PREFIX + nullifier.hex()
-        if self.tree.get(key) is not None:
+        if self.store.get(key) is not None:
             raise DoubleUse("nullifier already spent")
-        self.tree.set(key, commitment)
+        self.store.set(key, commitment)
+        self.store.set(SPENT_PREFIX + commitment.hex(), nullifier)
+        return record
 
     def spent(self, nullifier: bytes) -> bool:
-        return self.tree.get(NULLIFIER_PREFIX + nullifier.hex()) is not None
+        return self.store.get(NULLIFIER_PREFIX + nullifier.hex()) is not None
+
+    def spent_note(self, commitment: bytes) -> bool:
+        return self.store.get(SPENT_PREFIX + commitment.hex()) is not None

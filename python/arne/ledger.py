@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import cbor, smt, types
+from . import cbor, shielded, smt, types
 from . import governance as gov
 from . import memo as memo_codec
 from .address import validate_address
@@ -187,6 +187,9 @@ POOL_COMMUNITY = "community"
 POOL_STAKED = "staked"
 POOL_UNBONDING = "unbonding"
 POOL_GOVERNANCE = "governance"
+POOL_SHIELDED = "shielded"
+
+MAX_SHIELDED_ITEMS = 8
 
 CHECK_TX_WINDOW = 64
 
@@ -707,6 +710,9 @@ class State:
             types.TX_QUEUE_PROPOSAL: lambda t, r: self._exec_queue_proposal(t, now, r),
             types.TX_EXECUTE_PROPOSAL: lambda t, r: self._exec_execute_proposal(t, now, r),
             types.TX_CANCEL_PROPOSAL: lambda t, r: self._exec_cancel_proposal(t, now, r),
+            types.TX_SHIELD: lambda t, r: self._exec_shield(t, r),
+            types.TX_SHIELDED_TRANSFER: lambda t, r: self._exec_shielded_transfer(t, r),
+            types.TX_UNSHIELD: lambda t, r: self._exec_unshield(t, r),
         }.get(tx.tx_type)
         if handler is None:
             raise _err(INVALID_PAYLOAD, f"unsupported tx type {tx.tx_type!r}")
@@ -1468,6 +1474,146 @@ class State:
 
         return undo
 
+    # --- shielded pool ---
+
+    def shielded_pool(self) -> shielded.Pool:
+        return shielded.Pool(_PoolStore(self))
+
+    def shielded_reserves(self) -> list[dict[str, Any]]:
+        prefix = f"pool/{POOL_SHIELDED}/"
+        return [
+            {"asset": key[len(prefix):], "amount": self._get_uint(key)}
+            for key in sorted(self.tree.keys())
+            if key.startswith(prefix)
+        ]
+
+    def shielded_notes(
+        self, owner: bytes, after: str = "", limit: int = 100
+    ) -> tuple[list[dict[str, Any]], str]:
+        prefix = shielded.OWNER_PREFIX + owner.hex() + "/"
+        pool = self.shielded_pool()
+        notes: list[dict[str, Any]] = []
+        cursor = ""
+        for key in sorted(self.tree.keys()):
+            if not key.startswith(prefix):
+                continue
+            cm_hex = key[len(prefix):]
+            if after and cm_hex <= after:
+                continue
+            try:
+                cm = shielded.parse_point(bytes.fromhex(cm_hex))
+            except (ValueError, shielded.ShieldedError):
+                continue
+            record = pool.note(cm)
+            if record is None:
+                continue
+            notes.append({
+                "commitment": cm.hex(),
+                "asset": record["asset"],
+                "owner": record["owner"].hex(),
+                "cv": record["cv"].hex(),
+                "d": record["d"].hex(),
+                "enc": record["enc"].hex(),
+                "spent": pool.spent_note(cm),
+            })
+            if len(notes) == limit:
+                cursor = cm_hex
+                break
+        return notes, cursor
+
+    def _insert_outputs(self, asset: str, outputs: list[dict[str, Any]]) -> None:
+        pool = self.shielded_pool()
+        for index, output in enumerate(outputs):
+            try:
+                pool.insert(asset, output)
+            except shielded.ShieldedError as exc:
+                raise _err(INVALID_PAYLOAD, f"output {index}: {exc}") from exc
+
+    def _spend_inputs(self, asset: str, inputs: list[dict[str, Any]]) -> list[bytes]:
+        pool = self.shielded_pool()
+        cvs: list[bytes] = []
+        for index, item in enumerate(inputs):
+            try:
+                record = pool.spend(asset, item["cm"], item["nf"], item["proof"])
+            except shielded.ShieldedError as exc:
+                raise _err(INVALID_PAYLOAD, f"input {index}: {exc}") from exc
+            cvs.append(record["cv"])
+        return cvs
+
+    def _exec_shield(self, tx: Tx, receipt: Receipt) -> None:
+        asset = _payload_str(tx.payload, "asset")
+        amount = _payload_uint(tx.payload, "amount")
+        if amount == 0:
+            raise _err(INVALID_PAYLOAD, "amount must be positive")
+        self._require_asset(asset)
+        outputs = _payload_outputs(tx.payload)
+        net_r = _payload_bytes(tx.payload, "net_r")
+        try:
+            shielded.verify_balance([], [o["cv"] for o in outputs], amount, 0, net_r)
+        except shielded.ShieldedError as exc:
+            raise _err(INVALID_PAYLOAD, str(exc)) from exc
+        self._insert_outputs(asset, outputs)
+        self._sub_balance(tx.signer, asset, amount)
+        self._add_pool(POOL_SHIELDED, asset, amount)
+        self._event(receipt, "shield", **{
+            "from": tx.signer, "asset": asset, "amount": amount, "outputs": len(outputs),
+        })
+
+    def _exec_shielded_transfer(self, tx: Tx, receipt: Receipt) -> None:
+        asset = _payload_str(tx.payload, "asset")
+        self._require_asset(asset)
+        inputs = _payload_inputs(tx.payload)
+        outputs = _payload_outputs(tx.payload)
+        net_r = _payload_bytes(tx.payload, "net_r")
+        cvs = self._spend_inputs(asset, inputs)
+        try:
+            shielded.verify_balance(cvs, [o["cv"] for o in outputs], 0, 0, net_r)
+        except shielded.ShieldedError as exc:
+            raise _err(INVALID_PAYLOAD, str(exc)) from exc
+        self._insert_outputs(asset, outputs)
+        self._event(receipt, "shielded_transfer", **{
+            "asset": asset, "inputs": len(inputs), "outputs": len(outputs),
+        })
+
+    def _exec_unshield(self, tx: Tx, receipt: Receipt) -> None:
+        asset = _payload_str(tx.payload, "asset")
+        amount = _payload_uint(tx.payload, "amount")
+        if amount == 0:
+            raise _err(INVALID_PAYLOAD, "amount must be positive")
+        to = _payload_str(tx.payload, "to")
+        self._require_asset(asset)
+        self._require_address(to)
+        inputs = _payload_inputs(tx.payload)
+        net_r = _payload_bytes(tx.payload, "net_r")
+        outputs = _payload_outputs(tx.payload) if "outputs" in tx.payload else []
+        cvs = self._spend_inputs(asset, inputs)
+        try:
+            shielded.verify_balance(cvs, [o["cv"] for o in outputs], 0, amount, net_r)
+        except shielded.ShieldedError as exc:
+            raise _err(INVALID_PAYLOAD, str(exc)) from exc
+        if outputs:
+            self._insert_outputs(asset, outputs)
+        self._sub_pool(POOL_SHIELDED, asset, amount)
+        self._ensure_account(to)
+        self._add_balance(to, asset, amount)
+        self._event(receipt, "unshield", **{
+            "to": to, "asset": asset, "amount": amount,
+            "inputs": len(inputs), "change": len(outputs),
+        })
+
+
+class _PoolStore:
+    """Adapts the journaled ledger state to the shielded pool's store."""
+
+    def __init__(self, state: State) -> None:
+        self.state = state
+
+    def get(self, key: str) -> bytes | None:
+        return self.state._get(key)
+
+    def set(self, key: str, value: bytes) -> None:
+        self.state._set(key, value)
+
 
 def _gov_error(exc: gov.GovernanceError) -> LedgerError:
     code = {
@@ -1514,6 +1660,58 @@ def _payload_uint(payload: dict[str, Any], key: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise _err(INVALID_PAYLOAD, f"{key} must be unsigned")
     return value
+
+
+def _payload_bytes(payload: dict[str, Any], key: str) -> bytes:
+    value = payload.get(key)
+    if not isinstance(value, (bytes, bytearray)):
+        raise _err(INVALID_PAYLOAD, f"{key} must be bytes")
+    return bytes(value)
+
+
+def _payload_point(payload: dict[str, Any], key: str) -> bytes:
+    raw = _payload_bytes(payload, key)
+    try:
+        return shielded.parse_point(raw)
+    except shielded.ShieldedError as exc:
+        raise _err(INVALID_PAYLOAD, f"{key}: {exc}") from exc
+
+
+def _payload_maps(payload: dict[str, Any], key: str) -> list[dict[str, Any]]:
+    raw = payload.get(key)
+    if not isinstance(raw, list) or not 0 < len(raw) <= MAX_SHIELDED_ITEMS:
+        raise _err(INVALID_PAYLOAD, f"{key} must be 1-{MAX_SHIELDED_ITEMS} items")
+    out: list[dict[str, Any]] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise _err(INVALID_PAYLOAD, f"{key}[{index}] must be an object")
+        out.append(item)
+    return out
+
+
+def _payload_outputs(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    outputs = []
+    for item in _payload_maps(payload, "outputs"):
+        outputs.append({
+            "cm": _payload_point(item, "cm"),
+            "cv": _payload_point(item, "cv"),
+            "owner": _payload_point(item, "owner"),
+            "d": _payload_bytes(item, "d"),
+            "proof": _payload_bytes(item, "proof"),
+            "enc": _payload_bytes(item, "enc"),
+        })
+    return outputs
+
+
+def _payload_inputs(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    inputs = []
+    for item in _payload_maps(payload, "inputs"):
+        inputs.append({
+            "cm": _payload_point(item, "cm"),
+            "nf": _payload_point(item, "nf"),
+            "proof": _payload_bytes(item, "proof"),
+        })
+    return inputs
 
 
 def _escrow_id(signer: str, asset: str, amount: int, timeout: int, nonce: int,
