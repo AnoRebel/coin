@@ -331,6 +331,12 @@ func (s *State) execute(tx protocol.Tx, now uint64, r *Receipt) error {
 		return s.execExecuteProposal(tx, now, r)
 	case protocol.TxCancelProposal:
 		return s.execCancelProposal(tx, now, r)
+	case protocol.TxShield:
+		return s.execShield(tx, r)
+	case protocol.TxShieldedTransfer:
+		return s.execShieldedTransfer(tx, r)
+	case protocol.TxUnshield:
+		return s.execUnshield(tx, r)
 	default:
 		return txErr(CodeInvalidPayload, "unsupported tx type %q", tx.Type)
 	}

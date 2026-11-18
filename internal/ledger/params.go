@@ -94,6 +94,7 @@ const (
 	PoolStaked     = "staked"
 	PoolUnbonding  = "unbonding"
 	PoolGovernance = "governance"
+	PoolShielded   = "shielded"
 )
 
 func accountAuth(b []byte) string { return string(b) }
