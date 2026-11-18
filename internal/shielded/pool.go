@@ -1,94 +1,183 @@
 package shielded
 
 import (
-	"bytes"
-	"crypto/ed25519"
 	"encoding/hex"
 	"fmt"
+	"io"
 
 	"github.com/anorebel/coin/internal/protocol"
-	"github.com/anorebel/coin/internal/smt"
 )
 
 const (
 	notePrefix      = "shielded/note/"
+	spentPrefix     = "shielded/spent/"
 	nullifierPrefix = "shielded/nullifier/"
+	ownerPrefix     = "shielded/owner/"
+	maxEnvelope     = 512
 )
 
-// Pool is the on-chain shielded state: the commitment tree and the nullifier
-// set. Both live in one sparse Merkle tree, so one root covers note inclusion
-// and spend status.
-type Pool struct{ tree *smt.Tree }
-
-// NewPool returns an empty pool.
-func NewPool() *Pool { return &Pool{tree: smt.New()} }
-
-// Root is the commitment tree root.
-func (p *Pool) Root() [32]byte {
-	return [32]byte(p.tree.Root())
+// Store is the key/value view the pool writes through. The ledger implements it
+// on its journaled state, so a failed transaction rolls the pool back with
+// everything else.
+type Store interface {
+	Get(key string) ([]byte, bool)
+	Set(key string, value []byte)
 }
 
-// Insert records a note commitment and its owner. It rejects a duplicate.
-func (p *Pool) Insert(note Note) ([32]byte, error) {
+// Output is the public part of a shielded output, as it arrives on the wire.
+type Output struct {
+	CM    Point
+	CV    Point
+	Owner Point
+	D     []byte
+	Proof []byte
+	Enc   []byte
+}
+
+// Record is what the pool stores for a note. The asset is kept in the clear: it
+// is declared by every transaction anyway, and storing it lets a spend prove it
+// belongs to the asset whose reserve it draws from.
+type Record struct {
+	Asset string
+	Owner Point
+	CV    Point
+	D     []byte
+	Enc   []byte
+}
+
+// Pool is the on-chain shielded state: unspent notes and spent nullifiers.
+type Pool struct{ store Store }
+
+// NewPool returns a pool backed by store.
+func NewPool(store Store) *Pool { return &Pool{store: store} }
+
+// BuildOutput assembles a wire output from a note. rnd supplies the range-proof
+// and envelope randomness.
+func BuildOutput(note Note, recipient, auditor []byte, rnd io.Reader) (Output, error) {
 	cm, err := note.Commitment()
 	if err != nil {
-		return [32]byte{}, err
+		return Output{}, err
 	}
-	key := notePrefix + hex.EncodeToString(cm[:])
-	if _, ok := p.tree.Get(key); ok {
-		return [32]byte{}, fmt.Errorf("%w: duplicate commitment", ErrNote)
-	}
-	record, err := protocol.Encode(map[string]any{"owner": note.Owner})
+	value, err := note.ValueCommitment(rnd)
 	if err != nil {
-		return [32]byte{}, err
+		return Output{}, err
 	}
-	p.tree.Set(key, record)
-	return cm, nil
-}
-
-// Contains reports whether a commitment is in the tree.
-func (p *Pool) Contains(cm [32]byte) bool {
-	_, ok := p.tree.Get(notePrefix + hex.EncodeToString(cm[:]))
-	return ok
-}
-
-// Owner returns the public spend key recorded for a commitment.
-func (p *Pool) Owner(cm [32]byte) ([]byte, bool) {
-	raw, ok := p.tree.Get(notePrefix + hex.EncodeToString(cm[:]))
-	if !ok {
-		return nil, false
-	}
-	m, err := protocol.DecodeMap(raw)
+	cv, err := ParsePoint(value.Commitment)
 	if err != nil {
-		return nil, false
+		return Output{}, err
 	}
-	owner, ok := m["owner"].([]byte)
-	return owner, ok
+	d, err := note.BlindingDifference(value)
+	if err != nil {
+		return Output{}, err
+	}
+	enc, err := SealNote(note, recipient, auditor, rnd)
+	if err != nil {
+		return Output{}, err
+	}
+	return Output{CM: cm, CV: cv, Owner: note.Owner, D: d, Proof: value.Proof, Enc: enc}, nil
 }
 
-// Spend marks a note spent. The owner must sign (nullifier, commitment), the
-// nullifier must not be used before, and the commitment must exist.
-func (p *Pool) Spend(cm, nullifier [32]byte, signature []byte) error {
-	owner, ok := p.Owner(cm)
-	if !ok {
-		return ErrUnknown
+// Insert verifies an output and records it. The range proof shows the hidden
+// amount is in [0, 2^64); the binding check shows the note commitment and the
+// value commitment hide the same amount.
+func (p *Pool) Insert(asset string, out Output) error {
+	if asset == "" {
+		return fmt.Errorf("%w: empty asset", ErrNote)
 	}
-	if bytes.Equal(nullifier[:], make([]byte, 32)) {
-		return fmt.Errorf("%w: empty nullifier", ErrForged)
+	if out.CM.IsZero() {
+		return fmt.Errorf("%w: empty commitment", ErrNote)
 	}
-	if len(owner) != ed25519.PublicKeySize || !ed25519.Verify(ed25519.PublicKey(owner), spendAuthMessage(nullifier, cm), signature) {
-		return ErrForged
+	if out.Owner.IsZero() {
+		return fmt.Errorf("%w: owner key", ErrNote)
 	}
-	key := nullifierPrefix + hex.EncodeToString(nullifier[:])
-	if _, seen := p.tree.Get(key); seen {
-		return ErrDoubleUse
+	if len(out.Enc) > maxEnvelope {
+		return fmt.Errorf("%w: envelope too large", ErrNote)
 	}
-	p.tree.Set(key, cm[:])
+	if _, ok := p.store.Get(notePrefix + hex.EncodeToString(out.CM[:])); ok {
+		return fmt.Errorf("%w: duplicate commitment", ErrNote)
+	}
+	if err := VerifyValue(Value{Commitment: out.CV[:], Proof: out.Proof}); err != nil {
+		return err
+	}
+	if err := VerifyBinding(out.CM, out.CV, asset, out.Owner, out.D); err != nil {
+		return err
+	}
+	raw, err := protocol.Encode(map[string]any{
+		"asset": asset, "owner": out.Owner[:], "cv": out.CV[:], "d": out.D, "enc": out.Enc,
+	})
+	if err != nil {
+		return err
+	}
+	cmHex := hex.EncodeToString(out.CM[:])
+	p.store.Set(notePrefix+cmHex, raw)
+	// The owner index lets a wallet find its own notes without scanning the
+	// whole pool. It is derived data; the note record above is authoritative.
+	p.store.Set(ownerPrefix+hex.EncodeToString(out.Owner[:])+"/"+cmHex, out.CM[:])
 	return nil
 }
 
+// Note returns the stored record for a commitment.
+func (p *Pool) Note(cm Point) (Record, bool) {
+	raw, ok := p.store.Get(notePrefix + hex.EncodeToString(cm[:]))
+	if !ok {
+		return Record{}, false
+	}
+	m, err := protocol.DecodeMap(raw)
+	if err != nil || len(m) != 5 {
+		return Record{}, false
+	}
+	rec := Record{}
+	rec.Asset, _ = m["asset"].(string)
+	copy(rec.Owner[:], asBytes(m["owner"]))
+	copy(rec.CV[:], asBytes(m["cv"]))
+	rec.D = asBytes(m["d"])
+	rec.Enc = asBytes(m["enc"])
+	if rec.Asset == "" || rec.Owner.IsZero() || rec.CV.IsZero() {
+		return Record{}, false
+	}
+	return rec, true
+}
+
+// Spend authorizes and records a spend of one note. It returns the stored
+// record so the caller can use the value commitment in the conservation check.
+func (p *Pool) Spend(asset string, cm, nf Point, proof []byte) (Record, error) {
+	rec, ok := p.Note(cm)
+	if !ok {
+		return Record{}, ErrUnknown
+	}
+	if rec.Asset != asset {
+		return Record{}, fmt.Errorf("%w: note is not in asset %q", ErrForged, asset)
+	}
+	if nf.IsZero() {
+		return Record{}, fmt.Errorf("%w: empty nullifier", ErrForged)
+	}
+	if err := VerifyBinding(cm, rec.CV, rec.Asset, rec.Owner, rec.D); err != nil {
+		return Record{}, err
+	}
+	if err := VerifyNullifierProof(rec.Owner, cm, nf, proof); err != nil {
+		return Record{}, err
+	}
+	if _, seen := p.store.Get(nullifierPrefix + hex.EncodeToString(nf[:])); seen {
+		return Record{}, ErrDoubleUse
+	}
+	p.store.Set(nullifierPrefix+hex.EncodeToString(nf[:]), cm[:])
+	p.store.Set(spentPrefix+hex.EncodeToString(cm[:]), nf[:])
+	return rec, nil
+}
+
 // Spent reports whether a nullifier is recorded.
-func (p *Pool) Spent(nullifier [32]byte) bool {
-	_, ok := p.tree.Get(nullifierPrefix + hex.EncodeToString(nullifier[:]))
+func (p *Pool) Spent(nf Point) bool {
+	_, ok := p.store.Get(nullifierPrefix + hex.EncodeToString(nf[:]))
 	return ok
+}
+
+// SpentNote reports whether a commitment has been spent.
+func (p *Pool) SpentNote(cm Point) bool {
+	_, ok := p.store.Get(spentPrefix + hex.EncodeToString(cm[:]))
+	return ok
+}
+
+func asBytes(v any) []byte {
+	b, _ := v.([]byte)
+	return b
 }

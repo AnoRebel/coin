@@ -8,6 +8,8 @@ import (
 	"io"
 	"math"
 	"testing"
+
+	"github.com/anorebel/coin/internal/smt"
 )
 
 // stream returns a deterministic byte stream: SHA-256(prefix || counter).
@@ -24,11 +26,23 @@ func stream(prefix string) io.Reader {
 	return &buf
 }
 
+func spendKey(t *testing.T, fill byte) *SpendKey {
+	t.Helper()
+	k, err := NewSpendKey(bytes.Repeat([]byte{fill}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
 func TestValueRangeProof(t *testing.T) {
 	for _, amount := range []uint64{0, 1, 2, 42, 1 << 40, math.MaxUint64} {
 		v, err := CommitValue(amount, stream("range"))
 		if err != nil {
 			t.Fatal(err)
+		}
+		if len(v.Blinding) != 32 {
+			t.Fatalf("amount %d: blinding length %d", amount, len(v.Blinding))
 		}
 		if err := VerifyValue(v); err != nil {
 			t.Fatalf("amount %d: %v", amount, err)
@@ -54,7 +68,7 @@ func TestRangeProofRejectsTampering(t *testing.T) {
 }
 
 func TestNoteCommitmentHidesAssetAndAmount(t *testing.T) {
-	owner := bytes.Repeat([]byte{7}, 32)
+	owner := spendKey(t, 7).Owner()
 	a := Note{Asset: "arce:mainnet", Amount: 100, Owner: owner, Rcm: [32]byte{1}}
 	b := Note{Asset: "usdc:mainnet", Amount: 100, Owner: owner, Rcm: [32]byte{1}}
 	c := Note{Asset: "arce:mainnet", Amount: 101, Owner: owner, Rcm: [32]byte{1}}
@@ -72,80 +86,260 @@ func TestNoteCommitmentHidesAssetAndAmount(t *testing.T) {
 			t.Fatalf("%s change did not change the commitment", name)
 		}
 	}
-	if _, err := (Note{Asset: "arce:mainnet", Amount: 1, Owner: []byte{1}}).Commitment(); err == nil {
-		t.Fatal("short owner key accepted")
+	if _, err := (Note{Asset: "arce:mainnet", Amount: 1}).Commitment(); err == nil {
+		t.Fatal("missing owner key accepted")
 	}
 }
 
-func TestNullifierBindsKeyAndCommitment(t *testing.T) {
-	var k1, k2, cm [32]byte
-	k1[0], k2[0], cm[0] = 1, 2, 3
-	if DeriveNullifier(k1, cm) == DeriveNullifier(k2, cm) {
-		t.Fatal("nullifier ignores the nullifier key")
+// TestBinding ties a note commitment to its value commitment. This is the check
+// that makes amount hiding sound: without it a note could claim one amount and
+// its value commitment another.
+func TestBinding(t *testing.T) {
+	owner := spendKey(t, 21).Owner()
+	note := Note{Asset: "arce:mainnet", Amount: 1_000_000, Owner: owner, Rcm: [32]byte{9}}
+	cm, err := note.Commitment()
+	if err != nil {
+		t.Fatal(err)
 	}
-	cm2 := cm
-	cm2[1] = 9
-	if DeriveNullifier(k1, cm) == DeriveNullifier(k1, cm2) {
-		t.Fatal("nullifier ignores the commitment")
+	value, err := note.ValueCommitment(stream("bind"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cv, err := ParsePoint(value.Commitment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := note.BlindingDifference(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyBinding(cm, cv, note.Asset, owner, d); err != nil {
+		t.Fatalf("valid binding: %v", err)
+	}
+
+	if err := VerifyBinding(cm, cv, "usdc:mainnet", owner, d); !errors.Is(err, ErrBinding) {
+		t.Fatalf("wrong asset = %v", err)
+	}
+	if err := VerifyBinding(cm, cv, note.Asset, spendKey(t, 22).Owner(), d); !errors.Is(err, ErrBinding) {
+		t.Fatalf("wrong owner = %v", err)
+	}
+	bad := append([]byte(nil), d...)
+	bad[0] ^= 1
+	if err := VerifyBinding(cm, cv, note.Asset, owner, bad); !errors.Is(err, ErrBinding) {
+		t.Fatalf("tampered blinding difference = %v", err)
+	}
+
+	// A value commitment for a different amount must not bind.
+	other := note
+	other.Amount = 1_000_001
+	otherValue, err := other.ValueCommitment(stream("bind"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherCV, err := ParsePoint(otherValue.Commitment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyBinding(cm, otherCV, note.Asset, owner, d); !errors.Is(err, ErrBinding) {
+		t.Fatalf("wrong amount = %v", err)
 	}
 }
 
-func TestSpendAuthorization(t *testing.T) {
-	spend, err := NewSpendKey(bytes.Repeat([]byte{5}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := NewSpendKey(bytes.Repeat([]byte{6}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	note := Note{Asset: "arce:devnet", Amount: 9, Owner: spend.Owner(), Rcm: [32]byte{4}}
-	pool := NewPool()
-	cm, err := pool.Insert(note)
+func TestNullifierIsDeterministicAndKeyed(t *testing.T) {
+	spend := spendKey(t, 1)
+	other := spendKey(t, 2)
+	cm, err := (Note{Asset: "arce:devnet", Amount: 5, Owner: spend.Owner(), Rcm: [32]byte{1}}).Commitment()
 	if err != nil {
 		t.Fatal(err)
 	}
 	nf := spend.Nullifier(cm)
-	if pool.Spent(nf) {
-		t.Fatal("fresh nullifier reported spent")
+	if nf != spend.Nullifier(cm) {
+		t.Fatal("nullifier is not deterministic")
 	}
-	if err := pool.Spend(cm, nf, spend.SignSpend(nf, cm)); err != nil {
-		t.Fatalf("owner spend: %v", err)
+	if nf == other.Nullifier(cm) {
+		t.Fatal("nullifier ignores the key")
 	}
-	if !pool.Spent(nf) {
-		t.Fatal("spend not recorded")
+	cm2 := cm
+	cm2[47] ^= 1
+	if nf == spend.Nullifier(cm2) {
+		t.Fatal("nullifier ignores the commitment")
 	}
-	if err := pool.Spend(cm, nf, spend.SignSpend(nf, cm)); !errors.Is(err, ErrDoubleUse) {
-		t.Fatalf("replay = %v", err)
-	}
-	note2 := Note{Asset: "arce:devnet", Amount: 8, Owner: spend.Owner(), Rcm: [32]byte{9}}
-	cm2, err := pool.Insert(note2)
+}
+
+func TestNullifierProof(t *testing.T) {
+	spend := spendKey(t, 3)
+	other := spendKey(t, 4)
+	cm, err := (Note{Asset: "arce:devnet", Amount: 5, Owner: spend.Owner(), Rcm: [32]byte{7}}).Commitment()
 	if err != nil {
 		t.Fatal(err)
 	}
-	nf2 := spend.Nullifier(cm2)
-	if err := pool.Spend(cm2, nf2, other.SignSpend(nf2, cm2)); !errors.Is(err, ErrForged) {
-		t.Fatalf("forged authorization = %v", err)
+	nf := spend.Nullifier(cm)
+	proof, err := spend.SignSpend(cm, stream("proof"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Signing a different nullifier does not authorize this one.
-	if err := pool.Spend(cm2, nf2, spend.SignSpend(nf, cm2)); !errors.Is(err, ErrForged) {
-		t.Fatalf("mismatched nullifier signature = %v", err)
+	if err := VerifyNullifierProof(spend.Owner(), cm, nf, proof); err != nil {
+		t.Fatalf("valid proof: %v", err)
 	}
-	var unknown [32]byte
-	if err := pool.Spend(unknown, nf2, spend.SignSpend(nf2, unknown)); !errors.Is(err, ErrUnknown) {
+	// Another key cannot authorize this note.
+	bad, err := other.SignSpend(cm, stream("proof"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyNullifierProof(spend.Owner(), cm, nf, bad); !errors.Is(err, ErrForged) {
+		t.Fatalf("forged proof = %v", err)
+	}
+	// The proof does not authorize a different nullifier.
+	if err := VerifyNullifierProof(spend.Owner(), cm, other.Nullifier(cm), proof); !errors.Is(err, ErrForged) {
+		t.Fatalf("wrong nullifier = %v", err)
+	}
+	// Nor a different commitment.
+	cm2, err := (Note{Asset: "arce:devnet", Amount: 6, Owner: spend.Owner(), Rcm: [32]byte{7}}).Commitment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyNullifierProof(spend.Owner(), cm2, nf, proof); !errors.Is(err, ErrForged) {
+		t.Fatalf("wrong commitment = %v", err)
+	}
+}
+
+func TestBalanceCheck(t *testing.T) {
+	owner := spendKey(t, 5).Owner()
+	a := Note{Asset: "arce:devnet", Amount: 700, Owner: owner, Rcm: [32]byte{1}}
+	b := Note{Asset: "arce:devnet", Amount: 300, Owner: owner, Rcm: [32]byte{2}}
+	cv := func(n Note) Point {
+		t.Helper()
+		v, err := n.ValueCommitment(stream("balance"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := ParsePoint(v.Commitment)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	ca, cb := cv(a), cv(b)
+
+	// Shield: 1000 public in, two hidden outputs.
+	if err := VerifyBalance(nil, []Point{ca, cb}, 1000, 0, NetBlinding(nil, []Note{a, b})); err != nil {
+		t.Fatalf("shield balance: %v", err)
+	}
+	if err := VerifyBalance(nil, []Point{ca, cb}, 999, 0, NetBlinding(nil, []Note{a, b})); !errors.Is(err, ErrBalance) {
+		t.Fatalf("under-shield = %v", err)
+	}
+	// Unshield: two hidden inputs, 1000 public out.
+	if err := VerifyBalance([]Point{ca, cb}, nil, 0, 1000, NetBlinding([]Note{a, b}, nil)); err != nil {
+		t.Fatalf("unshield balance: %v", err)
+	}
+	// Transfer: inputs equal outputs.
+	if err := VerifyBalance([]Point{ca, cb}, []Point{ca, cb}, 0, 0, NetBlinding([]Note{a, b}, []Note{a, b})); err != nil {
+		t.Fatalf("transfer balance: %v", err)
+	}
+	// A transfer that creates value fails.
+	if err := VerifyBalance([]Point{ca}, []Point{cb}, 0, 0, NetBlinding([]Note{a}, []Note{b})); !errors.Is(err, ErrBalance) {
+		t.Fatalf("value creation = %v", err)
+	}
+}
+
+func TestPoolInsertAndSpend(t *testing.T) {
+	spend := spendKey(t, 8)
+	other := spendKey(t, 9)
+	pool := NewPool(smt.New())
+	note := Note{Asset: "arce:devnet", Amount: 9, Owner: spend.Owner(), Rcm: [32]byte{4}}
+	out, err := BuildOutput(note, spend.IncomingKey().Public(), nil, stream("out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.Insert(note.Asset, out); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.Insert(note.Asset, out); !errors.Is(err, ErrNote) {
+		t.Fatalf("duplicate = %v", err)
+	}
+	rec, ok := pool.Note(out.CM)
+	if !ok || rec.Asset != note.Asset || rec.Owner != spend.Owner() {
+		t.Fatalf("note record = %+v, %v", rec, ok)
+	}
+	nf := spend.Nullifier(out.CM)
+	if pool.Spent(nf) {
+		t.Fatal("fresh nullifier reported spent")
+	}
+	proof, err := spend.SignSpend(out.CM, stream("spend"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Spend(note.Asset, out.CM, nf, proof); err != nil {
+		t.Fatalf("owner spend: %v", err)
+	}
+	if !pool.Spent(nf) || !pool.SpentNote(out.CM) {
+		t.Fatal("spend not recorded")
+	}
+	if _, err := pool.Spend(note.Asset, out.CM, nf, proof); !errors.Is(err, ErrDoubleUse) {
+		t.Fatalf("replay = %v", err)
+	}
+
+	note2 := Note{Asset: "arce:devnet", Amount: 8, Owner: spend.Owner(), Rcm: [32]byte{9}}
+	out2, err := BuildOutput(note2, spend.IncomingKey().Public(), nil, stream("out2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.Insert(note2.Asset, out2); err != nil {
+		t.Fatal(err)
+	}
+	nf2 := spend.Nullifier(out2.CM)
+	forged, err := other.SignSpend(out2.CM, stream("spend"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Spend(note2.Asset, out2.CM, nf2, forged); !errors.Is(err, ErrForged) {
+		t.Fatalf("forged spend = %v", err)
+	}
+	if _, err := pool.Spend("usdc:devnet", out2.CM, nf2, proof); !errors.Is(err, ErrForged) {
+		t.Fatalf("cross-asset spend = %v", err)
+	}
+	var unknown Point
+	unknown[0] = 1
+	if _, err := pool.Spend(note2.Asset, unknown, nf2, proof); !errors.Is(err, ErrUnknown) {
 		t.Fatalf("unknown note = %v", err)
 	}
-	if _, err := pool.Insert(note); err == nil {
-		t.Fatal("duplicate commitment accepted")
+}
+
+// TestPoolRejectsUnboundOutput checks that an output whose value commitment
+// hides a different amount than its note commitment is refused at insert, so a
+// forged note never reaches the tree.
+func TestPoolRejectsUnboundOutput(t *testing.T) {
+	spend := spendKey(t, 11)
+	pool := NewPool(smt.New())
+	note := Note{Asset: "arce:devnet", Amount: 500, Owner: spend.Owner(), Rcm: [32]byte{2}}
+	out, err := BuildOutput(note, spend.IncomingKey().Public(), nil, stream("unbound"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := note
+	other.Amount = 501
+	value, err := other.ValueCommitment(stream("unbound"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cv, err := ParsePoint(value.Commitment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.CV = cv
+	out.Proof = value.Proof
+	if err := pool.Insert(note.Asset, out); !errors.Is(err, ErrBinding) {
+		t.Fatalf("unbound output = %v", err)
+	}
+	// A range proof over a different commitment is refused too.
+	if err := pool.Insert(note.Asset, Output{CM: out.CM, CV: cv, Owner: out.Owner, D: out.D, Proof: []byte{0xff}}); err == nil {
+		t.Fatal("garbage range proof accepted")
 	}
 }
 
 func TestViewKeys(t *testing.T) {
-	spend, err := NewSpendKey(bytes.Repeat([]byte{8}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	auditor, err := NewAuditorKey(bytes.Repeat([]byte{9}, 32))
+	spend := spendKey(t, 12)
+	auditor, err := NewAuditorKey(bytes.Repeat([]byte{13}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,47 +370,15 @@ func TestViewKeys(t *testing.T) {
 	if audit.Asset != note.Asset || audit.Amount != note.Amount {
 		t.Fatalf("audit = %+v", audit)
 	}
-	stranger, err := NewSpendKey(bytes.Repeat([]byte{10}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
+	stranger := spendKey(t, 14)
 	if _, err := stranger.IncomingKey().Open(env); err == nil {
 		t.Fatal("stranger decrypted the note")
 	}
-	otherAuditor, err := NewAuditorKey(bytes.Repeat([]byte{11}, 32))
+	otherAuditor, err := NewAuditorKey(bytes.Repeat([]byte{15}, 32))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := otherAuditor.Open(env); err == nil {
 		t.Fatal("wrong auditor decrypted the note")
-	}
-}
-
-func TestPoolRootCoversNotesAndNullifiers(t *testing.T) {
-	spend, err := NewSpendKey(bytes.Repeat([]byte{12}, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pool := NewPool()
-	empty := pool.Root()
-	note := Note{Asset: "arce:devnet", Amount: 1, Owner: spend.Owner(), Rcm: [32]byte{3}}
-	cm, err := pool.Insert(note)
-	if err != nil {
-		t.Fatal(err)
-	}
-	afterInsert := pool.Root()
-	if afterInsert == empty {
-		t.Fatal("insert did not change the root")
-	}
-	nf := spend.Nullifier(cm)
-	if err := pool.Spend(cm, nf, spend.SignSpend(nf, cm)); err != nil {
-		t.Fatal(err)
-	}
-	if pool.Root() == afterInsert {
-		t.Fatal("spend did not change the root")
-	}
-	owner, ok := pool.Owner(cm)
-	if !ok || !bytes.Equal(owner, spend.Owner()) {
-		t.Fatal("owner lookup failed")
 	}
 }

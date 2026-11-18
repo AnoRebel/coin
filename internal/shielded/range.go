@@ -18,6 +18,7 @@ import (
 type Value struct {
 	Commitment []byte // 48-byte compressed G1 point
 	Proof      []byte // canonical CBOR range proof
+	Blinding   []byte // 32-byte scalar, the commitment's H coefficient
 }
 
 func randomScalar(rnd io.Reader) (*bls12381.Scalar, error) {
@@ -28,12 +29,36 @@ func randomScalar(rnd io.Reader) (*bls12381.Scalar, error) {
 	return scalarFromHash(b[:]), nil
 }
 
+// bitGenerators[i] is 2^i * G, so summing bit commitments reproduces the
+// amount rather than its popcount.
+var bitGenerators = func() []*bls12381.G1 {
+	out := make([]*bls12381.G1, RangeBits)
+	p := bls12381.G1Generator()
+	for i := range out {
+		out[i] = p
+		p = addPoints(p, p)
+	}
+	return out
+}()
+
 // CommitValue commits to amount with fresh randomness and proves the range.
 //
-// Each bit gets a commitment C_i = b_i*G + r_i*H and a two-branch
-// Chaum-Pedersen proof that C_i opens to 0 or to 1. The value commitment is the
-// sum of the bit commitments, so the same proof shows the total is in range.
+// Each bit gets a commitment C_i = b_i*(2^i*G) + r_i*H and a two-branch
+// Chaum-Pedersen proof that C_i opens to 0 or to 2^i*G. The value commitment is
+// the sum of the bit commitments, so the same proof shows the total is in
+// range and the sum is exactly amount*G + r*H.
 func CommitValue(amount uint64, rnd io.Reader) (Value, error) {
+	blind, err := randomScalar(rnd)
+	if err != nil {
+		return Value{}, err
+	}
+	return commitValue(amount, blind, rnd)
+}
+
+// commitValue proves a range for a value commitment with a caller-chosen
+// blinding. The last bit's blinding absorbs the difference so the sum is
+// exactly blind; that lets a note derive its blinding from its randomness.
+func commitValue(amount uint64, blind *bls12381.Scalar, rnd io.Reader) (Value, error) {
 	bits := RangeBits
 	cs := make([]*bls12381.G1, bits)
 	rs := make([]*bls12381.Scalar, bits)
@@ -44,18 +69,24 @@ func CommitValue(amount uint64, rnd io.Reader) (Value, error) {
 	e1s := make([]*bls12381.Scalar, bits)
 	s0s := make([]*bls12381.Scalar, bits)
 	s1s := make([]*bls12381.Scalar, bits)
-	g := bls12381.G1Generator()
 
-	for i := 0; i < bits; i++ {
+	sum := new(bls12381.Scalar)
+	for i := 0; i < bits-1; i++ {
 		r, err := randomScalar(rnd)
 		if err != nil {
 			return Value{}, err
 		}
 		rs[i] = r
+		sum = addScalars(sum, r)
+	}
+	rs[bits-1] = subScalars(blind, sum)
+
+	for i := 0; i < bits; i++ {
+		r := rs[i]
 		c := mulPoint(r, hGenerator)
 		bit := (amount >> uint(i)) & 1
 		if bit == 1 {
-			c = addPoints(c, g)
+			c = addPoints(c, bitGenerators[i])
 		}
 		cs[i] = c
 		k, err := randomScalar(rnd)
@@ -64,7 +95,7 @@ func CommitValue(amount uint64, rnd io.Reader) (Value, error) {
 		}
 		nonces[i] = k
 		if bit == 0 {
-			// Prove knowledge of r for C; simulate the branch C - G.
+			// Prove knowledge of r for C; simulate the branch C - 2^i*G.
 			a0s[i] = mulPoint(k, hGenerator)
 			e1, err := randomScalar(rnd)
 			if err != nil {
@@ -77,9 +108,9 @@ func CommitValue(amount uint64, rnd io.Reader) (Value, error) {
 			}
 			s1s[i] = s1
 			a1s[i] = subPoints(mulPoint(s1, hGenerator),
-				mulPoint(e1, subPoints(c, g)))
+				mulPoint(e1, subPoints(c, bitGenerators[i])))
 		} else {
-			// Prove knowledge of r for C - G; simulate the branch C.
+			// Prove knowledge of r for C - 2^i*G; simulate the branch C.
 			a1s[i] = mulPoint(k, hGenerator)
 			e0, err := randomScalar(rnd)
 			if err != nil {
@@ -128,7 +159,7 @@ func CommitValue(amount uint64, rnd io.Reader) (Value, error) {
 	if err != nil {
 		return Value{}, err
 	}
-	return Value{Commitment: pointBytes(cv), Proof: proof}, nil
+	return Value{Commitment: pointBytes(cv), Proof: proof, Blinding: scalarBytes(blind)}, nil
 }
 
 // VerifyValue checks every branch proof and that the commitment equals the sum
@@ -174,14 +205,13 @@ func VerifyValue(v Value) error {
 	if err != nil {
 		return err
 	}
-	g := bls12381.G1Generator()
 	sum := new(bls12381.G1)
 	sum.SetIdentity()
 	for i := 0; i < bits; i++ {
 		c := cs[i]
 		a0 := subPoints(mulPoint(s0s[i], hGenerator),
 			mulPoint(e0s[i], c))
-		p1 := subPoints(c, g)
+		p1 := subPoints(c, bitGenerators[i])
 		a1 := subPoints(mulPoint(s1s[i], hGenerator),
 			mulPoint(e1s[i], p1))
 		e := rangeChallenge(cv, i, c, a0, a1)

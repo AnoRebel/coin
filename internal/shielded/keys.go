@@ -1,20 +1,20 @@
 package shielded
 
 import (
-	"crypto/ed25519"
 	"crypto/sha256"
 	"fmt"
 	"io"
+
+	"github.com/cloudflare/circl/ecc/bls12381"
 
 	"github.com/anorebel/coin/internal/memo"
 	"github.com/anorebel/coin/internal/protocol"
 )
 
 const (
-	nkDomain        = "arne-shielded-nk-v1"
-	ivkDomain       = "arne-shielded-ivk-v1"
-	auditorDomain   = "arne-shielded-audit-v1"
-	spendAuthDomain = "arne-spend-auth-v1"
+	nkDomain      = "arne-shielded-nk-v1"
+	ivkDomain     = "arne-shielded-ivk-v1"
+	auditorDomain = "arne-shielded-audit-v1"
 )
 
 func deriveKey(domain string, seed []byte) ([32]byte, error) {
@@ -29,35 +29,35 @@ func deriveKey(domain string, seed []byte) ([32]byte, error) {
 	return out, nil
 }
 
-// SpendKey is the owner's spending authority. It derives the owner key, the
-// nullifier key, and the incoming viewing key.
+// SpendKey is the owner's spending authority. It derives the public owner key,
+// the nullifier scalar, and the incoming viewing key.
 type SpendKey struct {
-	seed  [32]byte
-	owner ed25519.PrivateKey
-	nk    [32]byte
-	ivk   [32]byte
+	seed [32]byte
+	nk   *bls12381.Scalar
+	ivk  [32]byte
 }
 
 // NewSpendKey derives the shielded keys from a wallet seed.
 func NewSpendKey(seed []byte) (*SpendKey, error) {
-	nk, err := deriveKey(nkDomain, seed)
+	nkBytes, err := deriveKey(nkDomain, seed)
 	if err != nil {
 		return nil, err
+	}
+	nk := scalarFromHash(nkBytes[:])
+	if scalarIsZero(nk) {
+		return nil, fmt.Errorf("%w: degenerate nullifier key", ErrNote)
 	}
 	ivk, err := deriveKey(ivkDomain, seed)
 	if err != nil {
 		return nil, err
 	}
-	priv := ed25519.NewKeyFromSeed(append([]byte(nil), seed...))
-	k := &SpendKey{nk: nk, ivk: ivk, owner: priv}
+	k := &SpendKey{nk: nk, ivk: ivk}
 	copy(k.seed[:], seed)
 	return k, nil
 }
 
 // Owner is the public spend key stored with the note.
-func (k *SpendKey) Owner() []byte {
-	return append([]byte(nil), k.owner.Public().(ed25519.PublicKey)...)
-}
+func (k *SpendKey) Owner() Point { return pointOf(mulPoint(k.nk, bls12381.G1Generator())) }
 
 // IncomingKey returns the decrypt-only key.
 func (k *SpendKey) IncomingKey() IncomingKey { return IncomingKey{seed: k.ivk} }
@@ -69,21 +69,14 @@ func (k *SpendKey) FullViewKey() ViewKey {
 }
 
 // Nullifier derives the note's nullifier.
-func (k *SpendKey) Nullifier(commitment [32]byte) [32]byte {
-	return DeriveNullifier(k.nk, commitment)
-}
+func (k *SpendKey) Nullifier(cm Point) Point { return NullifierFor(k.nk, cm) }
 
-// SignSpend authorizes spending a note.
-func (k *SpendKey) SignSpend(nullifier, commitment [32]byte) []byte {
-	return ed25519.Sign(k.owner, spendAuthMessage(nullifier, commitment))
-}
-
-func spendAuthMessage(nullifier, commitment [32]byte) []byte {
-	out := make([]byte, 0, len(spendAuthDomain)+64)
-	out = append(out, spendAuthDomain...)
-	out = append(out, nullifier[:]...)
-	out = append(out, commitment[:]...)
-	return out
+// SignSpend proves the owner may spend this commitment. The proof is a
+// non-interactive proof that the same scalar underlies the public owner key and
+// the nullifier, so a spend cannot be forged and a note cannot be spent twice
+// under a second nullifier.
+func (k *SpendKey) SignSpend(cm Point, rnd io.Reader) ([]byte, error) {
+	return NullifierProof(k.nk, cm, rnd)
 }
 
 // IncomingKey decrypts notes addressed to the owner. It cannot derive
@@ -116,13 +109,11 @@ func (k IncomingKey) Open(envelope []byte) (Note, error) {
 // method, so a leaked view key cannot move funds.
 type ViewKey struct {
 	IncomingKey
-	nk [32]byte
+	nk *bls12381.Scalar
 }
 
 // Nullifier derives the nullifier for a detected note.
-func (v ViewKey) Nullifier(commitment [32]byte) [32]byte {
-	return DeriveNullifier(v.nk, commitment)
-}
+func (v ViewKey) Nullifier(cm Point) Point { return NullifierFor(v.nk, cm) }
 
 // AuditorKey decrypts asset and amount for compliance. It cannot detect notes
 // or spend.
