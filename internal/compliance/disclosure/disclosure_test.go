@@ -7,9 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/anorebel/coin/internal/memo"
+	"github.com/anorebel/coin/internal/shielded"
 )
 
 func seed(n byte) []byte { return bytes.Repeat([]byte{n}, 32) }
@@ -178,6 +180,111 @@ func TestWindowAndValidation(t *testing.T) {
 	}
 	if err := m.AddMemo("tx-c", []byte("not a memo")); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("invalid memo: %v", err)
+	}
+}
+
+// TestNoUniversalNoteDisclosure mirrors the memo check for shielded notes: a
+// grant reaches only the commitments it names, and a grant is not a decryption
+// key.
+func TestNoUniversalNoteDisclosure(t *testing.T) {
+	m := NewManager()
+	spend, err := shielded.NewSpendKey(seed('s'))
+	if err != nil {
+		t.Fatal(err)
+	}
+	auditor, err := shielded.NewAuditorKey(seed('u'))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal := func(amount uint64, rcm byte) (string, []byte) {
+		t.Helper()
+		note := shielded.Note{
+			Asset: "arce:devnet", Amount: amount, Owner: spend.Owner(), Rcm: [32]byte{rcm},
+		}
+		env, err := shielded.SealNote(note, spend.IncomingKey().Public(), auditor.Public(),
+			bytes.NewReader(bytes.Repeat([]byte{9}, 200)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cm, err := note.Commitment()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cm.String(), env
+	}
+	cmA, envA := seal(250, 2)
+	cmB, envB := seal(75, 3)
+	if err := m.AddNote(cmA, envA); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AddNote(strings.ToUpper(cmB), envB); err != nil {
+		t.Fatal(err)
+	}
+
+	// No grant opens anything, even for the holder of the auditor key.
+	if _, _, err := m.OpenNote("operator", "", cmA, seed('u'), 150); !errors.Is(err, ErrNoGrant) {
+		t.Fatalf("ungranted note open = %v", err)
+	}
+	g, err := m.Grant(userGrant(cmA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	asset, amount, err := m.OpenNote("alice", g.ID, strings.ToUpper(cmA), seed('u'), 150)
+	if err != nil || asset != "arce:devnet" || amount != 250 {
+		t.Fatalf("granted note open = %q %d, %v", asset, amount, err)
+	}
+	// The grant is scoped to one commitment, not the whole pool.
+	if _, _, err := m.OpenNote("alice", g.ID, cmB, seed('u'), 150); !errors.Is(err, ErrOutOfScope) {
+		t.Fatalf("out-of-scope note = %v", err)
+	}
+	if _, _, err := m.OpenNote("mallory", g.ID, cmA, seed('u'), 150); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("foreign note open = %v", err)
+	}
+	// A grant is not a decryption key.
+	if _, _, err := m.OpenNote("alice", g.ID, cmA, seed('z'), 150); !errors.Is(err, ErrDecrypt) {
+		t.Fatalf("wrong seed note open = %v", err)
+	}
+
+	missing := shielded.Note{Asset: "arce:devnet", Amount: 1, Owner: spend.Owner(), Rcm: [32]byte{4}}
+	cmMissing, err := missing.Commitment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	gm, err := m.Grant(userGrant(cmMissing.String()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.OpenNote("alice", gm.ID, cmMissing.String(), seed('u'), 150); !errors.Is(err, ErrNoNote) {
+		t.Fatalf("unknown note = %v", err)
+	}
+
+	if err := m.AddNote("not-hex", envA); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bad commitment: %v", err)
+	}
+	if err := m.AddNote(cmA, envA); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("duplicate note: %v", err)
+	}
+	if err := m.AddNote(cmMissing.String(), []byte("junk")); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("invalid envelope: %v", err)
+	}
+
+	var opened, denied int
+	for _, e := range m.Events(0, 100) {
+		switch e.Result {
+		case "opened":
+			opened++
+			if e.Note != cmA || e.Transfer != "" || e.Actor != "alice" {
+				t.Fatalf("open event = %+v", e)
+			}
+		case "denied":
+			denied++
+			if e.Note == "" || e.Transfer != "" {
+				t.Fatalf("denied event = %+v", e)
+			}
+		}
+	}
+	if opened != 1 || denied != 5 {
+		t.Fatalf("opened = %d, denied = %d; want 1 and 5", opened, denied)
 	}
 }
 

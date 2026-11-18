@@ -485,6 +485,11 @@ def seal_note(note: Note, recipient: bytes, auditor: bytes | None = None, rnd=No
     return cbor.encode({"v": VERSION, "note": note_ct, "audit": audit_ct})
 
 
+def validate_envelope(raw: bytes) -> None:
+    """Check the shape of a sealed note envelope without decrypting it."""
+    _parse_envelope(raw)
+
+
 def _parse_envelope(raw: bytes) -> dict:
     try:
         m = cbor.decode_map(raw)

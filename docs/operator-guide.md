@@ -972,10 +972,14 @@ open, and denied open is logged with its scope and purpose. There is no operator
 key: without a grant the attempt fails, and a grant never reaches transfers
 outside its scope.
 
-`shortcut:` this policy layer currently wraps sealed memos. Shielded notes can
-carry an auditor ciphertext, but the node never consults it during settlement,
-so a disclosure grant does not open a shielded note; a holder must share the
-note plaintext deliberately.
+Shielded notes can carry an auditor ciphertext, and the same grants open it.
+`AddNote` records a note envelope by commitment and `OpenNote` returns the asset
+and amount to a granted subject holding the auditor key. The auditor key cannot
+decrypt the note plaintext, detect notes, or move funds.
+
+`shortcut:` the node does not call this layer yet. `arned` does not register note
+envelopes with a disclosure manager and exposes no disclosure API or CLI, so a
+holder must share note plaintext deliberately until that wiring lands.
 
 Retention is available as a library that applies a per-class policy to off-chain
 personal data. Expired records are deleted or anonymized. A deletion leaves a

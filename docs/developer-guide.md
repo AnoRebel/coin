@@ -62,7 +62,7 @@ Point the SDKs and CLI at that address for local work.
 | `internal/connector/security` | Endpoint allowlists, mTLS credential rotation, and log redaction |
 | `internal/connector/limits` | Exposure caps, rate windows, and governed limit changes |
 | `internal/compliance/retention` | Per-class retention, legal holds, deletion/anonymization tombstones |
-| `internal/compliance/disclosure` | Grant-scoped memo disclosure with an audit log |
+| `internal/compliance/disclosure` | Grant-scoped memo and shielded-note disclosure with an audit log |
 | `internal/compliance/monitoring` | Threshold/velocity alerts, freeze policy, analyst dispositions |
 | `internal/crypto/bls` | BLS12-381 signatures with proof-of-possession registry |
 | `internal/crypto/suites` | Signature-suite lifecycle: active, deprecated, disabled |
@@ -1890,9 +1890,28 @@ plain, err := m.Open("alice", g.ID, "tx-hash", aliceSeed, 1790000100)
 - The manager stores sealed memos only; it never stores seeds. Keep seeds in the
   wallet or HSM and pass one per open.
 
-`shortcut:` this is the policy layer for disclosure, not the shielded pool: no
-shielded transfer type exists yet, so today it wraps sealed memos only. Wire it
-in when shielded transfers land, and keep the rule that no key opens them all.
+Shielded notes use the same grants and the same checks. `AddNote` stores a sealed
+note envelope under its commitment, and `OpenNote` decrypts only the auditor
+ciphertext inside it:
+
+```go
+_ = m.AddNote(commitmentHex, sealedNoteEnvelope) // ciphertext only
+asset, amount, err := m.OpenNote("alice", g.ID, commitmentHex, auditorSeed, 1790000100)
+```
+
+- The scope lists commitment hex strings instead of transfer hashes. Commitments
+  are normalized to lower case, so either case matches.
+- `OpenNote` returns the asset and amount the sender sealed for the auditor. It
+  cannot decrypt the note plaintext, detect notes, or move funds: the auditor key
+  is separate from the spend and view keys.
+- A note sealed without an auditor ciphertext cannot be opened and fails as
+  `ErrDecrypt`. An unknown commitment inside scope fails as `ErrNoNote`; every
+  other deny reason matches the memo path, and events carry `note` instead of
+  `transfer`.
+
+`shortcut:` this remains a library. `arned` does not register note envelopes with
+a disclosure manager, and there is no HTTP or CLI path, so a holder must still
+share note plaintext deliberately until that wiring lands.
 
 ## Validator BLS keys
 

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 from pathlib import Path
 
 import pytest
-from arne import disclosure, memo
+from arne import disclosure, memo, shielded
 
 VECTORS = Path(__file__).resolve().parent.parent / "spec" / "vectors" / "disclosure.json"
 
@@ -60,6 +61,58 @@ def test_no_universal_decryption_path() -> None:
 
     denied = [event for event in manager.events() if event["result"] == "denied"]
     assert len(denied) == 7
+
+
+def test_no_universal_note_disclosure() -> None:
+    manager = disclosure.Manager()
+    spend = shielded.SpendKey(seed(ord("s")))
+    auditor = shielded.AuditorKey(seed(ord("u")))
+
+    def sealed(amount: int, rcm: int) -> tuple[str, bytes]:
+        note = shielded.Note("arce:devnet", amount, spend.owner(), bytes([rcm]) * 32)
+        envelope = shielded.seal_note(
+            note, spend.incoming_key().public(), auditor.public(),
+            rnd=io.BytesIO(bytes([9]) * 200),
+        )
+        return note.commitment().hex(), envelope
+
+    cm_a, env_a = sealed(250, 2)
+    cm_b, env_b = sealed(75, 3)
+    manager.add_note(cm_a, env_a)
+    manager.add_note(cm_b.upper(), env_b)
+
+    with pytest.raises(disclosure.NoGrant):
+        manager.open_note("operator", "", cm_a, seed(ord("u")), 150)
+
+    grant = manager.grant(user_grant(cm_a))
+    assert manager.open_note("alice", grant.id, cm_a.upper(), seed(ord("u")), 150) == ("arce:devnet", 250)
+    with pytest.raises(disclosure.OutOfScope):
+        manager.open_note("alice", grant.id, cm_b, seed(ord("u")), 150)
+    with pytest.raises(disclosure.Forbidden):
+        manager.open_note("mallory", grant.id, cm_a, seed(ord("u")), 150)
+    with pytest.raises(disclosure.DecryptFailed):
+        manager.open_note("alice", grant.id, cm_a, seed(ord("z")), 150)
+
+    missing = shielded.Note("arce:devnet", 1, spend.owner(), bytes([4]) * 32)
+    cm_missing = missing.commitment().hex()
+    other = manager.grant(user_grant(cm_missing))
+    with pytest.raises(disclosure.NoNote):
+        manager.open_note("alice", other.id, cm_missing, seed(ord("u")), 150)
+
+    with pytest.raises(disclosure.InvalidGrant):
+        manager.add_note("not-hex", env_a)
+    with pytest.raises(disclosure.InvalidGrant):
+        manager.add_note(cm_a, env_a)
+    with pytest.raises(disclosure.InvalidGrant):
+        manager.add_note(cm_missing, b"junk")
+
+    opened = [event for event in manager.events() if event["result"] == "opened"]
+    denied = [event for event in manager.events() if event["result"] == "denied"]
+    assert len(opened) == 1
+    assert opened[0]["note"] == cm_a
+    assert "transfer" not in opened[0]
+    assert len(denied) == 5
+    assert all(event["note"] and "transfer" not in event for event in denied)
 
 
 def test_exceptional_access_is_recorded() -> None:

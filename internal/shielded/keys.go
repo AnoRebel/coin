@@ -208,6 +208,13 @@ func SealNote(note Note, recipient, auditor []byte, rnd io.Reader) ([]byte, erro
 	})
 }
 
+// ValidateEnvelope checks the shape of a sealed note envelope without
+// decrypting it.
+func ValidateEnvelope(raw []byte) error {
+	_, err := parseEnvelope(raw)
+	return err
+}
+
 type envelope struct {
 	note  []byte
 	audit []byte

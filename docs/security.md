@@ -176,7 +176,8 @@ wired into settlement:
 - jurisdiction policies activate by height but are not consulted by `arned`;
 - sanctions providers are provider-agnostic and fail closed, with no provider
   configured;
-- auditor grants and disclosure records exist, with no HTTP workflow in `arned`;
+- auditor grants and disclosure records exist for sealed memos and shielded-note
+  audit ciphertexts, with no HTTP workflow in `arned`;
 - no live ISO 20022, ILP, or EVM connector runtime.
 
 Nothing here is legal advice. Operators are responsible for licensing, KYC/AML,
