@@ -41,7 +41,7 @@ Point the SDKs and CLI at that address for local work.
 | `internal/governance` | Proposals, voting, timelock, code upgrades, treasury, atomic execution |
 | `internal/economics` | ARCE cap, tail emission, allocations, vesting, fee market, sponsorship, conversion reserves |
 | `internal/memo` | Opt-in sealed memos (X25519 + ChaCha20-Poly1305) |
-| `internal/shielded` | Confidential pool: note commitments, range proofs, nullifiers, viewing keys |
+| `internal/shielded` | Confidential pool: algebraic note commitments, range proofs, nullifiers with spend proofs, viewing keys |
 | `internal/mls` | Group epochs: member add/remove/update, signed commits, epoch rotation |
 | `internal/paymenturi` | Strict `arce:`/`arne:` payment URI parsing |
 | `internal/preview` | Pre-signing preview and safety warnings |
@@ -1079,48 +1079,79 @@ the group is wired into the API and the store is backed by persistent storage.
 ## Shielded pool
 
 `internal/shielded` (mirrored by `python/arne/shielded.py`) is the confidential
-pool's cryptographic core. It hides the amount and the asset of a note; the
-owner is public at this layer so the pool can check spend authorization. A
-zero-knowledge spend proof that also binds the nullifier to the note arrives
-with the shield/transfer/unshield flows.
+pool. Amounts and assets are hidden; the note owner is public because the pool
+must check that a spender owns the note. Three transaction types move value:
 
-A note commits to `(asset, amount, owner, rcm)`:
+| Type | Moves | Public amounts |
+| --- | --- | --- |
+| `shield` | public balance → notes | `amount` in |
+| `shielded_transfer` | notes → notes | none |
+| `unshield` | notes → public balance | `amount` out |
 
-```
-cm = SHA-256("arne-note-commit-v1" || asset_tag || amount_be || owner || rcm)
-asset_tag = SHA-256("arne-asset-tag-v1" || asset_id)
-```
-
-The commitment is a hash, so it hides all four inputs. `cm` is the key inserted
-into the commitment tree. The value commitment below is not yet bound to `cm`;
-the transfer proof in 9.4 ties the two together so a wallet cannot prove a
-range for a different amount than the note holds.
-
-The value commitment is Pedersen over BLS12-381 G1:
+A note commits to `(asset, amount, owner, rcm)` with a Pedersen commitment over
+BLS12-381 G1:
 
 ```
-cv = amount*G + r*H
+cm = amount*G + rcm*H + asset*Ha + owner*Ho
+asset = SHA-256("arne-asset-scalar-v1" || asset_id)
+owner = SHA-256("arne-owner-scalar-v1" || owner_key)
 ```
 
-`H = hash_to_curve("arne-pedersen-h-v1")`, using the RFC 9380 suite shared by
-circl and py-ecc. The range proof commits to each bit as `C_i = b_i*G + r_i*H`
-and proves with a two-branch Chaum-Pedersen argument that each `C_i` opens to
-0 or 1. The verifier checks every branch and that `sum(C_i) == cv`. That shows
-`amount ∈ [0, 2^64)` without revealing it. `shortcut:` the proof is linear in
-the bit width (about 11 KiB for 64 bits); replace it with Bulletproofs before
-mainnet value. Amounts are `uint64` base units, so 64 bits is the full range.
+`H`, `Ha`, and `Ho` are independent `hash_to_curve` points. The commitment hides
+the amount and `rcm`, and binds the asset id and the 48-byte owner key, so a
+note cannot be relabelled into another asset. `cm` is the key inserted into the
+commitment tree.
 
-Nullifiers bind the commitment to a nullifier key derived from the wallet seed:
+The value commitment and its published binding difference are:
 
 ```
-nf = SHA-256("arne-nullifier-v1" || nk || cm)
+cv = amount*G + r*H,  r = SHA-256("arne-cv-blind-v1" || rcm)
+d  = rcm - r
 ```
 
-The pool records `shielded/nullifier/<nf>` in the same sparse Merkle tree as
-`shielded/note/<cm>`, so one root covers note inclusion and spend status. A
-second spend returns `ErrDoubleUse`. A spend also carries an Ed25519 signature
-by the note owner over `(nf, cm)`, so a third party cannot spend someone else's
-note. The full proof will replace that interim check.
+Anyone checks `cm - asset*Ha - owner*Ho - cv == d*H` without learning the
+amount. That ties the range-proved value to the note, so a wallet cannot prove
+a range for an amount the note does not hold.
+
+The range proof commits to each bit as `C_i = b_i*(2^i*G) + r_i*H` and proves
+with a two-branch Chaum-Pedersen argument that every `C_i` opens to 0 or 1. The
+verifier checks each branch and `sum(C_i) == cv`; because the generator of bit
+`i` is `2^i*G`, the sum is exactly `amount*G + (sum r_i)*H`. The output picks
+bit blindings that add up to `r`, so the value commitment is the real sum.
+`shortcut:` the proof is linear in the bit width (about 11 KiB for 64 bits);
+replace it with Bulletproofs before mainnet value. Amounts are `uint64` base
+units, so 64 bits is the full range.
+
+Nullifiers are group elements:
+
+```
+pk = nk*G
+nf = nk * hash_to_G1("arne-nullifier-v2" || cm)
+```
+
+A spend carries a 64-byte Chaum-Pedersen DLEQ proof that
+`log_G(pk) == log_{hash_to_G1(cm)}(nf)`, so only the key holder can produce a
+valid `(cm, nf)` pair and the nullifier is deterministic. The pool records
+`shielded/nullifier/<nf>` and `shielded/spent/<cm>`, and keeps the note record at
+`shielded/note/<cm>`; a second spend returns `ErrDoubleUse`, which the ledger
+maps to `INVALID_PAYLOAD`.
+
+Value is conserved per transaction:
+
+```
+sum(cv_in) + public_in*G == sum(cv_out) + public_out*G + net_r*H
+```
+
+`net_r` is the published difference of the note blindings, so the verifier can
+check the equation without learning any amount. Each asset has its own reserve
+at `pool/shielded/<asset>`, which `CheckConservation` already counts, so the
+pool can never hold less than the notes it issued.
+
+A transaction carries at most 8 inputs and 8 outputs, every point must be a
+valid compressed G1 element, and every output proof must verify and bind to its
+commitment. `GET /v1/shielded/reserves` lists the reserves and
+`GET /v1/shielded/notes/{commitment}` returns one stored record with its spend
+status.
 
 Keys:
 
@@ -1135,9 +1166,35 @@ Notes are sealed with the existing memo primitive under a distinct key
 derivation, so a memo ciphertext and a note ciphertext never decrypt to each
 other. `SealNote` attaches the audit ciphertext only when an auditor key is
 given. `spec/vectors/shielded.json` pins the generators, note commitments,
-range proofs, nullifiers, sealed envelopes, pool roots, and spend cases; both
-suites replay it, including byte-identical proof regeneration from the same
-randomness stream.
+range proofs, binding differences, nullifiers, spend proofs, sealed envelopes,
+balance cases, and pool spend cases; both suites replay it, including
+byte-identical proof regeneration from the same randomness stream.
+
+The CLI keeps notes locally, never on the node:
+
+```
+arned shielded keys     --mnemonic "$MNEMONIC"
+arned shielded deposit  --mnemonic "$MNEMONIC" --asset arce:devnet --amount 10
+arned shielded notes  --mnemonic "$MNEMONIC"
+arned shielded scan   --mnemonic "$MNEMONIC"
+arned shielded send     --mnemonic "$MNEMONIC" --asset arce:devnet --amount 4 \
+  --to <owner key> --to-incoming <incoming key>
+arned shielded withdraw --mnemonic "$MNEMONIC" --asset arce:devnet --amount 3 \
+  --to arce-devnet1...
+```
+
+`--to` is the recipient's 48-byte owner key and `--to-incoming` its 32-byte
+incoming key, both printed by `shielded keys`. `scan` pages
+`GET /v1/shielded/notes?owner=…` and decrypts each envelope with the incoming
+key. Notes live in `shielded-notes-<owner prefix>.json` (mode `0600`), one file
+per shielded key; it holds the note randomness, so losing it loses the funds.
+The seed is derived from the wallet mnemonic as
+`SHA-256("arne-shielded-wallet-v1:" || mnemonic)`.
+
+The pool keeps a derived owner index at `shielded/owner/<owner>/<cm>` so a wallet
+finds its notes without scanning the whole pool. The index is written on insert
+and is not consensus-critical: the note record at `shielded/note/<cm>` is
+authoritative, and a missing index entry only hides a note from `scan`.
 
 ## Hash-chained audit logs
 

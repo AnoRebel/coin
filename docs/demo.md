@@ -89,7 +89,35 @@ sibling hashes from the leaf to the root. Compare the state root with
 Memos are opt-in: attach the sealed value with `--memo-to <bob-public-key>` on
 `arned pay`. The plaintext never reaches the chain or the API.
 
-## 5. Escrow, intents, and subscriptions
+## 5. Private payments (shielded pool)
+
+Deposit into the pool, send a hidden note, and withdraw back to a public
+balance. Both sides need their shielded keys first:
+
+```sh
+./bin/arned shielded keys --mnemonic "$MNEMONIC"
+./bin/arned shielded keys --mnemonic "$BOB_MNEMONIC"
+./bin/arned shielded deposit --mnemonic "$MNEMONIC" --asset arce:devnet --amount 10
+./bin/arned shielded notes --mnemonic "$MNEMONIC"
+./bin/arned shielded send --mnemonic "$MNEMONIC" --asset arce:devnet --amount 4 \
+  --to <bob-owner-key> --to-incoming <bob-incoming-key>
+./bin/arned shielded scan --mnemonic "$BOB_MNEMONIC"
+./bin/arned shielded withdraw --mnemonic "$BOB_MNEMONIC" --asset arce:devnet \
+  --amount 4 --to "$BOB"
+```
+
+Only the deposit and the withdrawal show an amount; the transfer between notes
+hides both the amount and the asset. `shielded scan` collects what Bob received:
+it lists the notes addressed to his owner key and decrypts them locally.
+`shielded notes` reads his file (`shielded-notes-<owner prefix>.json`, mode
+`0600`), so keep it with the mnemonic. Watch the
+pool's public reserves while you work:
+
+```sh
+curl -s "$API/v1/shielded/reserves"
+```
+
+## 6. Escrow, intents, and subscriptions
 
 ```sh
 ./bin/arned escrow create --mnemonic "$MNEMONIC" --beneficiary "$BOB" \
@@ -123,7 +151,7 @@ Recurring charges are authorized by the payer and pulled by the payee:
 ./bin/arned subscription cancel --mnemonic "$MNEMONIC" --id <subscription-id> --wait
 ```
 
-## 6. Allowances and batch payments
+## 7. Allowances and batch payments
 
 An allowance lets another key spend up to a limit until an expiry, and a batch
 submits many transfers as one transaction. Both are signed payloads with no CLI
@@ -139,7 +167,7 @@ See [developer-guide.md](developer-guide.md#sdks) for the `Allowance`,
 `atomic` (all items apply or none) or `best_effort` with one `batch_item` event
 per item.
 
-## 7. Your own asset
+## 8. Your own asset
 
 ```sh
 ./bin/arned asset register --mnemonic "$MNEMONIC" --id eur:devnet \
@@ -151,7 +179,7 @@ Mint and burn with a signed transaction through either SDK, then pay in it with
 `--asset eur:devnet`. Fees can be paid in any registered asset; the node
 converts at the on-chain reserve rate.
 
-## 8. Team channels
+## 9. Team channels
 
 ```sh
 ./bin/arned channel publish --channel team --client-id invoice-42 \
@@ -163,7 +191,7 @@ Publishing the same `client-id` twice returns the stored message with
 `"duplicate": true` instead of creating a second one. Channels are a developer
 preview, in memory, and not end-to-end encrypted.
 
-## 9. Governance
+## 10. Governance
 
 Bond native ARCE to gain voting power. Two stakeholders are needed for a ballot
 to reach quorum because one ballot is capped at 10% of total power:
@@ -188,10 +216,10 @@ Submit a parameter change:
 
 Deposit and voting periods default to days. For a fast end-to-end run, start a
 test node with shorter `governance.Params`, then `queue` and `execute` after the
-timelock. See [user-guide.md](user-guide.md#15-governance) for the full
+timelock. See [user-guide.md](user-guide.md#16-governance) for the full
 lifecycle and the refund rules.
 
-## 10. Watch the network
+## 11. Watch the network
 
 Server-sent events stream blocks, transactions, and channel messages:
 
@@ -205,7 +233,7 @@ curl -N "$API/v1/events?stream=messages&channel=team"
 events with an Ed25519 signature over `<timestamp>\n<body>`; see
 [integration-guide.md](integration-guide.md#10-webhooks-and-connectors).
 
-## 11. Interoperability and compliance
+## 12. Interoperability and compliance
 
 A connector describes its versions, assets, and health in a handshake file;
 `negotiate` picks the highest common version and returns the session:
@@ -229,7 +257,7 @@ balances on their own; `arned connector settle` is the one command that turns a
 `pacs.008` into a ledger transfer. See [connectors.md](connectors.md) for what
 each one covers.
 
-## 12. Backup, restore, and snapshots
+## 13. Backup, restore, and snapshots
 
 ```sh
 ./bin/arned snapshot create --data-dir .arne-devnet --out demo.snapshot
@@ -243,7 +271,7 @@ Stop the node before snapshotting or backing up. A snapshot verifies its
 digest, block chain, transaction roots, and state root before restoring; a
 tampered file is refused.
 
-## 13. Query it without the CLI
+## 14. Query it without the CLI
 
 Every read above is also REST, and the full OpenAPI document is browsable at
 <https://coin.anorebel.net/api>:
@@ -260,8 +288,10 @@ and the JSON-RPC methods.
 
 ## What is not a live demo
 
-The shielded transfer pool, MLS group messaging, Helm/Terraform deployment, and
-automatic validator key rotation are specified or partially built, not shipped.
+MLS group messaging, Helm/Terraform deployment, and automatic validator key
+rotation are specified or partially built, not shipped. The shielded pool is
+live but limited: the range proof is large, inputs are named by commitment, and
+there is no third-party audit.
 The explorer, the browser wallet, the team workspace, and the read-only API are
 live on every node. Each guide marks what is real, and the code wins over the
 docs.

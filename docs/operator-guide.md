@@ -972,8 +972,10 @@ open, and denied open is logged with its scope and purpose. There is no operator
 key: without a grant the attempt fails, and a grant never reaches transfers
 outside its scope.
 
-`shortcut:` this policy layer currently wraps sealed memos; it is not yet
-attached to a shielded transfer type.
+`shortcut:` this policy layer currently wraps sealed memos. Shielded notes can
+carry an auditor ciphertext, but the node never consults it during settlement,
+so a disclosure grant does not open a shielded note; a holder must share the
+note plaintext deliberately.
 
 Retention is available as a library that applies a per-class policy to off-chain
 personal data. Expired records are deleted or anonymized. A deletion leaves a

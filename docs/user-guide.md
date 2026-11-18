@@ -581,7 +581,55 @@ Channels are **not end-to-end encrypted** yet: MLS group state is not
 implemented, and the log is in memory. Do not send sensitive content or
 treat channels as durable until that work lands.
 
-## 15. Governance
+## 15. Private payments (shielded pool)
+
+The shielded pool hides the amount and the asset of a payment. The recipient's
+owner key is public, and the node stores a note record per output, but nobody
+reading the chain learns what was sent or how much.
+
+Move funds in, around, and out of the pool:
+
+```sh
+arned shielded keys --mnemonic "$MNEMONIC"
+arned shielded deposit --mnemonic "$MNEMONIC" --asset arce:devnet --amount 10
+arned shielded notes --mnemonic "$MNEMONIC"
+arned shielded send --mnemonic "$MNEMONIC" --asset arce:devnet --amount 4 \
+  --to <recipient owner key> --to-incoming <recipient incoming key>
+arned shielded scan --mnemonic "$MNEMONIC"
+arned shielded withdraw --mnemonic "$MNEMONIC" --asset arce:devnet --amount 3 \
+  --to arce-devnet1...
+```
+
+`deposit` is the only step with a public amount, because it debits your public
+balance. `send` hides both ends and the amount, and `withdraw` publishes the
+amount again when the funds land in a public balance. Give the recipient both
+keys from `shielded keys`: the 48-byte owner key authorizes spends and the
+32-byte incoming key decrypts the note.
+
+When you receive a note, run `shielded scan`. It asks the node for the notes
+addressed to your owner key, decrypts each envelope with your incoming key, and
+adds it to your local file.
+
+Notes live in `shielded-notes-<owner prefix>.json` in the current directory, one
+file per shielded key, mode `0600`; `--file` overrides the path. That file holds
+the note randomness, so back it up with the mnemonic: losing it means losing the
+funds even though the node still stores the ciphertext. Notes are local to the
+machine and network; the node never sees your keys.
+
+Limits to know:
+
+- At most 8 inputs and 8 outputs per transaction, so a payment made of many
+  small notes needs several rounds.
+- Change comes back to you as a fresh note, so `notes` shows the new balance.
+- The pool hides value, not the fact that a note exists or that it was spent.
+  The recipient's owner key is visible.
+- The range proof is about 11 KiB per output, so shielded transactions are much
+  larger than ordinary transfers and pay the matching fee.
+
+The pool's per-asset reserves are public at `GET /v1/shielded/reserves`, and a
+single note record is at `GET /v1/shielded/notes/{commitment}`.
+
+## 16. Governance
 
 ARCE holders with bonded stake can propose, vote on, and execute parameter,
 treasury, asset-policy, and code-upgrade changes. Proposals are ordinary signed

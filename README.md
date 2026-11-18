@@ -7,9 +7,10 @@ assets on the same chain.
 
 Status: **early reference implementation**. The ledger, protocol, REST/JSON-RPC
 API, Go node, Python parity node, and a single-validator CometBFT consensus node
-are implemented and tested. Multi-node consensus, smart contracts, the shielded
-pool, messaging, compliance connectors, and the web console are specified but
-**not yet implemented**. Nothing here is audited; do not put real value on it.
+are implemented and tested, and the shielded pool is live with shield, private
+transfer, and unshield. Multi-node consensus, smart contracts, MLS messaging,
+and compliance connectors are specified but **not yet implemented**. Nothing
+here is audited; do not put real value on it.
 
 ## What works today
 
@@ -36,7 +37,7 @@ pool, messaging, compliance connectors, and the web console are specified but
 | Cross-language conformance vectors | Implemented |
 | CometBFT / BFT PoS consensus | ABCI app wired; single-validator devnet verified, multi-node not yet |
 | WASM contracts, templates | Specified |
-| Shielded transfers | Specified |
+| Shielded transfers (shield, private transfer, unshield) | Implemented (Go + Python) |
 | Encrypted team messaging (MLS) | Specified |
 | ISO 20022 / ILP / EVM connectors | Specified |
 | Governance, staking lifecycle, slashing | Specified |
@@ -115,7 +116,7 @@ against `spec/vectors/`:
 - deterministic CBOR (canonical map ordering, no floats/tags)
 - Ed25519 signatures over a canonical transaction body with network/chain binding
 - SHA-256 hashed sparse Merkle tree with namespaced string keys
-- account-based multi-asset state, with a separate shielded pool planned
+- account-based multi-asset state, plus a separate shielded note pool
 
 ## Layout
 

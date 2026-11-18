@@ -200,6 +200,21 @@ Asset ID shape: `^[a-z][a-z0-9]{1,15}:[a-z0-9][a-z0-9/-]{0,63}$`, and the suffix
 must match the network short name (`devnet`, `mainnet`, `testnet`, or the
 consortium name).
 
+### Shielded pool
+
+| Method | Path | Query | Description |
+| --- | --- | --- | --- |
+| GET | `/v1/shielded/reserves` | — | `{"reserves":[{"asset":"…","amount":N}]}`, one entry per asset held by the pool |
+| GET | `/v1/shielded/notes` | `owner`, `after`, `limit` | Notes addressed to one owner key, paged by commitment |
+| GET | `/v1/shielded/notes/{commitment}` | — | One stored note record, or `404 UNKNOWN_NOTE` |
+
+A commitment is a 48-byte compressed G1 point in lowercase hex. The note record
+returns `commitment`, `asset`, `owner`, `cv`, `d`, `enc` (hex), and `spent`. The
+list takes `owner` as a 48-byte point and returns `notes` plus `next_cursor`
+(empty on the last page); pass it back as `after`.
+Reads are public like the rest of `/v1`; they expose the owner key, which the
+protocol treats as public, never the amount.
+
 ### Accounts
 
 | Method | Path | Query | Description |
@@ -586,6 +601,9 @@ transaction; unknown payload keys are currently ignored.
 | `revoke_allowance` | `spender`, `asset` |
 | `mint` | `asset`, `to`, `amount` (issuer only, policy permitting) |
 | `burn` | `asset`, `amount` (burnable policy only) |
+| `shield` | `asset`, positive `amount`, `outputs` (1–8), `net_r` — moves a public balance into notes |
+| `shielded_transfer` | `asset`, `inputs` (1–8 × `{cm, nf, proof}`), `outputs` (1–8), `net_r` |
+| `unshield` | `asset`, positive `amount`, `to`, `inputs`, optional `outputs` (change), `net_r` |
 
 Any transaction payload may include `max_arce_fee` (positive integer, ARCE base
 units). When the fee is paid in another asset, the converted ARCE amount must
