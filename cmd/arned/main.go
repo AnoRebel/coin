@@ -63,7 +63,7 @@ func root() *cobra.Command {
 	}
 	c.AddCommand(versionCmd(), devnetCmd(), multiDevnetCmd(), startCmd(), walletCmd(), balanceCmd(), payCmd(),
 		previewCmd(), faucetCmd(), statusCmd(), assetCmd(), proofCmd(), memoCmd(), uriCmd(),
-		webhookCmd(), intentCmd(), subscriptionCmd(), escrowCmd(), channelCmd(), connectorCmd(), migrateCmd(), snapshotCmd(), backupCmd(), restoreCmd(), governanceCmd(), stakeCmd())
+		webhookCmd(), intentCmd(), subscriptionCmd(), escrowCmd(), channelCmd(), connectorCmd(), migrateCmd(), snapshotCmd(), backupCmd(), restoreCmd(), governanceCmd(), stakeCmd(), shieldedCmd())
 	return c
 }
 

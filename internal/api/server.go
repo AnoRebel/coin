@@ -30,6 +30,7 @@ import (
 	"github.com/anorebel/coin/internal/metrics"
 	"github.com/anorebel/coin/internal/node"
 	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/shielded"
 	"github.com/anorebel/coin/internal/smt"
 	"github.com/anorebel/coin/internal/telemetry"
 	"github.com/anorebel/coin/internal/workspace"
@@ -134,6 +135,9 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.GET("/v1/accounts/:address", s.getAccount)
 	e.GET("/v1/accounts/:address/proof", s.accountProof)
 	e.GET("/v1/supply/:asset", s.supply)
+	e.GET("/v1/shielded/reserves", s.shieldedReserves)
+	e.GET("/v1/shielded/notes", s.shieldedNotes)
+	e.GET("/v1/shielded/notes/:commitment", s.shieldedNote)
 	e.GET("/v1/escrows/:id", s.getEscrow, s.workspaceAction(workspace.ActionPaymentRead))
 	e.GET("/v1/intents/:id", s.getIntent, s.workspaceAction(workspace.ActionPaymentRead))
 	e.GET("/v1/transfers/:hash", s.getTransfer, s.workspaceAction(workspace.ActionPaymentRead))
@@ -829,6 +833,62 @@ func (s *Server) supply(c *echo.Context) error {
 		return apiErr(http.StatusNotFound, "UNKNOWN_ASSET", "asset not found")
 	}
 	return c.JSON(http.StatusOK, map[string]any{"asset": id, "supply": st.Supply(id), "burned": st.Burned(id)})
+}
+
+func (s *Server) shieldedReserves(c *echo.Context) error {
+	return c.JSON(http.StatusOK, map[string]any{"reserves": s.node.State().ShieldedReserves()})
+}
+
+func (s *Server) shieldedNotes(c *echo.Context) error {
+	if err := checkQuery(c, "owner", "after", "limit"); err != nil {
+		return err
+	}
+	rawOwner, err := hex.DecodeString(c.QueryParam("owner"))
+	if err != nil {
+		return apiErr(http.StatusBadRequest, "INVALID_PAYLOAD", "owner must be hex")
+	}
+	owner, err := shielded.ParsePoint(rawOwner)
+	if err != nil {
+		return apiErr(http.StatusBadRequest, "INVALID_PAYLOAD", "owner must be a 48-byte point")
+	}
+	limit, err := pageLimit(c, 100, 1000)
+	if err != nil {
+		return err
+	}
+	after := c.QueryParam("after")
+	if after != "" {
+		rawAfter, err := hex.DecodeString(after)
+		if err != nil {
+			return apiErr(http.StatusBadRequest, "INVALID_PAYLOAD", "after must be hex")
+		}
+		if _, err := shielded.ParsePoint(rawAfter); err != nil {
+			return apiErr(http.StatusBadRequest, "INVALID_PAYLOAD", "after must be a commitment")
+		}
+	}
+	notes, cursor := s.node.State().ShieldedNotes(owner, after, limit)
+	return c.JSON(http.StatusOK, map[string]any{"notes": notes, "next_cursor": cursor})
+}
+
+func (s *Server) shieldedNote(c *echo.Context) error {
+	raw, err := hex.DecodeString(c.Param("commitment"))
+	if err != nil {
+		return apiErr(http.StatusBadRequest, "INVALID_PAYLOAD", "commitment must be hex")
+	}
+	cm, err := shielded.ParsePoint(raw)
+	if err != nil {
+		return apiErr(http.StatusBadRequest, "INVALID_PAYLOAD", "invalid commitment")
+	}
+	st := s.node.State()
+	pool := st.ShieldedPool()
+	rec, ok := pool.Note(cm)
+	if !ok {
+		return apiErr(http.StatusNotFound, "UNKNOWN_NOTE", "note not found")
+	}
+	return c.JSON(http.StatusOK, map[string]any{
+		"commitment": cm.String(), "asset": rec.Asset, "owner": rec.Owner.String(),
+		"cv": rec.CV.String(), "d": hex.EncodeToString(rec.D), "enc": hex.EncodeToString(rec.Enc),
+		"spent": pool.SpentNote(cm),
+	})
 }
 
 func (s *Server) getEscrow(c *echo.Context) error {
