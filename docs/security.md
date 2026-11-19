@@ -103,7 +103,7 @@ a component requires a threat-model update in the same change.
 | `internal/emergency` | Unilateral pause, veto abuse, stale emergency state | Two signers minimum, threshold, distinct signers, auto-expiry, ratify or revoke audit trail | Library only; no operator UI |
 | `internal/indexer` | Reorg divergence, database exposure | Reorg-safe schema keyed by height and hash, optional service only | Stores headers and transaction positions, not full state |
 | `internal/metrics` | Re-identification, cardinality abuse, memo leakage | Bounded method/route/status labels, route templates only, no query strings, consortium opt-out | Connector metrics are not emitted yet |
-| `internal/logging` | Secret leakage, correlation gaps, unbounded retention | JSON records, `X-Request-ID`, runtime level control, credential-key redaction | Retention is delegated to the log collector; error-message scrubbing is key-based |
+| `internal/logging` | Secret leakage, correlation gaps, unbounded retention | JSON records, `X-Request-ID`, runtime level control, credential-key redaction including shielded note plaintext, viewing, spending, nullifier, incoming, and auditor keys | Retention is delegated to the log collector; error-message scrubbing is key-based |
 | `internal/telemetry` | Header injection, forged trace IDs, identifier leakage, exporter exposure | OpenTelemetry W3C `traceparent` extraction (malformed values dropped, never logged), route templates only, span attributes limited to method, route template, status, ABCI call/height/tx count, and storage operation name | `tracestate` is not propagated; OTLP export is opt-in and the collector must terminate TLS and authenticate |
 | `internal/backup` | Backup theft, tampering, partial restore | scrypt-derived key, AES-256-GCM chunks, authenticated end marker, path-safe atomic restore | Backup media must be stored offline; no HSM |
 | `internal/snapshot` | Forged or partial snapshots, wrong fork | Gzipped `arne-snapshot/1`, digest over all fields, state root and `tx_root` verification, atomic restore | Snapshots are unencrypted; stop the node first |
@@ -162,7 +162,14 @@ a component requires a threat-model update in the same change.
 - Telemetry: `/metrics` is opt-in and off by default for consortium networks.
   Labels are method, route template, and status; no addresses, memos, query
   strings, or participant identifiers. Logs are JSON on stderr and redact
-  credential keys; retention belongs to the log collector.
+  credential keys, including shielded note plaintext and viewing, spending,
+  nullifier, incoming, and auditor keys; retention belongs to the log collector.
+- Confidential transfers keep their metadata minimal: a `shielded_transfer`
+  carries the asset and output counts that admission and reserve accounting
+  require, but never the hidden amount. The API returns the receipt and note
+  records, both of which hold ciphertexts and commitments rather than plaintext.
+  `shield` and `unshield` are the public boundary with the transparent ledger,
+  so their amounts and addresses are intentionally visible.
 - Reverse proxies and hosting providers may log IPs. Configure retention and
   access accordingly.
 

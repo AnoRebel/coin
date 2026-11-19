@@ -356,3 +356,30 @@ def test_shielded_policy_validation(f: Fixture) -> None:
     with pytest.raises(ledger.LedgerError) as err:
         commit_policy(f.state, doc, kind=gov.TREASURY)
     assert err.value.code == ledger.UNAUTHORIZED
+
+
+def test_shielded_transfer_event_minimized(f: Fixture) -> None:
+    """A private transfer exposes counts and the asset, never the hidden amount."""
+    alice, bob = spend_key(1), spend_key(2)
+    hidden = 987654321
+    note = shielded.Note(NATIVE, hidden, alice.owner(), bytes([1] * 32))
+    out = output(note, alice.incoming_key().public(), b"meta-shield")
+    assert f.apply(f.tx(f.alice, types.TX_SHIELD, {
+        "asset": NATIVE, "amount": hidden,
+        "outputs": [out], "net_r": shielded.net_blinding([], [note]),
+    }, 0)).success
+
+    bob_note = shielded.Note(NATIVE, hidden, bob.owner(), bytes([2] * 32))
+    bob_out = output(bob_note, bob.incoming_key().public(), b"meta-bob")
+    receipt = f.apply(f.tx(f.alice, types.TX_SHIELDED_TRANSFER, {
+        "asset": NATIVE, "inputs": [spend_input(alice, note)],
+        "outputs": [bob_out],
+        "net_r": shielded.net_blinding([note], [bob_note]),
+    }, 1))
+    assert receipt.success, receipt.error
+
+    events = [e for e in receipt.events if e["type"] == "shielded_transfer"]
+    assert len(events) == 1
+    assert set(events[0]["attrs"]) == {"asset", "inputs", "outputs"}
+    assert "amount" not in events[0]["attrs"]
+    assert str(hidden) not in json.dumps(receipt.to_dict())

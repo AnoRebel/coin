@@ -47,6 +47,38 @@ func TestRecordsAreRedactedAndLevelsChange(t *testing.T) {
 	}
 }
 
+func TestConfidentialNoteSecretsRedacted(t *testing.T) {
+	var buf bytes.Buffer
+	log, err := New(&buf, "debug")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log.Debug("confidential",
+		"note", "alice pays bob 987654321",
+		"plaintext", "alice pays bob 987654321",
+		"viewing_key", "view-secret",
+		"spending_key", "spend-secret",
+		"nullifier_key", "nf-secret",
+		"incoming_key", "ivk-secret",
+		"auditor_key", "audit-secret",
+		"rcm", "blind-secret",
+		"asset", "arce:devnet",
+	)
+	out := buf.String()
+	for _, leaked := range []string{
+		"987654321", "view-secret", "spend-secret", "nf-secret",
+		"ivk-secret", "audit-secret", "blind-secret",
+	} {
+		if strings.Contains(out, leaked) {
+			t.Fatalf("log leaked %q: %s", leaked, out)
+		}
+	}
+	// Public context survives redaction.
+	if !strings.Contains(out, `"asset":"arce:devnet"`) {
+		t.Fatalf("log dropped public context: %s", out)
+	}
+}
+
 func TestLevelParsing(t *testing.T) {
 	for name, want := range map[string]slog.Level{
 		"debug": slog.LevelDebug, "INFO": slog.LevelInfo,

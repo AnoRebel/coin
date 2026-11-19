@@ -1256,6 +1256,29 @@ These predicates are signed attestations, not zero-knowledge membership proofs:
 an issuer learns which account it is attesting for. Treat that as the current
 boundary and keep the issuer off the critical path where you can.
 
+### Metadata and logs
+
+A `shielded_transfer` declares its asset, because the pool needs it to pick the
+reserve, and its input and output counts, because admission and ordering need
+them. It never declares an amount. `shield` and `unshield` are the public
+boundary: their amount and destination are visible by design, so treat the size
+of a deposit or withdrawal as public.
+
+The stored note record is `asset`, `owner`, `cv`, `d`, and `enc`; `enc` is an
+AEAD ciphertext and the rest are points or a binding scalar. No plaintext amount
+is stored, and `GET /v1/shielded/notes` returns the same fields. A receipt for a
+private transfer carries only `asset`, `inputs`, and `outputs`, so the API
+response and the block explorer cannot reconstruct the hidden value.
+
+Node logs are JSON on stderr and pass through a redacting handler. Attribute
+names that look like credentials are replaced with `[REDACTED]`, including
+`seed`, `mnemonic`, `private_key`, `viewing_key`, `spending_key`,
+`nullifier_key`, `incoming_key`, `auditor_key`, `plaintext`, `note`, `rcm`, and
+`blind`. The handler matches attribute names, not message text: never build a
+record by concatenating key material into the message. `internal/logging` and
+`internal/ledger` tests assert that a confidential transfer at debug level leaks
+neither the hidden amount nor a note plaintext or key.
+
 Keys:
 
 | Key | Can do | Cannot do |

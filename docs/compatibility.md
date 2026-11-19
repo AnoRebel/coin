@@ -72,7 +72,8 @@ whose circuit version is not committed. Shielded policy predicates are mirrored
 as well: both sides store the governance document byte-for-byte, verify
 `attestation:` requirements over the same CBOR message, and return the same
 `POLICY_DENIED`, `POLICY_HOLD`, `COMPLIANCE_REQUIRED`, and `INVALID_ATTESTATION`
-codes.
+codes. Both ledgers also emit the same minimized `shielded_transfer` event
+(`asset`, `inputs`, `outputs`) with no amount, and their test suites assert it.
 
 Python requires 3.14. Release wheels and sdists are built with
 `SOURCE_DATE_EPOCH=0`, and a release tag must equal the `pyproject.toml`

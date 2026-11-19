@@ -675,6 +675,13 @@ of assuming it:
 - `--log-level debug|info|warn|error` sets the startup level. Change it while
   running with `PUT /v1/admin/log-level` and `{"level":"debug"}` (admin scope,
   `401 AUTH_REQUIRED` outside devnet until authentication is configured).
+  Records are JSON on stderr, and the handler redacts attributes whose names
+  look like credentials (`seed`, `mnemonic`, `private_key`, `viewing_key`,
+  `spending_key`, `nullifier_key`, `incoming_key`, `auditor_key`, `plaintext`,
+  `note`, `rcm`, `blind`, and similar). A confidential transfer logs the asset
+  and output counts, never the hidden amount or note plaintext. The redaction
+  matches attribute names, not free text, so never build a log message by
+  concatenating key material.
 - `--telemetry auto|on|off` controls `/metrics`. `auto` serves it on public and
   devnet networks and disables it for `arne:consortium/*`; `on` opts a
   consortium deployment in. Metric labels are bounded to method, route

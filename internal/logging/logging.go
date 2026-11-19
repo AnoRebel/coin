@@ -13,10 +13,18 @@ import (
 )
 
 // credentialKeys are attribute names whose values must never reach the log.
+// Keys are compared after removing underscores and dashes, so `viewing_key`
+// matches `viewingkey`. Shielded note contents and their keys are included:
+// a confidential transfer must not leak a note plaintext, viewing key, or
+// spending key even at debug level.
 var credentialKeys = map[string]bool{
 	"authorization": true, "apikey": true, "secret": true, "seed": true,
 	"mnemonic": true, "password": true, "passwd": true, "token": true,
 	"privatekey": true, "cookie": true, "setcookie": true,
+	"viewingkey": true, "spendingkey": true, "nullifierkey": true,
+	"incomingkey": true, "auditorkey": true, "fullviewkey": true,
+	"plaintext": true, "note": true, "noteplaintext": true,
+	"rcm": true, "blind": true, "blinding": true, "nk": true, "ivk": true,
 }
 
 // Logger is a slog logger with a runtime-adjustable level.
