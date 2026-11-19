@@ -22,6 +22,7 @@ const (
 type Store interface {
 	Get(key string) ([]byte, bool)
 	Set(key string, value []byte)
+	Keys() []string
 }
 
 // Output is the public part of a shielded output, as it arrives on the wire.
@@ -96,10 +97,14 @@ func (p *Pool) Insert(asset string, out Output) error {
 	if _, ok := p.store.Get(notePrefix + hex.EncodeToString(out.CM[:])); ok {
 		return fmt.Errorf("%w: duplicate commitment", ErrNote)
 	}
-	if err := VerifyValue(Value{Commitment: out.CV[:], Proof: out.Proof}); err != nil {
+	if err := VerifyBinding(out.CM, out.CV, asset, out.Owner, out.D); err != nil {
 		return err
 	}
-	if err := VerifyBinding(out.CM, out.CV, asset, out.Owner, out.D); err != nil {
+	version, err := p.circuitVersion(out.Proof)
+	if err != nil {
+		return err
+	}
+	if err := VerifyValueAt(Value{Commitment: out.CV[:], Proof: out.Proof}, version); err != nil {
 		return err
 	}
 	raw, err := protocol.Encode(map[string]any{
@@ -154,7 +159,11 @@ func (p *Pool) Spend(asset string, cm, nf Point, proof []byte) (Record, error) {
 	if err := VerifyBinding(cm, rec.CV, rec.Asset, rec.Owner, rec.D); err != nil {
 		return Record{}, err
 	}
-	if err := VerifyNullifierProof(rec.Owner, cm, nf, proof); err != nil {
+	version, err := p.circuitVersion(proof)
+	if err != nil {
+		return Record{}, err
+	}
+	if err := VerifyNullifierProofAt(rec.Owner, cm, nf, proof, version); err != nil {
 		return Record{}, err
 	}
 	if _, seen := p.store.Get(nullifierPrefix + hex.EncodeToString(nf[:])); seen {
@@ -180,4 +189,17 @@ func (p *Pool) SpentNote(cm Point) bool {
 func asBytes(v any) []byte {
 	b, _ := v.([]byte)
 	return b
+}
+
+// circuitVersion reads the version a proof claims and refuses one that has no
+// committed circuit.
+func (p *Pool) circuitVersion(proof []byte) (uint64, error) {
+	version, err := proofVersion(proof)
+	if err != nil {
+		return 0, err
+	}
+	if _, ok := p.Circuit(version); !ok {
+		return 0, fmt.Errorf("%w: circuit %d is not committed", ErrProof, version)
+	}
+	return version, nil
 }

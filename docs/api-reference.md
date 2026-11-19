@@ -207,11 +207,21 @@ consortium name).
 | GET | `/v1/shielded/reserves` | — | `{"reserves":[{"asset":"…","amount":N}]}`, one entry per asset held by the pool |
 | GET | `/v1/shielded/notes` | `owner`, `after`, `limit` | Notes addressed to one owner key, paged by commitment |
 | GET | `/v1/shielded/notes/{commitment}` | — | One stored note record, or `404 UNKNOWN_NOTE` |
+| GET | `/v1/shielded/circuits` | `height` | Every committed circuit, or the highest circuit active at `height` as `{"circuit":…}` |
+| GET | `/v1/shielded/circuits/{version}` | — | One committed circuit, or `404 UNKNOWN_CIRCUIT` |
 
 A commitment is a 48-byte compressed G1 point in lowercase hex. The note record
 returns `commitment`, `asset`, `owner`, `cv`, `d`, `enc` (hex), and `spent`. The
 list takes `owner` as a 48-byte point and returns `notes` plus `next_cursor`
 (empty on the last page); pass it back as `after`.
+
+A circuit record returns `version`, `digest`, `activated_at`, and
+`deprecated_at` (0 when still current). The digest is the verification-key
+commitment: a SHA-256 over the curve, range width, domains, generator labels,
+and proof kinds. Proofs name the version they were made for, and the node
+refuses one whose version it has not committed. `?height=N` answers which
+circuit a new proof should target at that height; deprecated circuits still
+verify their historical proofs and stay retrievable by version.
 Reads are public like the rest of `/v1`; they expose the owner key, which the
 protocol treats as public, never the amount.
 

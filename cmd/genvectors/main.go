@@ -731,6 +731,11 @@ func shieldedVectors() map[string]any {
 	}
 
 	pool := shielded.NewPool(smt.New())
+	for _, c := range shielded.GenesisCircuits() {
+		if err := pool.InstallCircuit(c); err != nil {
+			panic(err)
+		}
+	}
 	for i := 0; i < 2; i++ {
 		if err := pool.Insert(notes[i].Asset, outputs[i]); err != nil {
 			panic(err)

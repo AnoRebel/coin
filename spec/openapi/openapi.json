@@ -624,6 +624,157 @@
         }
       }
     },
+    "/v1/shielded/circuits": {
+      "get": {
+        "tags": [
+          "Shielded"
+        ],
+        "summary": "Committed proof circuits, or the circuit active at a height",
+        "parameters": [
+          {
+            "name": "height",
+            "in": "query",
+            "required": false,
+            "description": "Return the highest circuit active at this height instead of the full list.",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "circuits": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Circuit"
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "circuit": {
+                          "$ref": "#/components/schemas/Circuit"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/shielded/circuits/{version}": {
+      "get": {
+        "tags": [
+          "Shielded"
+        ],
+        "summary": "Committed proof circuit by version",
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "description": "Positive circuit version.",
+            "schema": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "circuit": {
+                      "$ref": "#/components/schemas/Circuit"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/accounts/{address}": {
       "get": {
         "tags": [
@@ -3962,6 +4113,32 @@
             "type": "string"
           }
         }
+      },
+      "Circuit": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "digest": {
+            "type": "string",
+            "description": "SHA-256 of the circuit definition, hex."
+          },
+          "activated_at": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "deprecated_at": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "version",
+          "digest",
+          "activated_at"
+        ]
       }
     },
     "securitySchemes": {

@@ -60,3 +60,57 @@ func TestShieldedReads(t *testing.T) {
 		t.Fatalf("unknown note = %d %s", code, body)
 	}
 }
+
+func TestShieldedCircuits(t *testing.T) {
+	n, _ := newTestNode(t, 0)
+	e := New(n, Config{})
+
+	get := func(path string) (int, string) {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		w := httptest.NewRecorder()
+		e.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+	type circuit struct {
+		Version     uint64 `json:"version"`
+		Digest      string `json:"digest"`
+		ActivatedAt int64  `json:"activated_at"`
+	}
+
+	code, body := get("/v1/shielded/circuits")
+	var list struct {
+		Circuits []circuit `json:"circuits"`
+	}
+	if err := json.Unmarshal([]byte(body), &list); err != nil || code != http.StatusOK {
+		t.Fatalf("circuits = %d %s", code, body)
+	}
+	if len(list.Circuits) != 1 || list.Circuits[0].Version != 2 || len(list.Circuits[0].Digest) != 64 {
+		t.Fatalf("circuits = %+v", list.Circuits)
+	}
+
+	code, body = get("/v1/shielded/circuits/2")
+	var one struct {
+		Circuit circuit `json:"circuit"`
+	}
+	if err := json.Unmarshal([]byte(body), &one); err != nil || code != http.StatusOK || one.Circuit.Version != 2 {
+		t.Fatalf("circuit = %d %s", code, body)
+	}
+
+	if code, _ = get("/v1/shielded/circuits/99"); code != http.StatusNotFound {
+		t.Fatalf("unknown circuit = %d", code)
+	}
+	if code, _ = get("/v1/shielded/circuits/0"); code != http.StatusBadRequest {
+		t.Fatalf("zero circuit = %d", code)
+	}
+
+	code, body = get("/v1/shielded/circuits?height=0")
+	if err := json.Unmarshal([]byte(body), &one); err != nil || code != http.StatusOK || one.Circuit.Version != 2 {
+		t.Fatalf("circuit at height = %d %s", code, body)
+	}
+	if code, _ = get("/v1/shielded/circuits?height=-1"); code != http.StatusBadRequest {
+		t.Fatalf("negative height = %d", code)
+	}
+	if code, _ = get("/v1/shielded/circuits?height=abc"); code != http.StatusBadRequest {
+		t.Fatalf("bad height = %d", code)
+	}
+}

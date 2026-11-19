@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 
 import pytest
-from arne import shielded
+from arne import cbor, shielded
 
 ROOT = Path(__file__).resolve().parents[1]
 VECTORS = ROOT / "spec" / "vectors" / "shielded.json"
@@ -195,6 +195,8 @@ def test_pool_insert_and_spends(data):
     other = shielded.SpendKey(bytes.fromhex(data["other_seed"]))
     outputs = [output_of(case) for case in data["outputs"]]
     pool = shielded.Pool()
+    for circuit in shielded.genesis_circuits():
+        pool.install_circuit(circuit)
     for case in data["pool"]["inserts"]:
         pool.insert(case["asset"], outputs[case["index"]])
 
@@ -230,3 +232,86 @@ def test_pool_insert_and_spends(data):
             data["notes"][1]["asset"], bytes([12] * 48), nf1,
             spend.sign_spend(bytes([12] * 48)),
         )
+
+
+def rewrite_version(proof: bytes, version: int) -> bytes:
+    m = cbor.decode_map(proof)
+    m["v"] = version
+    return cbor.encode(m)
+
+
+def test_circuit_commitment(data):
+    assert data["version"] == shielded.VERSION
+    pool = shielded.Pool()
+    genesis = shielded.genesis_circuits()
+    assert [c.version for c in genesis] == [shielded.VERSION]
+    assert genesis[0].digest == shielded.circuit_digest(shielded.VERSION).hex()
+    for circuit in genesis:
+        pool.install_circuit(circuit)
+        # Installing the same descriptor twice is harmless.
+        pool.install_circuit(circuit)
+    assert pool.circuit(shielded.VERSION) == genesis[0]
+    assert pool.circuit_at(0) == genesis[0]
+    assert pool.circuit_at(-1) is None
+
+    bad = shielded.Circuit(
+        shielded.VERSION, shielded.circuit_digest(shielded.VERSION + 1).hex(), 0
+    )
+    with pytest.raises(shielded.ShieldedError):
+        pool.install_circuit(bad)
+    assert pool.circuit(shielded.VERSION + 1) is None
+
+
+def test_circuit_at_height_and_deprecation():
+    pool = shielded.Pool()
+    v2 = shielded.Circuit(
+        shielded.VERSION, shielded.circuit_digest(shielded.VERSION).hex(), 0, 100
+    )
+    pool.install_circuit(v2)
+    v3 = shielded.Circuit(
+        shielded.VERSION + 1, shielded.circuit_digest(shielded.VERSION + 1).hex(), 100
+    )
+    pool.install_circuit(v3)
+
+    assert pool.circuit_at(99).version == shielded.VERSION
+    assert pool.circuit_at(100).version == shielded.VERSION + 1
+    # Deprecation does not delete the historical commitment.
+    assert pool.circuit(shielded.VERSION) is not None
+    assert [c.version for c in pool.circuits()] == [shielded.VERSION, shielded.VERSION + 1]
+
+
+def test_proof_version_is_bound(data):
+    case = data["values"][0]
+    commitment, proof, _ = shielded.commit_value(case["amount"], Stream(case["rng"]))
+    shielded.verify_value_at(commitment, proof, shielded.VERSION)
+    with pytest.raises(shielded.ShieldedError):
+        shielded.verify_value_at(commitment, proof, shielded.VERSION + 1)
+    # Rewriting the claimed version is not enough: the challenge binds it.
+    rewritten = rewrite_version(proof, shielded.VERSION + 1)
+    with pytest.raises(shielded.ShieldedError):
+        shielded.verify_value_at(commitment, rewritten, shielded.VERSION + 1)
+
+    spend = shielded.SpendKey(bytes.fromhex(data["owner_seed"]))
+    cm = bytes.fromhex(data["nullifiers"][0]["commitment"])
+    nf = spend.nullifier(cm)
+    spend_proof = spend.sign_spend(cm, Stream("arne-shielded-version"))
+    shielded.verify_nullifier_proof_at(spend.owner(), cm, nf, spend_proof, shielded.VERSION)
+    with pytest.raises(shielded.ShieldedError):
+        shielded.verify_nullifier_proof_at(
+            spend.owner(), cm, nf, spend_proof, shielded.VERSION + 1
+        )
+    rewritten_nf = rewrite_version(spend_proof, shielded.VERSION + 1)
+    with pytest.raises(shielded.Forged):
+        shielded.verify_nullifier_proof_at(
+            spend.owner(), cm, nf, rewritten_nf, shielded.VERSION + 1
+        )
+
+
+def test_pool_rejects_uncommitted_circuit(data):
+    pool = shielded.Pool()
+    for circuit in shielded.genesis_circuits():
+        pool.install_circuit(circuit)
+    out = output_of(data["outputs"][0])
+    out["proof"] = rewrite_version(out["proof"], shielded.VERSION + 1)
+    with pytest.raises(shielded.ShieldedError, match="not committed"):
+        pool.insert(data["pool"]["inserts"][0]["asset"], out)

@@ -66,6 +66,9 @@ The shielded pool is mirrored in `python/arne/shielded.py`. Both sides replay
 `spec/vectors/shielded.json`, including byte-identical range proofs and spend
 proofs generated from the same randomness stream, note commitments, binding
 differences, nullifiers, sealed envelopes, balance cases, and pool spend cases.
+Circuit commitments are mirrored too: the descriptor, digest, genesis set,
+install, lookup, and at-height rule are the same, and both pools refuse a proof
+whose circuit version is not committed.
 
 Python requires 3.14. Release wheels and sdists are built with
 `SOURCE_DATE_EPOCH=0`, and a release tag must equal the `pyproject.toml`

@@ -3,6 +3,7 @@ package shielded
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"io"
 
@@ -40,7 +41,7 @@ func NullifierProof(nk *bls12381.Scalar, cm Point, rnd io.Reader) ([]byte, error
 	g := bls12381.G1Generator()
 	pk := mulPoint(nk, g)
 	nf := mulPoint(nk, base)
-	e := dleqChallenge(pk, cm, pointOf(nf), mulPoint(k, g), mulPoint(k, base))
+	e := dleqChallenge(Version, pk, cm, pointOf(nf), mulPoint(k, g), mulPoint(k, base))
 	s := addScalars(k, mulScalars(e, nk))
 	return protocol.Encode(map[string]any{
 		"v": uint64(Version), "e": scalarBytes(e), "s": scalarBytes(s),
@@ -48,13 +49,23 @@ func NullifierProof(nk *bls12381.Scalar, cm Point, rnd io.Reader) ([]byte, error
 }
 
 // VerifyNullifierProof checks a spend authorization against the stored owner
-// key and the commitment.
+// key and the commitment, using the circuit version the proof claims.
 func VerifyNullifierProof(pk, cm, nf Point, proof []byte) error {
+	version, err := proofVersion(proof)
+	if err != nil {
+		return err
+	}
+	return VerifyNullifierProofAt(pk, cm, nf, proof, version)
+}
+
+// VerifyNullifierProofAt checks a spend authorization against an explicit
+// circuit version. A proof made for another version fails.
+func VerifyNullifierProofAt(pk, cm, nf Point, proof []byte, version uint64) error {
 	m, err := protocol.DecodeMap(proof)
 	if err != nil || len(m) != 3 {
 		return fmt.Errorf("%w: nullifier proof", ErrProof)
 	}
-	if v, _ := m["v"].(uint64); v != Version {
+	if v, _ := m["v"].(uint64); v != version {
 		return fmt.Errorf("%w: nullifier proof version", ErrProof)
 	}
 	eRaw, ok := m["e"].([]byte)
@@ -85,15 +96,31 @@ func VerifyNullifierProof(pk, cm, nf Point, proof []byte) error {
 	base := nullifierBase(cm)
 	r1 := subPoints(mulPoint(s, g), mulPoint(e, pkPoint))
 	r2 := subPoints(mulPoint(s, base), mulPoint(e, nfPoint))
-	if !bytes.Equal(scalarBytes(dleqChallenge(pkPoint, cm, nf, r1, r2)), scalarBytes(e)) {
+	if !bytes.Equal(scalarBytes(dleqChallenge(version, pkPoint, cm, nf, r1, r2)), scalarBytes(e)) {
 		return ErrForged
 	}
 	return nil
 }
 
-func dleqChallenge(pk *bls12381.G1, cm, nf Point, r1, r2 *bls12381.G1) *bls12381.Scalar {
+// proofVersion reads the circuit version a proof claims.
+func proofVersion(proof []byte) (uint64, error) {
+	m, err := protocol.DecodeMap(proof)
+	if err != nil {
+		return 0, fmt.Errorf("%w: proof", ErrProof)
+	}
+	v, _ := m["v"].(uint64)
+	if v == 0 {
+		return 0, fmt.Errorf("%w: proof version", ErrProof)
+	}
+	return v, nil
+}
+
+func dleqChallenge(version uint64, pk *bls12381.G1, cm, nf Point, r1, r2 *bls12381.G1) *bls12381.Scalar {
+	var ver [8]byte
+	binary.BigEndian.PutUint64(ver[:], version)
 	h := sha256.New()
 	h.Write([]byte(dleqDomain))
+	h.Write(ver[:])
 	h.Write(pointBytes(pk))
 	h.Write(cm[:])
 	h.Write(nf[:])

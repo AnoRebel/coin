@@ -138,6 +138,8 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.GET("/v1/shielded/reserves", s.shieldedReserves)
 	e.GET("/v1/shielded/notes", s.shieldedNotes)
 	e.GET("/v1/shielded/notes/:commitment", s.shieldedNote)
+	e.GET("/v1/shielded/circuits", s.shieldedCircuits)
+	e.GET("/v1/shielded/circuits/:version", s.shieldedCircuit)
 	e.GET("/v1/escrows/:id", s.getEscrow, s.workspaceAction(workspace.ActionPaymentRead))
 	e.GET("/v1/intents/:id", s.getIntent, s.workspaceAction(workspace.ActionPaymentRead))
 	e.GET("/v1/transfers/:hash", s.getTransfer, s.workspaceAction(workspace.ActionPaymentRead))
@@ -867,6 +869,37 @@ func (s *Server) shieldedNotes(c *echo.Context) error {
 	}
 	notes, cursor := s.node.State().ShieldedNotes(owner, after, limit)
 	return c.JSON(http.StatusOK, map[string]any{"notes": notes, "next_cursor": cursor})
+}
+
+func (s *Server) shieldedCircuits(c *echo.Context) error {
+	if err := checkQuery(c, "height"); err != nil {
+		return err
+	}
+	pool := s.node.State().ShieldedPool()
+	if raw := c.QueryParam("height"); raw != "" {
+		height, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || height < 0 {
+			return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "height must be a non-negative integer")
+		}
+		circuit, ok := pool.CircuitAt(height)
+		if !ok {
+			return apiErr(http.StatusNotFound, "UNKNOWN_CIRCUIT", "no circuit active at that height")
+		}
+		return c.JSON(http.StatusOK, map[string]any{"circuit": circuit})
+	}
+	return c.JSON(http.StatusOK, map[string]any{"circuits": pool.Circuits()})
+}
+
+func (s *Server) shieldedCircuit(c *echo.Context) error {
+	version, err := strconv.ParseUint(c.Param("version"), 10, 64)
+	if err != nil || version == 0 {
+		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "version must be a positive integer")
+	}
+	circuit, ok := s.node.State().ShieldedPool().Circuit(version)
+	if !ok {
+		return apiErr(http.StatusNotFound, "UNKNOWN_CIRCUIT", "circuit not found")
+	}
+	return c.JSON(http.StatusOK, map[string]any{"circuit": circuit})
 }
 
 func (s *Server) shieldedNote(c *echo.Context) error {

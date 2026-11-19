@@ -1153,6 +1153,55 @@ commitment. `GET /v1/shielded/reserves` lists the reserves and
 `GET /v1/shielded/notes/{commitment}` returns one stored record with its spend
 status.
 
+### Circuit versions
+
+The proof system has a transparent setup, so there is no proving key to
+distribute. What the chain commits to instead is a circuit descriptor:
+
+```go
+type Circuit struct {
+    Version      uint64
+    Digest       string // SHA-256 of the circuit definition, hex
+    ActivatedAt  int64
+    DeprecatedAt int64  // 0 while current
+}
+```
+
+`CircuitDigest(version)` hashes the curve, range width, destination tag,
+generator labels, scalar and nullifier domains, and the proof kinds, each
+prefixed with a zero byte. Any change to those inputs changes the digest, so a
+proof made for one definition cannot be passed off as another. Descriptors live
+at `shielded/circuit/<version>` in the same journaled store as notes, so a
+failed transaction rolls a commitment back with everything else.
+
+`GenesisCircuits()` commits version 2 at height 0; `NewState` installs it and
+`StateFromSnapshot` re-installs any missing genesis circuit after loading the
+tree, so a snapshot taken before a circuit still restores to a state that can
+verify proofs. `CircuitAt(height)` returns the highest version active at that
+height, which is the version a new proof should target. Deprecation sets
+`DeprecatedAt`; it never deletes the descriptor, because historical proofs must
+keep verifying.
+
+Range and nullifier challenges include the circuit version:
+
+```
+e = SHA-256(range domain || version || cv || index || C || A0 || A1)
+e = SHA-256(nullifier domain || version || pk || cm || nf || R1 || R2)
+```
+
+`VerifyValueAt` and `VerifyNullifierProofAt` take the version explicitly, while
+`VerifyValue` and `VerifyNullifierProof` use the version the proof claims.
+`Pool.Insert` and `Pool.Spend` read that claim and reject a proof whose version
+has no committed circuit (`ErrProof`), so a prover cannot skip version
+agreement by inventing a number.
+
+`GET /v1/shielded/circuits` lists every commitment,
+`GET /v1/shielded/circuits/{version}` returns one, and
+`GET /v1/shielded/circuits?height=N` returns the one active at a height. The
+Python mirror in `python/arne/shielded.py` exposes the same `Circuit`,
+`circuit_digest`, `genesis_circuits`, `install_circuit`, `circuit`,
+`circuits`, and `circuit_at`, and its `Pool` enforces the same commitment rule.
+
 Keys:
 
 | Key | Can do | Cannot do |

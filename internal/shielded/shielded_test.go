@@ -9,6 +9,7 @@ import (
 	"math"
 	"testing"
 
+	"github.com/anorebel/coin/internal/protocol"
 	"github.com/anorebel/coin/internal/smt"
 )
 
@@ -242,10 +243,20 @@ func TestBalanceCheck(t *testing.T) {
 	}
 }
 
+func newTestPool() *Pool {
+	p := NewPool(smt.New())
+	for _, c := range GenesisCircuits() {
+		if err := p.InstallCircuit(c); err != nil {
+			panic(err)
+		}
+	}
+	return p
+}
+
 func TestPoolInsertAndSpend(t *testing.T) {
 	spend := spendKey(t, 8)
 	other := spendKey(t, 9)
-	pool := NewPool(smt.New())
+	pool := newTestPool()
 	note := Note{Asset: "arce:devnet", Amount: 9, Owner: spend.Owner(), Rcm: [32]byte{4}}
 	out, err := BuildOutput(note, spend.IncomingKey().Public(), nil, stream("out"))
 	if err != nil {
@@ -308,9 +319,76 @@ func TestPoolInsertAndSpend(t *testing.T) {
 // TestPoolRejectsUnboundOutput checks that an output whose value commitment
 // hides a different amount than its note commitment is refused at insert, so a
 // forged note never reaches the tree.
+func TestProofVersionIsBound(t *testing.T) {
+	note := Note{Asset: "arce:devnet", Amount: 42, Owner: spendKey(t, 21).Owner(), Rcm: [32]byte{5}}
+	value, err := note.ValueCommitment(stream("version"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyValueAt(value, Version); err != nil {
+		t.Fatalf("current version: %v", err)
+	}
+	if err := VerifyValueAt(value, Version+1); !errors.Is(err, ErrRange) {
+		t.Fatalf("mismatched version: %v", err)
+	}
+	// Rewriting the claimed version is not enough: the challenge binds it.
+	rewritten := rewriteVersion(t, value.Proof, Version+1)
+	if err := VerifyValueAt(Value{Commitment: value.Commitment, Proof: rewritten}, Version+1); err == nil {
+		t.Fatal("rewritten range proof verified under another version")
+	}
+
+	spend := spendKey(t, 22)
+	cm, err := Note{Asset: note.Asset, Amount: note.Amount, Owner: spend.Owner(), Rcm: note.Rcm}.Commitment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	nf := spend.Nullifier(cm)
+	proof, err := spend.SignSpend(cm, stream("nullifier-version"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyNullifierProofAt(spend.Owner(), cm, nf, proof, Version); err != nil {
+		t.Fatalf("current version: %v", err)
+	}
+	if err := VerifyNullifierProofAt(spend.Owner(), cm, nf, proof, Version+1); !errors.Is(err, ErrProof) {
+		t.Fatalf("mismatched version: %v", err)
+	}
+	rewrittenNF := rewriteVersion(t, proof, Version+1)
+	if err := VerifyNullifierProofAt(spend.Owner(), cm, nf, rewrittenNF, Version+1); !errors.Is(err, ErrForged) {
+		t.Fatalf("rewritten nullifier proof: %v", err)
+	}
+}
+
+func rewriteVersion(t *testing.T, proof []byte, version uint64) []byte {
+	t.Helper()
+	m, err := protocol.DecodeMap(proof)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m["v"] = version
+	out, err := protocol.Encode(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestPoolRejectsUncommittedCircuit(t *testing.T) {
+	pool := newTestPool()
+	note := Note{Asset: "arce:devnet", Amount: 7, Owner: spendKey(t, 23).Owner(), Rcm: [32]byte{6}}
+	out, err := BuildOutput(note, spendKey(t, 23).IncomingKey().Public(), nil, stream("uncommitted"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Proof = rewriteVersion(t, out.Proof, Version+1)
+	if err := pool.Insert(note.Asset, out); !errors.Is(err, ErrProof) {
+		t.Fatalf("uncommitted circuit: %v", err)
+	}
+}
+
 func TestPoolRejectsUnboundOutput(t *testing.T) {
 	spend := spendKey(t, 11)
-	pool := NewPool(smt.New())
+	pool := newTestPool()
 	note := Note{Asset: "arce:devnet", Amount: 500, Owner: spend.Owner(), Rcm: [32]byte{2}}
 	out, err := BuildOutput(note, spend.IncomingKey().Public(), nil, stream("unbound"))
 	if err != nil {

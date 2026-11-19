@@ -977,6 +977,12 @@ Shielded notes can carry an auditor ciphertext, and the same grants open it.
 and amount to a granted subject holding the auditor key. The auditor key cannot
 decrypt the note plaintext, detect notes, or move funds.
 
+Proof circuits are committed on chain as versioned descriptors. A proof names
+the circuit version it was made for; the node refuses one it has not committed
+and keeps deprecated versions retrievable, so restored state can still verify
+historical proofs. `GET /v1/shielded/circuits` shows what is committed and
+`?height=N` shows the version a new proof should target.
+
 `shortcut:` the node does not call this layer yet. `arned` does not register note
 envelopes with a disclosure manager and exposes no disclosure API or CLI, so a
 holder must share note plaintext deliberately until that wiring lands.

@@ -134,7 +134,7 @@ func commitValue(amount uint64, blind *bls12381.Scalar, rnd io.Reader) (Value, e
 	}
 
 	for i := 0; i < bits; i++ {
-		e := rangeChallenge(cv, i, cs[i], a0s[i], a1s[i])
+		e := rangeChallenge(Version, cv, i, cs[i], a0s[i], a1s[i])
 		bit := (amount >> uint(i)) & 1
 		if bit == 0 {
 			e0 := subScalars(e, e1s[i])
@@ -162,9 +162,20 @@ func commitValue(amount uint64, blind *bls12381.Scalar, rnd io.Reader) (Value, e
 	return Value{Commitment: pointBytes(cv), Proof: proof, Blinding: scalarBytes(blind)}, nil
 }
 
-// VerifyValue checks every branch proof and that the commitment equals the sum
-// of the bit commitments.
+// VerifyValue checks a proof against the circuit version it claims. Callers
+// that accept proofs from the wire should use VerifyValueAt after checking that
+// version is committed.
 func VerifyValue(v Value) error {
+	version, err := proofVersion(v.Proof)
+	if err != nil {
+		return err
+	}
+	return VerifyValueAt(v, version)
+}
+
+// VerifyValueAt checks every branch proof against an explicit circuit version.
+// A proof made for another version fails, even if its shape is identical.
+func VerifyValueAt(v Value, version uint64) error {
 	m, err := protocol.DecodeMap(v.Proof)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrRange, err)
@@ -172,8 +183,8 @@ func VerifyValue(v Value) error {
 	if len(m) != 7 {
 		return fmt.Errorf("%w: unknown field", ErrRange)
 	}
-	version, _ := m["v"].(uint64)
-	if version != Version {
+	claimed, _ := m["v"].(uint64)
+	if claimed != version {
 		return fmt.Errorf("%w: version", ErrRange)
 	}
 	bits64, _ := m["bits"].(uint64)
@@ -214,7 +225,7 @@ func VerifyValue(v Value) error {
 		p1 := subPoints(c, bitGenerators[i])
 		a1 := subPoints(mulPoint(s1s[i], hGenerator),
 			mulPoint(e1s[i], p1))
-		e := rangeChallenge(cv, i, c, a0, a1)
+		e := rangeChallenge(version, cv, i, c, a0, a1)
 		if !bytes.Equal(scalarBytes(addScalars(e0s[i], e1s[i])), scalarBytes(e)) {
 			return fmt.Errorf("%w: challenge mismatch", ErrRange)
 		}
@@ -226,11 +237,14 @@ func VerifyValue(v Value) error {
 	return nil
 }
 
-func rangeChallenge(cv *bls12381.G1, index int, c, a0, a1 *bls12381.G1) *bls12381.Scalar {
+func rangeChallenge(version uint64, cv *bls12381.G1, index int, c, a0, a1 *bls12381.G1) *bls12381.Scalar {
 	var idx [8]byte
 	binary.BigEndian.PutUint64(idx[:], uint64(index))
+	var ver [8]byte
+	binary.BigEndian.PutUint64(ver[:], version)
 	h := sha256.New()
 	h.Write([]byte(rangeDomain))
+	h.Write(ver[:])
 	h.Write(pointBytes(cv))
 	h.Write(idx[:])
 	h.Write(pointBytes(c))

@@ -9,6 +9,7 @@ import (
 
 	"github.com/anorebel/coin/internal/governance"
 	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/shielded"
 	"github.com/anorebel/coin/internal/smt"
 )
 
@@ -46,6 +47,11 @@ func NewState(network, chain string, params Params) (*State, error) {
 	if err := s.persistParams(); err != nil {
 		return nil, err
 	}
+	for _, c := range shielded.GenesisCircuits() {
+		if err := s.ShieldedPool().InstallCircuit(c); err != nil {
+			return nil, err
+		}
+	}
 	gov, err := governance.New(network, governance.DefaultParams())
 	if err != nil {
 		return nil, err
@@ -63,6 +69,11 @@ func StateFromSnapshot(network, chain string, params Params, values map[string][
 		return nil, err
 	}
 	s.tree.Load(values)
+	for _, c := range shielded.GenesisCircuits() {
+		if err := s.ShieldedPool().InstallCircuit(c); err != nil {
+			return nil, fmt.Errorf("restore circuits: %w", err)
+		}
+	}
 	if b, ok := s.get(kParams); ok {
 		m, err := protocol.DecodeMap(b)
 		if err != nil {

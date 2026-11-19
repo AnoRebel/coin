@@ -257,6 +257,7 @@ class State:
         self._depth = 0
         self._persist_params()
         self._put_governance(gov.new(network, gov.default_params()))
+        self._install_genesis_circuits()
 
     @classmethod
     def from_snapshot(
@@ -264,8 +265,16 @@ class State:
     ) -> State:
         state = cls(network, chain, params)
         state.tree.load(values)
+        # A snapshot predating a circuit still gets it; an up-to-date one is
+        # unchanged because installation is idempotent.
+        state._install_genesis_circuits()
         state._reload_params()
         return state
+
+    def _install_genesis_circuits(self) -> None:
+        pool = shielded.Pool(_PoolStore(self))
+        for circuit in shielded.genesis_circuits():
+            pool.install_circuit(circuit)
 
     # --- journal ---
 
@@ -1613,6 +1622,9 @@ class _PoolStore:
 
     def set(self, key: str, value: bytes) -> None:
         self.state._set(key, value)
+
+    def keys(self) -> list[str]:
+        return self.state.tree.keys()
 
 
 def _gov_error(exc: gov.GovernanceError) -> LedgerError:

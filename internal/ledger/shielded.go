@@ -18,6 +18,7 @@ type poolStore struct{ s *State }
 
 func (p poolStore) Get(key string) ([]byte, bool) { return p.s.get(key) }
 func (p poolStore) Set(key string, value []byte)  { p.s.set(key, value) }
+func (p poolStore) Keys() []string                { return p.s.tree.Keys() }
 
 // ShieldedPool returns the pool view backed by this state.
 func (s *State) ShieldedPool() *shielded.Pool { return shielded.NewPool(poolStore{s}) }

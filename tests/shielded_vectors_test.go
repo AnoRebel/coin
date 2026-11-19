@@ -299,6 +299,11 @@ func TestShieldedVector(t *testing.T) {
 	}
 
 	pool := shielded.NewPool(smt.New())
+	for _, c := range shielded.GenesisCircuits() {
+		if err := pool.InstallCircuit(c); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for _, item := range f.Pool.Inserts {
 		if err := pool.Insert(item.Asset, outputs[item.Index]); err != nil {
 			t.Fatal(err)

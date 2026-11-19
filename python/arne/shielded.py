@@ -44,7 +44,12 @@ NOTE_PREFIX = "shielded/note/"
 OWNER_PREFIX = "shielded/owner/"
 SPENT_PREFIX = "shielded/spent/"
 NULLIFIER_PREFIX = "shielded/nullifier/"
+CIRCUIT_PREFIX = "shielded/circuit/"
 MAX_ENVELOPE = 512
+
+H_LABEL = b"arne-pedersen-h-v1"
+ASSET_LABEL = b"arne-pedersen-asset-v1"
+OWNER_LABEL = b"arne-pedersen-owner-v1"
 
 
 class ShieldedError(ValueError):
@@ -212,10 +217,11 @@ def verify_balance(
         raise ShieldedError("transaction does not conserve value")
 
 
-def _challenge(cv, index: int, c, a0, a1) -> int:
+def _challenge(version: int, cv, index: int, c, a0, a1) -> int:
     return _scalar(
         _sha(
             RANGE_DOMAIN,
+            version.to_bytes(8, "big"),
             _point_bytes(cv),
             index.to_bytes(8, "big"),
             _point_bytes(c),
@@ -278,7 +284,7 @@ def commit_value(amount: int, rnd=None, blind: int | None = None) -> tuple[bytes
         cv = add(cv, c)
 
     for i in range(bits):
-        e = _challenge(cv, i, cs[i], a0s[i], a1s[i])
+        e = _challenge(VERSION, cv, i, cs[i], a0s[i], a1s[i])
         if (amount >> i) & 1 == 0:
             e0s[i] = (e - e1s[i]) % curve_order
             s0s[i] = (nonces[i] + e0s[i] * rs[i]) % curve_order
@@ -301,14 +307,31 @@ def commit_value(amount: int, rnd=None, blind: int | None = None) -> tuple[bytes
 
 
 def verify_value(commitment: bytes, proof: bytes) -> None:
-    """Raise ShieldedError unless the range proof and commitment agree."""
+    """Raise ShieldedError unless the range proof and commitment agree.
+
+    The proof is checked against the circuit version it claims. Callers that
+    accept proofs from the wire should check that version is committed first
+    and then call verify_value_at.
+    """
+    try:
+        m = cbor.decode_map(proof)
+    except cbor.CBORError as exc:
+        raise ShieldedError(f"range proof: {exc}") from exc
+    version = m.get("v")
+    if not isinstance(version, int) or version == 0:
+        raise ShieldedError("range proof version")
+    verify_value_at(commitment, proof, version)
+
+
+def verify_value_at(commitment: bytes, proof: bytes, version: int) -> None:
+    """Verify a range proof against an explicit circuit version."""
     try:
         m = cbor.decode_map(proof)
     except cbor.CBORError as exc:
         raise ShieldedError(f"range proof: {exc}") from exc
     if set(m) != {"v", "bits", "cs", "e0", "e1", "s0", "s1"}:
         raise ShieldedError("range proof fields")
-    if m["v"] != VERSION:
+    if m["v"] != version:
         raise ShieldedError("range proof version")
     bits = m["bits"]
     if not isinstance(bits, int) or not 0 < bits <= RANGE_BITS:
@@ -334,7 +357,7 @@ def verify_value(commitment: bytes, proof: bytes) -> None:
             multiply(H_GENERATOR, s1s[i]),
             multiply(_sub(c, BIT_GENERATORS[i]), e1s[i]),
         )
-        if (e0s[i] + e1s[i]) % curve_order != _challenge(cv, i, c, a0, a1):
+        if (e0s[i] + e1s[i]) % curve_order != _challenge(version, cv, i, c, a0, a1):
             raise ShieldedError("range proof challenge")
         total = add(total, c)
     if _point_bytes(total) != _point_bytes(cv):
@@ -359,8 +382,18 @@ def derive_nullifier(nullifier_key: int, commitment: bytes) -> bytes:
     return _point_bytes(multiply(base, nullifier_key % curve_order))
 
 
-def _dleq_challenge(pk: bytes, cm: bytes, nf: bytes, r1, r2) -> int:
-    return _scalar(_sha(DLEQ_DOMAIN, pk, cm, nf, _point_bytes(r1), _point_bytes(r2)))
+def _dleq_challenge(version: int, pk: bytes, cm: bytes, nf: bytes, r1, r2) -> int:
+    return _scalar(
+        _sha(
+            DLEQ_DOMAIN,
+            version.to_bytes(8, "big"),
+            pk,
+            cm,
+            nf,
+            _point_bytes(r1),
+            _point_bytes(r2),
+        )
+    )
 
 
 def nullifier_proof(nullifier_key: int, commitment: bytes, rnd=None) -> bytes:
@@ -371,17 +404,31 @@ def nullifier_proof(nullifier_key: int, commitment: bytes, rnd=None) -> bytes:
     base = hash_to_G1(nullifier_base(commitment), DST, hashlib.sha256)
     pk = _point_bytes(multiply(G1, nk))
     nf = _point_bytes(multiply(base, nk))
-    e = _dleq_challenge(pk, commitment, nf, multiply(G1, k), multiply(base, k))
+    e = _dleq_challenge(VERSION, pk, commitment, nf, multiply(G1, k), multiply(base, k))
     s = (k + e * nk) % curve_order
     return cbor.encode({"v": VERSION, "e": _scalar_bytes(e), "s": _scalar_bytes(s)})
 
 
 def verify_nullifier_proof(pk: bytes, commitment: bytes, nf: bytes, proof: bytes) -> None:
+    """Check a spend authorization against the version the proof claims."""
     try:
         m = cbor.decode_map(proof)
     except cbor.CBORError as exc:
         raise ShieldedError(f"nullifier proof: {exc}") from exc
-    if set(m) != {"v", "e", "s"} or m["v"] != VERSION:
+    version = m.get("v")
+    if not isinstance(version, int) or version == 0:
+        raise ShieldedError("nullifier proof version")
+    verify_nullifier_proof_at(pk, commitment, nf, proof, version)
+
+
+def verify_nullifier_proof_at(
+    pk: bytes, commitment: bytes, nf: bytes, proof: bytes, version: int
+) -> None:
+    try:
+        m = cbor.decode_map(proof)
+    except cbor.CBORError as exc:
+        raise ShieldedError(f"nullifier proof: {exc}") from exc
+    if set(m) != {"v", "e", "s"} or m["v"] != version:
         raise ShieldedError("nullifier proof fields")
     e = _scalar(bytes(m["e"]))
     s = _scalar(bytes(m["s"]))
@@ -390,7 +437,7 @@ def verify_nullifier_proof(pk: bytes, commitment: bytes, nf: bytes, proof: bytes
     base = hash_to_G1(nullifier_base(commitment), DST, hashlib.sha256)
     r1 = _sub(multiply(G1, s), multiply(pk_point, e))
     r2 = _sub(multiply(base, s), multiply(nf_point, e))
-    if _dleq_challenge(pk, commitment, nf, r1, r2) != e:
+    if _dleq_challenge(version, pk, commitment, nf, r1, r2) != e:
         raise Forged("spend authorization failed")
 
 
@@ -518,11 +565,162 @@ def _decode_note(plaintext: bytes) -> Note:
     return Note(m["asset"], m["amount"], b"", rcm)
 
 
+@dataclass(frozen=True)
+class Circuit:
+    """On-chain commitment to one proof-system version.
+
+    The proof system has a transparent setup, so the digest commits to the
+    circuit definition (curve, width, domains, generators) instead of a
+    proving key.
+    """
+
+    version: int
+    digest: str
+    activated_at: int
+    deprecated_at: int = 0
+
+
+def circuit_digest(version: int) -> bytes:
+    h = hashlib.sha256()
+    for part in (
+        b"arne-circuit-v1",
+        b"bls12-381-g1",
+        str(version).encode(),
+        str(RANGE_BITS).encode(),
+        DST,
+        H_LABEL,
+        ASSET_LABEL,
+        OWNER_LABEL,
+        ASSET_SCALAR_DOMAIN,
+        OWNER_SCALAR_DOMAIN,
+        CV_BLIND_DOMAIN,
+        NULLIFIER_DOMAIN,
+        RANGE_DOMAIN,
+        DLEQ_DOMAIN,
+        b"note",
+        b"range",
+        b"nullifier",
+        b"balance",
+        b"envelope",
+    ):
+        h.update(b"\x00")
+        h.update(part)
+    return h.digest()
+
+
+def genesis_circuits() -> list[Circuit]:
+    """Circuits a new chain commits to. Version 2 is the first shipped one."""
+    return [Circuit(VERSION, circuit_digest(VERSION).hex(), 0)]
+
+
+def _validate_circuit(c: Circuit) -> None:
+    if c.version == 0:
+        raise ShieldedError("circuit version")
+    if c.digest != circuit_digest(c.version).hex():
+        raise ShieldedError("circuit digest")
+    if c.activated_at < 0:
+        raise ShieldedError("circuit activation")
+    if c.deprecated_at != 0 and c.deprecated_at < c.activated_at:
+        raise ShieldedError("circuit deprecation")
+
+
+def _decode_circuit(raw: bytes) -> Circuit | None:
+    try:
+        m = cbor.decode_map(raw)
+    except cbor.CBORError:
+        return None
+    if set(m) != {"version", "digest", "activated_at", "deprecated_at"}:
+        return None
+    version, digest = m["version"], m["digest"]
+    activated, deprecated = m["activated_at"], m["deprecated_at"]
+    if not isinstance(version, int) or not isinstance(digest, str):
+        return None
+    if not isinstance(activated, int) or not isinstance(deprecated, int):
+        return None
+    c = Circuit(version, digest, activated, deprecated)
+    try:
+        _validate_circuit(c)
+    except ShieldedError:
+        return None
+    return c
+
+
 class Pool:
     """Unspent notes and spent nullifiers over a pluggable key/value store."""
 
     def __init__(self, store=None) -> None:
         self.store = store if store is not None else smt.Tree()
+
+    # --- circuit commitments ---
+
+    def install_circuit(self, c: Circuit) -> None:
+        """Commit a circuit descriptor; idempotent for an identical one."""
+        _validate_circuit(c)
+        key = CIRCUIT_PREFIX + str(c.version)
+        raw = self.store.get(key)
+        if raw is not None:
+            if _decode_circuit(raw) == c:
+                return
+            raise ShieldedError(f"circuit {c.version} already committed")
+        self.store.set(
+            key,
+            cbor.encode(
+                {
+                    "version": c.version,
+                    "digest": c.digest,
+                    "activated_at": c.activated_at,
+                    "deprecated_at": c.deprecated_at,
+                }
+            ),
+        )
+
+    def circuit(self, version: int) -> Circuit | None:
+        raw = self.store.get(CIRCUIT_PREFIX + str(version))
+        if raw is None:
+            return None
+        return _decode_circuit(raw)
+
+    def circuits(self) -> list[Circuit]:
+        out = []
+        for key in self.store.keys():
+            if not key.startswith(CIRCUIT_PREFIX):
+                continue
+            raw = self.store.get(key)
+            if raw is None:
+                continue
+            c = _decode_circuit(raw)
+            if c is not None:
+                out.append(c)
+        return sorted(out, key=lambda c: c.version)
+
+    def circuit_at(self, height: int) -> Circuit | None:
+        """Highest circuit active at a height.
+
+        Deprecated circuits still verify their historical proofs; this is only
+        the version a new proof should target.
+        """
+        best = None
+        for c in self.circuits():
+            if c.activated_at > height:
+                continue
+            if c.deprecated_at != 0 and height >= c.deprecated_at:
+                continue
+            if best is None or c.version > best.version:
+                best = c
+        return best
+
+    def _circuit_version(self, proof: bytes) -> int:
+        """Read the version a proof claims and refuse an uncommitted one."""
+        try:
+            m = cbor.decode_map(proof)
+        except cbor.CBORError as exc:
+            raise ShieldedError(f"proof: {exc}") from exc
+        version = m.get("v")
+        if not isinstance(version, int) or version == 0:
+            raise ShieldedError("proof version")
+        if self.circuit(version) is None:
+            raise ShieldedError(f"circuit {version} is not committed")
+        return version
 
     def insert(self, asset: str, output: dict) -> bytes:
         if not asset:
@@ -539,15 +737,17 @@ class Pool:
         key = NOTE_PREFIX + cm.hex()
         if self.store.get(key) is not None:
             raise ShieldedError("duplicate commitment")
-        verify_value(bytes(output["cv"]), bytes(output["proof"]))
-        verify_binding(cm, bytes(output["cv"]), asset, owner, bytes(output["d"]))
+        cv = bytes(output["cv"])
+        verify_binding(cm, cv, asset, owner, bytes(output["d"]))
+        version = self._circuit_version(bytes(output["proof"]))
+        verify_value_at(cv, bytes(output["proof"]), version)
         self.store.set(
             key,
             cbor.encode(
                 {
                     "asset": asset,
                     "owner": owner,
-                    "cv": bytes(output["cv"]),
+                    "cv": cv,
                     "d": bytes(output["d"]),
                     "enc": enc,
                 }
@@ -582,7 +782,8 @@ class Pool:
         if nullifier == b"\x00" * 48:
             raise Forged("empty nullifier")
         verify_binding(commitment, record["cv"], record["asset"], record["owner"], record["d"])
-        verify_nullifier_proof(record["owner"], commitment, nullifier, proof)
+        version = self._circuit_version(proof)
+        verify_nullifier_proof_at(record["owner"], commitment, nullifier, proof, version)
         key = NULLIFIER_PREFIX + nullifier.hex()
         if self.store.get(key) is not None:
             raise DoubleUse("nullifier already spent")
