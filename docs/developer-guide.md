@@ -1202,6 +1202,60 @@ Python mirror in `python/arne/shielded.py` exposes the same `Circuit`,
 `circuit_digest`, `genesis_circuits`, `install_circuit`, `circuit`,
 `circuits`, and `circuit_at`, and its `Pool` enforces the same commitment rule.
 
+### Confidential policy predicates
+
+A network can attach a versioned policy to its shielded pool without exposing
+amounts. The engine is the same one used elsewhere
+(`internal/compliance/policy`): rules match on asset, jurisdiction, transfer
+type, and amount, activate at a height, and produce an allow, deny, or hold
+decision. The policy document is committed by governance as the
+`set_shielded_policy` action under a `compliance_policy` proposal and stored
+byte-for-byte at `shielded/compliance/policy`, so every node hashes the same
+state.
+
+Requirements name an issuer key the ledger can check:
+
+```
+attestation:<64 lowercase hex characters of an Ed25519 public key>
+```
+
+Any other requirement is refused at commit time, because the ledger could not
+verify it. An issuer signs
+
+```
+SHA-256(CBOR{
+  domain: "arne-shielded-attestation-v1",
+  network, asset, requirement, policy_version, signer,
+})
+```
+
+Binding network, asset, requirement, policy version, and signer means an
+attestation cannot be replayed on another network, asset, policy, or account. A
+transaction carries its signatures in an optional `compliance` array:
+
+```json
+"compliance": [
+  {"requirement": "attestation:…", "signature": "<64-byte Ed25519 signature, hex on the wire>"}
+]
+```
+
+The ledger evaluates the policy active at the block height. No policy, or none
+active yet, allows the transfer. A `deny` rule fails with `POLICY_DENIED` and a
+`hold` rule with `POLICY_HOLD`, before any balance moves. An allow rule whose
+requirements are not satisfied fails with `COMPLIANCE_REQUIRED` when a signature
+is absent and `INVALID_ATTESTATION` when it is present but wrong.
+
+`shield` and `unshield` are evaluated with their public amount and transfer type.
+`shielded_transfer` is evaluated with amount 0 because the amount is
+confidential, so amount-based rules only bind the public legs. Optional
+`originator_jurisdiction` and `beneficiary_jurisdiction` payload fields feed
+jurisdiction matching. `GET /v1/shielded/policy` returns the committed document
+and the version in force at the current height.
+
+These predicates are signed attestations, not zero-knowledge membership proofs:
+an issuer learns which account it is attesting for. Treat that as the current
+boundary and keep the issuer off the critical path where you can.
+
 Keys:
 
 | Key | Can do | Cannot do |

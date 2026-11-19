@@ -68,7 +68,11 @@ proofs generated from the same randomness stream, note commitments, binding
 differences, nullifiers, sealed envelopes, balance cases, and pool spend cases.
 Circuit commitments are mirrored too: the descriptor, digest, genesis set,
 install, lookup, and at-height rule are the same, and both pools refuse a proof
-whose circuit version is not committed.
+whose circuit version is not committed. Shielded policy predicates are mirrored
+as well: both sides store the governance document byte-for-byte, verify
+`attestation:` requirements over the same CBOR message, and return the same
+`POLICY_DENIED`, `POLICY_HOLD`, `COMPLIANCE_REQUIRED`, and `INVALID_ATTESTATION`
+codes.
 
 Python requires 3.14. Release wheels and sdists are built with
 `SOURCE_DATE_EPOCH=0`, and a release tag must equal the `pyproject.toml`

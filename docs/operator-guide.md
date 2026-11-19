@@ -983,6 +983,16 @@ and keeps deprecated versions retrievable, so restored state can still verify
 historical proofs. `GET /v1/shielded/circuits` shows what is committed and
 `?height=N` shows the version a new proof should target.
 
+A shielded-transfer policy is committed through governance, not a node flag. Use
+a `compliance_policy` proposal with a `set_shielded_policy` action whose `policy`
+parameter is the JSON document. The node refuses a document that names another
+network or a requirement it cannot verify, so a typo fails at commit time rather
+than denying every transfer later. `GET /v1/shielded/policy` shows the committed
+document and the version active at the current height; it is the quickest way to
+confirm what a node is enforcing. Requirements are signed attestations from named
+issuers, so keep the issuer list short and rotate keys by committing a new
+version rather than editing the old one.
+
 `shortcut:` the node does not call this layer yet. `arned` does not register note
 envelopes with a disclosure manager and exposes no disclosure API or CLI, so a
 holder must share note plaintext deliberately until that wiring lands.

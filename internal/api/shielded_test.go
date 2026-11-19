@@ -114,3 +114,15 @@ func TestShieldedCircuits(t *testing.T) {
 		t.Fatalf("bad height = %d", code)
 	}
 }
+
+func TestShieldedPolicyUnset(t *testing.T) {
+	n, _ := newTestNode(t, 0)
+	e := New(n, Config{})
+
+	r := httptest.NewRequest(http.MethodGet, "/v1/shielded/policy", nil)
+	w := httptest.NewRecorder()
+	e.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || w.Body.String() != "{\"policy\":null}\n" {
+		t.Fatalf("policy = %d %s", w.Code, w.Body.String())
+	}
+}

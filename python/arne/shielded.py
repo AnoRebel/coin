@@ -24,7 +24,7 @@ from py_ecc.bls.hash_to_curve import hash_to_G1
 from py_ecc.bls.point_compression import compress_G1, decompress_G1
 from py_ecc.optimized_bls12_381 import G1, Z1, add, curve_order, multiply
 
-from . import cbor, memo, smt
+from . import cbor, core, memo, smt
 
 VERSION = 2
 RANGE_BITS = 64
@@ -39,6 +39,9 @@ DLEQ_DOMAIN = b"arne-nullifier-proof-v1"
 NK_DOMAIN = b"arne-shielded-nk-v1"
 IVK_DOMAIN = b"arne-shielded-ivk-v1"
 AUDITOR_DOMAIN = b"arne-shielded-audit-v1"
+
+ATTESTATION_PREFIX = "attestation:"
+ATTESTATION_DOMAIN = "arne-shielded-attestation-v1"
 
 NOTE_PREFIX = "shielded/note/"
 OWNER_PREFIX = "shielded/owner/"
@@ -119,6 +122,52 @@ def _read(rnd, n: int) -> bytes:
     if len(raw) != n:
         raise ShieldedError("randomness exhausted")
     return raw
+
+
+def attestation_key(requirement: str) -> bytes | None:
+    """Return the issuer key encoded in a policy requirement ID."""
+    if not requirement.startswith(ATTESTATION_PREFIX):
+        return None
+    raw = requirement[len(ATTESTATION_PREFIX):]
+    if len(raw) != 64:
+        return None
+    try:
+        return bytes.fromhex(raw)
+    except ValueError:
+        return None
+
+
+def attestation_message(
+    network: str, asset: str, requirement: str, policy_version: int, signer: str
+) -> bytes:
+    """The digest an issuer signs, bound to network, asset, policy, and signer."""
+    encoded = cbor.encode(
+        {
+            "domain": ATTESTATION_DOMAIN,
+            "network": network,
+            "asset": asset,
+            "requirement": requirement,
+            "policy_version": policy_version,
+            "signer": signer,
+        }
+    )
+    return hashlib.sha256(encoded).digest()
+
+
+def verify_attestation(
+    requirement: str,
+    network: str,
+    asset: str,
+    signer: str,
+    policy_version: int,
+    signature: bytes,
+) -> bool:
+    key = attestation_key(requirement)
+    if key is None or len(signature) != 64:
+        return False
+    return core.ed25519_verify(
+        key, attestation_message(network, asset, requirement, policy_version, signer), signature
+    )
 
 
 H_GENERATOR = hash_to_G1(b"arne-pedersen-h-v1", DST, hashlib.sha256)

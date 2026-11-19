@@ -140,6 +140,7 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.GET("/v1/shielded/notes/:commitment", s.shieldedNote)
 	e.GET("/v1/shielded/circuits", s.shieldedCircuits)
 	e.GET("/v1/shielded/circuits/:version", s.shieldedCircuit)
+	e.GET("/v1/shielded/policy", s.shieldedPolicy)
 	e.GET("/v1/escrows/:id", s.getEscrow, s.workspaceAction(workspace.ActionPaymentRead))
 	e.GET("/v1/intents/:id", s.getIntent, s.workspaceAction(workspace.ActionPaymentRead))
 	e.GET("/v1/transfers/:hash", s.getTransfer, s.workspaceAction(workspace.ActionPaymentRead))
@@ -900,6 +901,25 @@ func (s *Server) shieldedCircuit(c *echo.Context) error {
 		return apiErr(http.StatusNotFound, "UNKNOWN_CIRCUIT", "circuit not found")
 	}
 	return c.JSON(http.StatusOK, map[string]any{"circuit": circuit})
+}
+
+func (s *Server) shieldedPolicy(c *echo.Context) error {
+	st := s.node.State()
+	doc, ok := st.ShieldedPolicyDocument()
+	if !ok {
+		return c.JSON(http.StatusOK, map[string]any{"policy": nil})
+	}
+	ps, err := st.ShieldedPolicy()
+	if err != nil {
+		return apiErr(http.StatusInternalServerError, "INVARIANT_VIOLATION", err.Error())
+	}
+	var active any
+	if v, ok := ps.At(st.Height()); ok {
+		active = v.Version
+	}
+	return c.JSON(http.StatusOK, map[string]any{
+		"policy": json.RawMessage(doc), "active": active,
+	})
 }
 
 func (s *Server) shieldedNote(c *echo.Context) error {

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import cbor, shielded, smt, types
+from . import cbor, policy, shielded, smt, types
 from . import governance as gov
 from . import memo as memo_codec
 from .address import validate_address
@@ -54,6 +55,10 @@ PROPOSAL_VOTED = "PROPOSAL_VOTED"
 PROPOSAL_POWER = "PROPOSAL_POWER"
 CONSERVATION = "CONSERVATION_VIOLATION"
 INVARIANT = "INVARIANT_VIOLATION"
+POLICY_DENIED = "POLICY_DENIED"
+POLICY_HOLD = "POLICY_HOLD"
+COMPLIANCE_REQUIRED = "COMPLIANCE_REQUIRED"
+INVALID_ATTESTATION = "INVALID_ATTESTATION"
 
 
 class LedgerError(Exception):
@@ -178,6 +183,7 @@ K_GOV = "gov/state"
 K_GOV_DEPOSIT = "gov/deposit/%s"
 K_GOV_TREASURY = "gov/treasury/%s"
 K_GOV_BUDGET = "gov/treasury_limit/%s/%s"
+K_SHIELDED_POLICY = "shielded/compliance/policy"
 
 POOL_FEE_SWAP = "fee_swap"
 POOL_VALIDATORS = "validators"
@@ -1351,6 +1357,7 @@ class State:
         registry.register("set_parameter", self._action_set_parameter)
         registry.register("treasury_spend", self._action_treasury_spend)
         registry.register("set_treasury_budget", self._action_treasury_budget)
+        registry.register("set_shielded_policy", self._action_shielded_policy)
         return registry
 
     def _action_set_parameter(
@@ -1417,6 +1424,33 @@ class State:
                 self._del(key)
             else:
                 self._set(key, previous)
+
+        return undo
+
+    def _action_shielded_policy(
+        self, action: gov.Action, proposal: gov.Proposal
+    ) -> Callable[[], None]:
+        if proposal.kind != gov.COMPLIANCE_POLICY:
+            raise _err(UNAUTHORIZED, "policy changes require a compliance_policy proposal")
+        doc = _payload_str(action.params, "policy")
+        try:
+            parsed = policy.parse(json.loads(doc))
+        except (json.JSONDecodeError, policy.PolicyError) as exc:
+            raise _err(INVALID_PAYLOAD, str(exc)) from exc
+        if parsed.network != self.network:
+            raise _err(
+                INVALID_PAYLOAD,
+                f"policy network {parsed.network!r} does not match {self.network!r}",
+            )
+        _validate_shielded_policy(parsed)
+        previous = self._get(K_SHIELDED_POLICY)
+        self._set(K_SHIELDED_POLICY, doc.encode())
+
+        def undo() -> None:
+            if previous is None:
+                self._del(K_SHIELDED_POLICY)
+            else:
+                self._set(K_SHIELDED_POLICY, previous)
 
         return undo
 
@@ -1488,6 +1522,57 @@ class State:
     def shielded_pool(self) -> shielded.Pool:
         return shielded.Pool(_PoolStore(self))
 
+    def shielded_policy(self) -> policy.PolicySet | None:
+        raw = self._get(K_SHIELDED_POLICY)
+        if raw is None:
+            return None
+        try:
+            return policy.parse(json.loads(raw.decode("utf-8")))
+        except (json.JSONDecodeError, UnicodeDecodeError, policy.PolicyError) as exc:
+            raise _err(INVARIANT, f"stored shielded policy: {exc}") from exc
+
+    def _check_shielded_policy(
+        self, tx: Tx, height: int, asset: str, amount: int, transfer_type: str
+    ) -> None:
+        active_policy = self.shielded_policy()
+        if active_policy is None or active_policy.at(height) is None:
+            return
+        outcome = active_policy.evaluate(
+            height,
+            policy.Context(
+                asset=asset,
+                amount=amount,
+                transfer_type=transfer_type,
+                originator_jurisdiction=_payload_optional_str(
+                    tx.payload, "originator_jurisdiction"
+                ),
+                beneficiary_jurisdiction=_payload_optional_str(
+                    tx.payload, "beneficiary_jurisdiction"
+                ),
+            ),
+        )
+        reason = "; ".join(outcome["reasons"])
+        label = f"policy {outcome['policy_version']} rule {outcome['rule_id']}: {reason}"
+        if outcome["decision"] == policy.HOLD:
+            raise _err(POLICY_HOLD, label)
+        if outcome["decision"] != policy.ALLOW:
+            raise _err(POLICY_DENIED, label)
+        proofs = _payload_compliance(tx.payload)
+        for requirement in outcome["requirements"]:
+            signature = proofs.get(requirement)
+            if signature is None:
+                raise _err(
+                    COMPLIANCE_REQUIRED,
+                    f"requirement {requirement!r} under policy {outcome['policy_version']}",
+                )
+            if not shielded.verify_attestation(
+                requirement, self.network, asset, tx.signer, outcome["policy_version"], signature
+            ):
+                raise _err(
+                    INVALID_ATTESTATION,
+                    f"requirement {requirement!r} under policy {outcome['policy_version']}",
+                )
+
     def shielded_reserves(self) -> list[dict[str, Any]]:
         prefix = f"pool/{POOL_SHIELDED}/"
         return [
@@ -1555,6 +1640,7 @@ class State:
         if amount == 0:
             raise _err(INVALID_PAYLOAD, "amount must be positive")
         self._require_asset(asset)
+        self._check_shielded_policy(tx, receipt.height, asset, amount, "shield")
         outputs = _payload_outputs(tx.payload)
         net_r = _payload_bytes(tx.payload, "net_r")
         try:
@@ -1571,6 +1657,7 @@ class State:
     def _exec_shielded_transfer(self, tx: Tx, receipt: Receipt) -> None:
         asset = _payload_str(tx.payload, "asset")
         self._require_asset(asset)
+        self._check_shielded_policy(tx, receipt.height, asset, 0, "shielded_transfer")
         inputs = _payload_inputs(tx.payload)
         outputs = _payload_outputs(tx.payload)
         net_r = _payload_bytes(tx.payload, "net_r")
@@ -1592,6 +1679,7 @@ class State:
         to = _payload_str(tx.payload, "to")
         self._require_asset(asset)
         self._require_address(to)
+        self._check_shielded_policy(tx, receipt.height, asset, amount, "unshield")
         inputs = _payload_inputs(tx.payload)
         net_r = _payload_bytes(tx.payload, "net_r")
         outputs = _payload_outputs(tx.payload) if "outputs" in tx.payload else []
@@ -1679,6 +1767,53 @@ def _payload_bytes(payload: dict[str, Any], key: str) -> bytes:
     if not isinstance(value, (bytes, bytearray)):
         raise _err(INVALID_PAYLOAD, f"{key} must be bytes")
     return bytes(value)
+
+
+def _payload_optional_str(payload: dict[str, Any], key: str) -> str:
+    if key not in payload:
+        return ""
+    value = payload[key]
+    if not isinstance(value, str):
+        raise _err(INVALID_PAYLOAD, f"{key} must be text")
+    return value
+
+
+def _payload_compliance(payload: dict[str, Any]) -> dict[str, bytes]:
+    raw = payload.get("compliance")
+    if raw is None:
+        return {}
+    if not isinstance(raw, list) or len(raw) > MAX_SHIELDED_ITEMS:
+        raise _err(INVALID_PAYLOAD, f"compliance must be at most {MAX_SHIELDED_ITEMS} items")
+    out: dict[str, bytes] = {}
+    for index, entry in enumerate(raw):
+        if not isinstance(entry, dict) or set(entry) != {"requirement", "signature"}:
+            raise _err(
+                INVALID_PAYLOAD,
+                f"compliance[{index}] must be a requirement/signature object",
+            )
+        requirement = entry["requirement"]
+        signature = entry["signature"]
+        if not isinstance(requirement, str) or not requirement:
+            raise _err(INVALID_PAYLOAD, f"compliance[{index}].requirement must be text")
+        if not isinstance(signature, (bytes, bytearray)) or len(signature) != 64:
+            raise _err(INVALID_PAYLOAD, f"compliance[{index}].signature must be 64 bytes")
+        if requirement in out:
+            raise _err(INVALID_PAYLOAD, f"duplicate compliance requirement {requirement!r}")
+        out[requirement] = bytes(signature)
+    return out
+
+
+def _validate_shielded_policy(ps: policy.PolicySet) -> None:
+    for version in ps.versions:
+        requirements = list(version.default.requirements)
+        for rule in version.rules:
+            requirements.extend(rule.requirements)
+        for requirement in requirements:
+            if shielded.attestation_key(requirement) is None:
+                raise _err(
+                    INVALID_PAYLOAD,
+                    f"requirement {requirement!r} must be attestation:<64 hex>",
+                )
 
 
 def _payload_point(payload: dict[str, Any], key: str) -> bytes:

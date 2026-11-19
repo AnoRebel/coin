@@ -298,6 +298,7 @@ func (s *State) governanceRegistry() *governance.Registry {
 	_ = registry.Register("set_parameter", s.actionSetParameter)
 	_ = registry.Register("treasury_spend", s.actionTreasurySpend)
 	_ = registry.Register("set_treasury_budget", s.actionTreasuryBudget)
+	_ = registry.Register("set_shielded_policy", s.actionShieldedPolicy)
 	return registry
 }
 

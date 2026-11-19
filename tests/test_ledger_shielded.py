@@ -6,9 +6,11 @@ Mirrors internal/ledger/shielded_test.go.
 from __future__ import annotations
 
 import hashlib
+import json
 
 import pytest
-from arne import ledger, shielded, types
+from arne import core, ledger, shielded, types
+from arne import governance as gov
 from arne.keys import keypair_from_mnemonic
 
 NETWORK = "arne:devnet"
@@ -231,3 +233,126 @@ def test_shielded_notes_by_owner(f: Fixture) -> None:
     page, cursor = f.state.shielded_notes(alice.owner(), limit=1)
     assert len(page) == 1 and cursor == out["cm"].hex()
     assert f.state.shielded_notes(alice.owner(), after=cursor, limit=1) == ([], "")
+
+
+# --- 9.7: per-asset confidential policy predicates ---
+
+ISSUER_SEED = bytes([7] * 32)
+ISSUER_PUB = core.ed25519_public_key(ISSUER_SEED)
+
+
+def policy_document(
+    version: int, activation: int, rules: list[dict], default: dict | None = None
+) -> str:
+    return json.dumps({
+        "network": NETWORK,
+        "versions": [{
+            "version": version,
+            "activation_height": activation,
+            "default": default or {"decision": "allow"},
+            "rules": rules,
+        }],
+    })
+
+
+def commit_policy(state: ledger.State, doc: str, kind: str = gov.COMPLIANCE_POLICY):
+    return state._action_shielded_policy(
+        gov.Action("set_shielded_policy", {"policy": doc}),
+        gov.Proposal(kind=kind, proposer="", nonce=0, actions=[], deposit=0, activation_height=0),
+    )
+
+
+def attest(requirement: str, asset: str, version: int, signer: str) -> bytes:
+    return core.ed25519_sign(
+        ISSUER_SEED, shielded.attestation_message(NETWORK, asset, requirement, version, signer)
+    )
+
+
+def compliance(requirement: str, signature: bytes) -> list[dict]:
+    return [{"requirement": requirement, "signature": signature}]
+
+
+def shield_payload(amount: int, seed: bytes) -> tuple[dict, shielded.Note]:
+    key = spend_key(1)
+    note = shielded.Note(NATIVE, amount, key.owner(), bytes([1] * 32))
+    out = output(note, key.incoming_key().public(), seed)
+    return {
+        "asset": NATIVE, "amount": amount,
+        "outputs": [out], "net_r": shielded.net_blinding([], [note]),
+    }, note
+
+
+def test_shielded_policy_requires_attestation(f: Fixture) -> None:
+    requirement = shielded.ATTESTATION_PREFIX + ISSUER_PUB.hex()
+    rule = {
+        "id": "allowlist", "priority": 10, "decision": "allow",
+        "requirements": [requirement], "match": {"assets": [NATIVE]},
+    }
+    commit_policy(f.state, policy_document(1, 0, [rule]))
+    stored = f.state.shielded_policy()
+    assert stored is not None and stored.network == NETWORK
+
+    payload, _ = shield_payload(10, b"policy-out")
+    assert f.apply(f.tx(f.alice, types.TX_SHIELD, payload, 0)).code == ledger.COMPLIANCE_REQUIRED
+
+    # Signed for Bob, presented by Alice: the signer is bound.
+    wrong = attest(requirement, NATIVE, 1, f.bob.address)
+    payload, _ = shield_payload(10, b"policy-out")
+    payload["compliance"] = compliance(requirement, wrong)
+    assert f.apply(f.tx(f.alice, types.TX_SHIELD, payload, 0)).code == ledger.INVALID_ATTESTATION
+
+    good = attest(requirement, NATIVE, 1, f.alice.address)
+    payload, _ = shield_payload(10, b"policy-out")
+    payload["compliance"] = compliance(requirement, good)
+    assert f.apply(f.tx(f.alice, types.TX_SHIELD, payload, 0)).success
+
+
+def test_shielded_policy_activation_and_decisions(f: Fixture) -> None:
+    requirement = shielded.ATTESTATION_PREFIX + ISSUER_PUB.hex()
+    deny = {
+        "id": "deny-native", "priority": 10, "decision": "deny",
+        "reason": "jurisdiction", "requirements": [requirement],
+        "match": {"assets": [NATIVE]},
+    }
+    commit_policy(f.state, policy_document(1, 5, [deny]))
+
+    payload, _ = shield_payload(10, b"activation-out")
+    # Before activation the policy is not in force.
+    assert f.state.apply_tx(f.tx(f.alice, types.TX_SHIELD, payload, 0), NOW, 4).success
+    assert (
+        f.state.apply_tx(f.tx(f.alice, types.TX_SHIELD, payload, 1), NOW, 5).code
+        == ledger.POLICY_DENIED
+    )
+
+    hold = {
+        "id": "hold-native", "priority": 10, "decision": "hold",
+        "reason": "review", "match": {"assets": [NATIVE]},
+    }
+    commit_policy(f.state, policy_document(2, 0, [hold]))
+    assert (
+        f.state.apply_tx(f.tx(f.alice, types.TX_SHIELD, payload, 1), NOW, 5).code
+        == ledger.POLICY_HOLD
+    )
+
+
+def test_shielded_policy_validation(f: Fixture) -> None:
+    opaque = {
+        "id": "opaque", "priority": 1, "decision": "allow",
+        "requirements": ["allowlist"], "match": {"assets": [NATIVE]},
+    }
+    with pytest.raises(ledger.LedgerError) as err:
+        commit_policy(f.state, policy_document(1, 0, [opaque]))
+    assert err.value.code == ledger.INVALID_PAYLOAD
+
+    foreign = json.dumps({
+        "network": "arce:mainnet",
+        "versions": [{"version": 1, "activation_height": 0, "default": {"decision": "allow"}, "rules": []}],
+    })
+    with pytest.raises(ledger.LedgerError) as err:
+        commit_policy(f.state, foreign)
+    assert err.value.code == ledger.INVALID_PAYLOAD
+
+    doc = policy_document(1, 0, [])
+    with pytest.raises(ledger.LedgerError) as err:
+        commit_policy(f.state, doc, kind=gov.TREASURY)
+    assert err.value.code == ledger.UNAUTHORIZED

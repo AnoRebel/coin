@@ -266,6 +266,9 @@ func (s *State) execShield(tx protocol.Tx, r *Receipt) error {
 	if err := s.requireAsset(asset); err != nil {
 		return err
 	}
+	if err := s.checkShieldedPolicy(tx, r.Height, asset, amount, "shield"); err != nil {
+		return err
+	}
 	outputs, err := payloadOutputs(tx.Payload)
 	if err != nil {
 		return err
@@ -297,6 +300,9 @@ func (s *State) execShieldedTransfer(tx protocol.Tx, r *Receipt) error {
 		return err
 	}
 	if err := s.requireAsset(asset); err != nil {
+		return err
+	}
+	if err := s.checkShieldedPolicy(tx, r.Height, asset, 0, "shielded_transfer"); err != nil {
 		return err
 	}
 	inputs, err := payloadInputs(tx.Payload)
@@ -347,6 +353,9 @@ func (s *State) execUnshield(tx protocol.Tx, r *Receipt) error {
 		return err
 	}
 	if err := s.requireAddress(to); err != nil {
+		return err
+	}
+	if err := s.checkShieldedPolicy(tx, r.Height, asset, amount, "unshield"); err != nil {
 		return err
 	}
 	inputs, err := payloadInputs(tx.Payload)

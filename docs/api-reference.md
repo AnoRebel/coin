@@ -209,6 +209,7 @@ consortium name).
 | GET | `/v1/shielded/notes/{commitment}` | — | One stored note record, or `404 UNKNOWN_NOTE` |
 | GET | `/v1/shielded/circuits` | `height` | Every committed circuit, or the highest circuit active at `height` as `{"circuit":…}` |
 | GET | `/v1/shielded/circuits/{version}` | — | One committed circuit, or `404 UNKNOWN_CIRCUIT` |
+| GET | `/v1/shielded/policy` | — | The committed shielded-transfer policy and the version active now, or `{"policy":null}` |
 
 A commitment is a 48-byte compressed G1 point in lowercase hex. The note record
 returns `commitment`, `asset`, `owner`, `cv`, `d`, `enc` (hex), and `spent`. The
@@ -224,6 +225,15 @@ circuit a new proof should target at that height; deprecated circuits still
 verify their historical proofs and stay retrievable by version.
 Reads are public like the rest of `/v1`; they expose the owner key, which the
 protocol treats as public, never the amount.
+
+The policy endpoint returns the exact JSON document governance committed under
+`policy`, plus `active`, the version in force at the current height (or `null`
+before activation). When no policy is set the body is `{"policy":null}`. A
+policy can attach `attestation:<64-hex Ed25519 key>` requirements to `shield`,
+`shielded_transfer`, or `unshield`; a transaction supplies signatures in its
+optional `compliance` array. Missing or invalid signatures fail with
+`COMPLIANCE_REQUIRED` or `INVALID_ATTESTATION`, and deny or hold rules fail with
+`POLICY_DENIED` or `POLICY_HOLD` before any balance moves.
 
 ### Accounts
 
