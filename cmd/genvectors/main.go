@@ -572,6 +572,86 @@ func ledgerVectors() map[string]any {
 		mk("bob", protocol.TxWithdrawUnbonded, map[string]any{}, native),
 		mk("carol", protocol.TxDelegate, map[string]any{"delegate": ""}, native),
 	)
+	// Shielded transitions: shield a note, transfer it privately, then
+	// unshield part of the pool. The expected state root covers the note
+	// records, owner index, spent and nullifier sets, and the pool reserve, so
+	// both implementations must encode the pool identically.
+	for name, kp := range keys {
+		account, _ := st.Account(kp.Address)
+		nonces[name] = account.Nonce
+	}
+	aliceSeed := sha256.Sum256([]byte("ledger-shielded-alice"))
+	aliceSpend, err := shielded.NewSpendKey(aliceSeed[:])
+	if err != nil {
+		panic(err)
+	}
+	bobSeed := sha256.Sum256([]byte("ledger-shielded-bob"))
+	bobSpend, err := shielded.NewSpendKey(bobSeed[:])
+	if err != nil {
+		panic(err)
+	}
+	aliceNote := shielded.Note{
+		Asset: native, Amount: 2_000_000,
+		Owner: aliceSpend.Owner(), Rcm: [32]byte{1},
+	}
+	aliceOut, err := shielded.BuildOutput(
+		aliceNote, aliceSpend.IncomingKey().Public(), nil, detStream("ledger-shield-output"),
+	)
+	if err != nil {
+		panic(err)
+	}
+	run(19, 1_700_001_900, nil,
+		mk("alice", protocol.TxShield, map[string]any{
+			"asset": native, "amount": uint64(2_000_000),
+			"outputs": []any{shieldOutputPayload(aliceOut)},
+			"net_r":   shielded.NetBlinding(nil, []shielded.Note{aliceNote}),
+		}, native),
+	)
+
+	bobNote := shielded.Note{
+		Asset: native, Amount: 1_200_000,
+		Owner: bobSpend.Owner(), Rcm: [32]byte{2},
+	}
+	bobOut, err := shielded.BuildOutput(
+		bobNote, bobSpend.IncomingKey().Public(), nil, detStream("ledger-transfer-bob"),
+	)
+	if err != nil {
+		panic(err)
+	}
+	changeNote := shielded.Note{
+		Asset: native, Amount: 800_000,
+		Owner: aliceSpend.Owner(), Rcm: [32]byte{3},
+	}
+	changeOut, err := shielded.BuildOutput(
+		changeNote, aliceSpend.IncomingKey().Public(), nil, detStream("ledger-transfer-change"),
+	)
+	if err != nil {
+		panic(err)
+	}
+	aliceCM, err := aliceNote.Commitment()
+	if err != nil {
+		panic(err)
+	}
+	run(20, 1_700_002_000, nil,
+		mk("alice", protocol.TxShieldedTransfer, map[string]any{
+			"asset":   native,
+			"inputs":  []any{spendInputPayload(aliceSpend, aliceCM, "ledger-transfer-spend")},
+			"outputs": []any{shieldOutputPayload(bobOut), shieldOutputPayload(changeOut)},
+			"net_r":   shielded.NetBlinding([]shielded.Note{aliceNote}, []shielded.Note{bobNote, changeNote}),
+		}, native),
+	)
+
+	bobCM, err := bobNote.Commitment()
+	if err != nil {
+		panic(err)
+	}
+	run(21, 1_700_002_100, nil,
+		mk("bob", protocol.TxUnshield, map[string]any{
+			"asset": native, "amount": uint64(1_200_000), "to": keys["carol"].Address,
+			"inputs": []any{spendInputPayload(bobSpend, bobCM, "ledger-unshield-spend")},
+			"net_r":  shielded.NetBlinding([]shielded.Note{bobNote}, nil),
+		}, native),
+	)
 	return map[string]any{
 		"network": network, "chain": chain, "mnemonic": mnemonic,
 		"genesis": map[string]any{
@@ -580,6 +660,24 @@ func ledgerVectors() map[string]any {
 		},
 		"steps": steps,
 	}
+}
+
+// shieldOutputPayload is the wire form of one shielded output.
+func shieldOutputPayload(o shielded.Output) map[string]any {
+	return map[string]any{
+		"cm": o.CM[:], "cv": o.CV[:], "owner": o.Owner[:],
+		"d": o.D, "proof": o.Proof, "enc": o.Enc,
+	}
+}
+
+// spendInputPayload is the wire form of one spent note.
+func spendInputPayload(k *shielded.SpendKey, cm shielded.Point, prefix string) map[string]any {
+	nf := k.Nullifier(cm)
+	proof, err := k.SignSpend(cm, detStream(prefix))
+	if err != nil {
+		panic(err)
+	}
+	return map[string]any{"cm": cm[:], "nf": nf[:], "proof": proof}
 }
 
 // escrowIDFor mirrors the ledger derivation for the vector.
