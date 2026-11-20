@@ -19,11 +19,11 @@ Two commands are enough. With Docker Compose, from the repository root:
 docker compose -f deploy/docker-compose.yml up --build
 ```
 
-Or build the Go node and run it in memory:
+Or install the Go node and run it in memory:
 
 ```sh
-make build
-./bin/arned devnet --ephemeral --allow-origin http://localhost:3000
+make install
+arned devnet --ephemeral --allow-origin http://localhost:3000
 ```
 
 The Python parity node runs the same ledger and API:
@@ -45,22 +45,22 @@ Set these shell variables once so the rest of the page works unchanged:
 
 ```sh
 export MNEMONIC="<the devnet mnemonic>"
-export ALICE=$(./bin/arned wallet address --mnemonic "$MNEMONIC")
+export ALICE=$(arned wallet address --mnemonic "$MNEMONIC")
 # A second organisation with its own keys, funded from the faucet below.
-export BOB_MNEMONIC=$(./bin/arned wallet new --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["mnemonic"])')
-export BOB=$(./bin/arned wallet address --mnemonic "$BOB_MNEMONIC")
+export BOB_MNEMONIC=$(arned wallet new --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["mnemonic"])')
+export BOB=$(arned wallet address --mnemonic "$BOB_MNEMONIC")
 export API=http://127.0.0.1:8080
 ```
 
 ## 2. A payment, end to end
 
 ```sh
-./bin/arned status
-./bin/arned faucet --address "$BOB" --wait
-./bin/arned balance --address "$BOB" --asset arce:devnet
-./bin/arned pay --mnemonic "$MNEMONIC" --to "$BOB" --asset arce:devnet \
+arned status
+arned faucet --address "$BOB" --wait
+arned balance --address "$BOB" --asset arce:devnet
+arned pay --mnemonic "$MNEMONIC" --to "$BOB" --asset arce:devnet \
   --amount 12.5 --memo "invoice 42" --wait
-./bin/arned balance --address "$BOB" --asset arce:devnet
+arned balance --address "$BOB" --asset arce:devnet
 curl -s "$API/v1/transactions/<hash>" | python3 -m json.tool
 ```
 
@@ -71,7 +71,7 @@ paste it into the last command.
 ## 3. Prove a balance
 
 ```sh
-./bin/arned proof --address "$BOB" --asset arce:devnet
+arned proof --address "$BOB" --asset arce:devnet
 ```
 
 The response is a sparse Merkle proof: the key, value, terminal, and the
@@ -81,9 +81,9 @@ sibling hashes from the leaf to the root. Compare the state root with
 ## 4. Private memos
 
 ```sh
-./bin/arned memo pub --mnemonic "$BOB_MNEMONIC"
-./bin/arned memo seal --recipient <bob-memo-public-key> --text "wire reference 9981"
-./bin/arned memo open --mnemonic "$BOB_MNEMONIC" --sealed <sealed-hex>
+arned memo pub --mnemonic "$BOB_MNEMONIC"
+arned memo seal --recipient <bob-memo-public-key> --text "wire reference 9981"
+arned memo open --mnemonic "$BOB_MNEMONIC" --sealed <sealed-hex>
 ```
 
 Memos are opt-in: attach the sealed value with `--memo-to <bob-public-key>` on
@@ -95,14 +95,14 @@ Deposit into the pool, send a hidden note, and withdraw back to a public
 balance. Both sides need their shielded keys first:
 
 ```sh
-./bin/arned shielded keys --mnemonic "$MNEMONIC"
-./bin/arned shielded keys --mnemonic "$BOB_MNEMONIC"
-./bin/arned shielded deposit --mnemonic "$MNEMONIC" --asset arce:devnet --amount 10
-./bin/arned shielded notes --mnemonic "$MNEMONIC"
-./bin/arned shielded send --mnemonic "$MNEMONIC" --asset arce:devnet --amount 4 \
+arned shielded keys --mnemonic "$MNEMONIC"
+arned shielded keys --mnemonic "$BOB_MNEMONIC"
+arned shielded deposit --mnemonic "$MNEMONIC" --asset arce:devnet --amount 10
+arned shielded notes --mnemonic "$MNEMONIC"
+arned shielded send --mnemonic "$MNEMONIC" --asset arce:devnet --amount 4 \
   --to <bob-owner-key> --to-incoming <bob-incoming-key>
-./bin/arned shielded scan --mnemonic "$BOB_MNEMONIC"
-./bin/arned shielded withdraw --mnemonic "$BOB_MNEMONIC" --asset arce:devnet \
+arned shielded scan --mnemonic "$BOB_MNEMONIC"
+arned shielded withdraw --mnemonic "$BOB_MNEMONIC" --asset arce:devnet \
   --amount 4 --to "$BOB"
 ```
 
@@ -120,7 +120,7 @@ curl -s "$API/v1/shielded/reserves"
 ## 6. Escrow, intents, and subscriptions
 
 ```sh
-./bin/arned escrow create --mnemonic "$MNEMONIC" --beneficiary "$BOB" \
+arned escrow create --mnemonic "$MNEMONIC" --beneficiary "$BOB" \
   --asset arce:devnet --amount 5 --timeout $(( $(date +%s) + 86400 )) --wait
 ```
 
@@ -128,27 +128,27 @@ Read `escrow_created.id` from the receipt returned by
 `curl -s "$API/v1/transactions/<hash>"`, then inspect or close it:
 
 ```sh
-./bin/arned escrow show --id <escrow-id>
-./bin/arned escrow release --mnemonic "$MNEMONIC" --id <escrow-id> --wait
+arned escrow show --id <escrow-id>
+arned escrow release --mnemonic "$MNEMONIC" --id <escrow-id> --wait
 ```
 
 A payee requests money with a signed intent; the payer pays it by ID, so the
 recipient, asset, and amount cannot drift:
 
 ```sh
-./bin/arned intent create --mnemonic "$BOB_MNEMONIC" \
+arned intent create --mnemonic "$BOB_MNEMONIC" \
   --asset arce:devnet --amount 4 --reference invoice-1001 --wait
-./bin/arned intent link --id <intent-id>
-./bin/arned pay --mnemonic "$MNEMONIC" --intent <intent-id> --wait
+arned intent link --id <intent-id>
+arned pay --mnemonic "$MNEMONIC" --intent <intent-id> --wait
 ```
 
 Recurring charges are authorized by the payer and pulled by the payee:
 
 ```sh
-./bin/arned subscription create --mnemonic "$MNEMONIC" --payee "$BOB" \
+arned subscription create --mnemonic "$MNEMONIC" --payee "$BOB" \
   --asset arce:devnet --amount-per-period 2 --period 2592000 --total-cap 12 --wait
-./bin/arned subscription charge --mnemonic "$BOB_MNEMONIC" --id <subscription-id> --wait
-./bin/arned subscription cancel --mnemonic "$MNEMONIC" --id <subscription-id> --wait
+arned subscription charge --mnemonic "$BOB_MNEMONIC" --id <subscription-id> --wait
+arned subscription cancel --mnemonic "$MNEMONIC" --id <subscription-id> --wait
 ```
 
 ## 7. Allowances and batch payments
@@ -170,9 +170,9 @@ per item.
 ## 8. Your own asset
 
 ```sh
-./bin/arned asset register --mnemonic "$MNEMONIC" --id eur:devnet \
+arned asset register --mnemonic "$MNEMONIC" --id eur:devnet \
   --symbol EUR --name "Demo Euro" --decimals 2 --policy capped --max-supply 1000000
-./bin/arned asset list
+arned asset list
 ```
 
 Mint and burn with a signed transaction through either SDK, then pay in it with
@@ -182,9 +182,9 @@ converts at the on-chain reserve rate.
 ## 9. Team channels
 
 ```sh
-./bin/arned channel publish --channel team --client-id invoice-42 \
+arned channel publish --channel team --client-id invoice-42 \
   --sender alice --text "invoice sent"
-./bin/arned channel read --channel team --after 0 --limit 50
+arned channel read --channel team --after 0 --limit 50
 ```
 
 Publishing the same `client-id` twice returns the stored message with
@@ -197,21 +197,21 @@ Bond native ARCE to gain voting power. Two stakeholders are needed for a ballot
 to reach quorum because one ballot is capped at 10% of total power:
 
 ```sh
-./bin/arned stake bond --mnemonic "$MNEMONIC" --amount 50 --wait
-./bin/arned faucet --address "$BOB" --wait
-./bin/arned stake bond --mnemonic "$BOB_MNEMONIC" --amount 50 --wait
-./bin/arned governance params
+arned stake bond --mnemonic "$MNEMONIC" --amount 50 --wait
+arned faucet --address "$BOB" --wait
+arned stake bond --mnemonic "$BOB_MNEMONIC" --amount 50 --wait
+arned governance params
 ```
 
 Submit a parameter change:
 
 ```sh
-./bin/arned governance submit --mnemonic "$MNEMONIC" --kind parameter \
+arned governance submit --mnemonic "$MNEMONIC" --kind parameter \
   --title "lower the base fee" --deposit 1 --activation-height 900 \
   --action '{"type":"set_parameter","params":{"name":"base_fee","value":1000}}'
-./bin/arned governance proposals
-./bin/arned governance show --id <proposal-id>
-./bin/arned governance vote --mnemonic "$MNEMONIC" --id <proposal-id> --option yes
+arned governance proposals
+arned governance show --id <proposal-id>
+arned governance vote --mnemonic "$MNEMONIC" --id <proposal-id> --option yes
 ```
 
 Deposit and voting periods default to days. For a fast end-to-end run, start a
@@ -248,7 +248,7 @@ cat > handshake.json <<'JSON'
   "request": { "versions": [2], "assets": ["eur:devnet"], "network": "arne:devnet" }
 }
 JSON
-./bin/arned connector negotiate --file handshake.json
+arned connector negotiate --file handshake.json
 ```
 
 The ISO 20022, ILPv4/Open Payments, EVM bridge, reconciliation, and compliance
@@ -260,11 +260,11 @@ each one covers.
 ## 13. Backup, restore, and snapshots
 
 ```sh
-./bin/arned snapshot create --data-dir .arne-devnet --out demo.snapshot
-./bin/arned snapshot verify --in demo.snapshot
-./bin/arned snapshot restore --in demo.snapshot --data-dir .arne-restored
-ARNE_BACKUP_PASSPHRASE=change-me ./bin/arned backup --home .arne-devnet --out demo.backup
-ARNE_BACKUP_PASSPHRASE=change-me ./bin/arned restore --home .arne-restored-2 --in demo.backup
+arned snapshot create --data-dir .arne-devnet --out demo.snapshot
+arned snapshot verify --in demo.snapshot
+arned snapshot restore --in demo.snapshot --data-dir .arne-restored
+ARNE_BACKUP_PASSPHRASE=change-me arned backup --home .arne-devnet --out demo.backup
+ARNE_BACKUP_PASSPHRASE=change-me arned restore --home .arne-restored-2 --in demo.backup
 ```
 
 Stop the node before snapshotting or backing up. A snapshot verifies its

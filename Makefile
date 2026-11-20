@@ -3,12 +3,16 @@ UV ?= uv
 BIN := bin/arned
 PKG := ./...
 
-.PHONY: all build dev devnet test test-go test-py test-js test-wasm test-crypto crypto conformance lint fmt generate clean
+.PHONY: all build install dev devnet test test-go test-py test-js test-wasm test-crypto crypto conformance lint fmt generate clean
 
 all: lint test
 
 build:
 	$(GO) build -o $(BIN) ./cmd/arned
+
+# Put `arned` on PATH (in GOBIN, or $(go env GOPATH)/bin).
+install:
+	$(GO) install ./cmd/arned
 
 # Live-reload development node (requires `go install github.com/air-verse/air@latest`).
 dev:

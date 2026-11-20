@@ -4,8 +4,13 @@ This guide uses a devnet. Nothing here is audited or suitable for real money.
 
 All commands exist in both nodes:
 
-- Go: `go run ./cmd/arned ...` (or `./bin/arned` after `make build`)
+- Go: `arned ...`
 - Python: `uv run arne ...`
+
+`arned` is the node binary. Install it with `make install`, or build it with
+`make build` and add `bin/` to your `PATH`. Working from a checkout without
+installing, run `go run ./cmd/arned` in place of `arned`. Run `arned --help`
+for the command list and `arned <command> --help` for any single command.
 
 Examples show the Go form; replace with `uv run arne` for Python. The Python CLI
 adds `--wait` to `faucet`, and `proof --key` for arbitrary state keys.
@@ -13,7 +18,7 @@ adds `--wait` to `faucet`, and `proof --key` for arbitrary state keys.
 ## 1. Create a wallet
 
 ```sh
-go run ./cmd/arned wallet new --network arne:devnet --json
+arned wallet new --network arne:devnet --json
 ```
 
 Output:
@@ -34,7 +39,7 @@ Derive more accounts from the same mnemonic (BIP-44 path
 `m/44'/9999'/0'/0/<index>`):
 
 ```sh
-go run ./cmd/arned wallet address --mnemonic "..." --index 1
+arned wallet address --mnemonic "..." --index 1
 ```
 
 ### The browser wallet
@@ -60,7 +65,7 @@ not hide.
 ## 2. Get devnet funds
 
 ```sh
-go run ./cmd/arned faucet --address arce-devnet1...
+arned faucet --address arce-devnet1...
 ```
 
 The faucet queues a transfer and prints the transaction hash. On the Python
@@ -73,8 +78,8 @@ its own balance runs low.
 ## 3. Check a balance
 
 ```sh
-go run ./cmd/arned balance --address arce-devnet1... --asset arce:devnet
-go run ./cmd/arned balance --mnemonic "..."            # all assets, JSON with --json
+arned balance --address arce-devnet1... --asset arce:devnet
+arned balance --mnemonic "..."            # all assets, JSON with --json
 ```
 
 Amounts are stored as integer base units (8 decimals for ARCE, per-asset
@@ -83,7 +88,7 @@ otherwise). The CLI converts to human units. The API always returns base units.
 ## 4. Send a payment
 
 ```sh
-go run ./cmd/arned pay \
+arned pay \
   --mnemonic "..." \
   --to arce-devnet1... \
   --asset arce:devnet \
@@ -309,7 +314,7 @@ simulated fee; failed transactions are free in v1.
 Track the receipt:
 
 ```sh
-go run ./cmd/arned status --json          # height, mempool, state root
+arned status --json          # height, mempool, state root
 curl -s http://127.0.0.1:8080/v1/transactions/<hash>
 ```
 
@@ -326,7 +331,7 @@ It will be a governed transaction in a later change.
 ## 6. Register your own asset
 
 ```sh
-go run ./cmd/arned asset register \
+arned asset register \
   --mnemonic "..." \
   --id eur:devnet --symbol EUR --name "Demo Euro" \
   --decimals 2 --policy capped --max-supply 1000000
@@ -360,7 +365,7 @@ Only the issuer recorded at registration may mint. `burn` requires the asset
 policy to allow it. Listing:
 
 ```sh
-go run ./cmd/arned asset list
+arned asset list
 ```
 
 The Python CLI derives the asset ID from `--symbol` and the network:
@@ -433,7 +438,7 @@ Every balance and account field is a leaf in the state tree. The proof binds a
 key and value to the state root in `/v1/status`.
 
 ```sh
-go run ./cmd/arned proof --address arce-devnet1... --asset arce:devnet
+arned proof --address arce-devnet1... --asset arce:devnet
 ```
 
 Python node (any key):
