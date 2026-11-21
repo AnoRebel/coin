@@ -73,3 +73,17 @@ provide("navigation", navigation);
     </ClientOnly>
   </UApp>
 </template>
+
+<style>
+/*
+ * The previous/next navigation renders a hidden placeholder for the missing
+ * side, so a lone card occupies half the content column. Drop the placeholder
+ * and let the card fill the row.
+ */
+[data-slot="root"]:has(> a[data-slot="link"]):has(> span.hidden) > span.hidden {
+  display: none;
+}
+[data-slot="root"]:has(> a[data-slot="link"]):has(> span.hidden) > a[data-slot="link"] {
+  grid-column: 1 / -1;
+}
+</style>

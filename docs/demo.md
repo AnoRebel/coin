@@ -162,7 +162,7 @@ approve := arne.Allowance{Spender: bob, Asset: "arce:devnet", Amount: 500_000_00
     ExpiresAt: uint64(time.Now().Add(24 * time.Hour).Unix())}
 ```
 
-See [developer-guide.md](developer-guide.md#sdks) for the `Allowance`,
+See [developer guide](developer-guide.md#sdks) for the `Allowance`,
 `AllowanceTransfer`, and `Batch` payloads in Go and Python. A batch is either
 `atomic` (all items apply or none) or `best_effort` with one `batch_item` event
 per item.
@@ -216,7 +216,7 @@ arned governance vote --mnemonic "$MNEMONIC" --id <proposal-id> --option yes
 
 Deposit and voting periods default to days. For a fast end-to-end run, start a
 test node with shorter `governance.Params`, then `queue` and `execute` after the
-timelock. See [user-guide.md](user-guide.md#16-governance) for the full
+timelock. See [user guide](user-guide.md#16-governance) for the full
 lifecycle and the refund rules.
 
 ## 11. Watch the network
@@ -231,7 +231,7 @@ curl -N "$API/v1/events?stream=messages&channel=team"
 
 `Last-Event-ID` resumes after the last event you saw. Webhooks deliver the same
 events with an Ed25519 signature over `<timestamp>\n<body>`; see
-[integration-guide.md](integration-guide.md#10-webhooks-and-connectors).
+[integration guide](integration-guide.md#10-webhooks-and-connectors).
 
 ## 12. Interoperability and compliance
 
@@ -254,7 +254,7 @@ arned connector negotiate --file handshake.json
 The ISO 20022, ILPv4/Open Payments, EVM bridge, reconciliation, and compliance
 adapters are libraries an embedding service calls. They do not move ledger
 balances on their own; `arned connector settle` is the one command that turns a
-`pacs.008` into a ledger transfer. See [connectors.md](connectors.md) for what
+`pacs.008` into a ledger transfer. See [connectors](connectors.md) for what
 each one covers.
 
 ## 13. Backup, restore, and snapshots
@@ -283,7 +283,7 @@ curl -s "$API/v1/blocks?limit=5"
 curl -s "$API/v1/governance/params"
 ```
 
-See [api-reference.md](api-reference.md) for filters, pagination, error codes,
+See [API reference](api-reference.md) for filters, pagination, error codes,
 and the JSON-RPC methods.
 
 ## What is not a live demo

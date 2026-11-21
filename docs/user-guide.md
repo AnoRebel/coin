@@ -547,7 +547,7 @@ what detects truncation.
 - `UNKNOWN_ASSET`: wrong ID or wrong network suffix.
 - `WRONG_NETWORK`: address or transaction built for another network.
 
-Full error table: [api-reference.md](api-reference.md#error-codes).
+Full error table: [API reference](api-reference.md#error-codes).
 
 ## 14. Team channels (developer preview)
 
@@ -582,9 +582,33 @@ What the log guarantees today:
   retrieval pointer are stored.
 - Retention is per channel. Expired messages are no longer returned.
 
-Channels are **not end-to-end encrypted** yet: MLS group state is not
-implemented, and the log is in memory. Do not send sensitive content or
-treat channels as durable until that work lands.
+Channels are **not end-to-end encrypted**: the browser passphrase seals messages
+in the tab, but the node holds the channel log, and the MLS group mode below is
+server-side. Do not send sensitive content or treat channels as durable until
+persistent, client-held keys land.
+
+### Encrypted channel groups
+
+Each channel can have an MLS-style group: one epoch secret shared by the
+members and rotated on every add, remove, or key update.
+
+```sh
+arned channel group create --channel team --member alice --member bob
+arned channel group seal --channel team --text "invoice 42 sent"
+arned channel group open --channel team --ciphertext "<base64 from seal>"
+arned channel group commit --channel team --action add --member carol --signer alice
+arned channel group show --channel team
+```
+
+`create` prints each member's public identity. The node keeps the matching
+private keys so it can sign commits and open messages, which makes this
+server-side encryption: the log is opaque to anyone who only has the channel
+name, and a removed member cannot read later epochs, but the node can read
+plaintext. Use the workspace passphrase when the node must not see content.
+
+`commit` actions are `add`, `remove`, and `update`; `update` rotates one
+member's keys. Messages sealed before a commit stay readable, so removal
+protects later messages only. Groups are in memory and a restart drops them.
 
 ## 15. Private payments (shielded pool)
 

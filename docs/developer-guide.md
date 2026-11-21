@@ -1067,14 +1067,23 @@ err = group.Apply(commit, "alice", aliceSeed) // bob gets ErrNotMember
 - `Seal`/`Open` use ChaCha20-Poly1305 under a per-group HKDF key and tag the
   epoch, so a member decrypts history it witnessed without needing the current
   secret.
-- Epoch state is in memory and the group is not yet wired into the HTTP channel
-  API: the caller distributes commits and welcomes over the existing channel
-  store. `shortcut:` the wire format is ARNE-specific; adopting RFC 9420 would
+- Epoch state is in memory. The HTTP API keeps one group per channel:
+  `POST /v1/channels/{channel}/group` creates it, `GET` returns the member list
+  and epoch, `POST .../commits` applies an `add`, `remove`, or `update`,
+  `POST .../seal` encrypts, and `POST .../open` decrypts. The node generates
+  and keeps each member's Ed25519 identity key and memo seed, so it signs
+  commits and unwraps epoch secrets itself; private keys are never returned.
+  Member IDs are labels, not workspace members, so a caller can model an
+  external counterparty. The commit signer defaults to the authenticated
+  identity and cannot be another member.
+- `shortcut:` the node is a key custodian for API-managed groups, so this is
+  server-side encryption, not end-to-end. Client-held keys would return only the
+  sealed epoch secret and member list and would move `Seal`/`Open` into the
+  client. `shortcut:` the wire format is ARNE-specific; adopting RFC 9420 would
   replace it.
 
 `shortcut:` the log is in memory, subscriptions are hints, and group state is
-in memory. Do not describe channels as end-to-end encrypted or durable until
-the group is wired into the API and the store is backed by persistent storage.
+in memory. Do not describe channels as end-to-end encrypted or durable.
 
 ## Shielded pool
 

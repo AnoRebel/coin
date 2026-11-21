@@ -47,7 +47,34 @@ export default defineNuxtConfig({
   },
 
   // Node's built-in SQLite (Node 22.13+), so the image needs no native build.
-  content: { experimental: { sqliteConnector: "native" } },
+  content: {
+    experimental: { sqliteConnector: "native" },
+    // Every fence language used in docs/, so commands and examples are
+    // highlighted instead of falling back to plain text.
+    build: {
+      markdown: {
+        highlight: {
+          langs: [
+            "bash",
+            "diff",
+            "json",
+            "js",
+            "ts",
+            "html",
+            "css",
+            "vue",
+            "shell",
+            "sh",
+            "go",
+            "python",
+            "mdc",
+            "md",
+            "yaml",
+          ],
+        },
+      },
+    },
+  },
 
   site: {
     name: "AnoRebelCoin",

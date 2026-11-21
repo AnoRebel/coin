@@ -225,5 +225,5 @@ conservation or invariant error halts the node and is returned; do not ignore it
   lock; the file store does not, so use one process per Python data directory.
 - Do not treat the devnet faucet as a wallet service.
 
-See [operator-guide.md](operator-guide.md) for deployment and
-[integration-guide.md](integration-guide.md) for the HTTP contract.
+See [operator guide](operator-guide.md) for deployment and
+[integration guide](integration-guide.md) for the HTTP contract.

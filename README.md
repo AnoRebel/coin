@@ -8,9 +8,9 @@ assets on the same chain.
 Status: **early reference implementation**. The ledger, protocol, REST/JSON-RPC
 API, Go node, Python parity node, and a single-validator CometBFT consensus node
 are implemented and tested, and the shielded pool is live with shield, private
-transfer, and unshield. Multi-node consensus, smart contracts, MLS messaging,
-and compliance connectors are specified but **not yet implemented**. Nothing
-here is audited; do not put real value on it.
+transfer, and unshield. Multi-node consensus, smart contracts, end-to-end
+encrypted messaging, and compliance connectors are specified but **not yet
+implemented**. Nothing here is audited; do not put real value on it.
 
 ## What works today
 
@@ -38,7 +38,7 @@ here is audited; do not put real value on it.
 | CometBFT / BFT PoS consensus | ABCI app wired; single-validator devnet verified, multi-node not yet |
 | WASM contracts, templates | Specified |
 | Shielded transfers (shield, private transfer, unshield) | Implemented (Go + Python) |
-| Encrypted team messaging (MLS) | Specified |
+| Encrypted team messaging | Server-side channel groups (MLS-style, Go) |
 | ISO 20022 / ILP / EVM connectors | Specified |
 | Governance, staking lifecycle, slashing | Specified |
 | Web console, SDKs | Specified |

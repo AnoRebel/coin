@@ -217,7 +217,7 @@ curl -s http://127.0.0.1:8080/rpc -H 'Content-Type: application/json' -d '{
 }'
 ```
 
-Methods and error codes: [api-reference.md](api-reference.md#json-rpc).
+Methods and error codes: [API reference](api-reference.md#json-rpc).
 Notifications (no `id`) return `204`.
 
 ## 6. Auth and limits
@@ -352,7 +352,7 @@ arned connector settle --file pacs008.xml --config connector.json \
 
 The config holds the asset map, the limits, and the ISO account to ledger
 address table; it holds no keys. Everything else still expects your service to
-call it and carry the state. [connectors.md](connectors.md) documents each
+call it and carry the state. [connectors](connectors.md) documents each
 mapping with payloads that `go test ./tests` executes.
 
 For text notifications without webhooks, poll or use SSE and reconcile by
@@ -366,7 +366,7 @@ safest external reference.
 ```
 
 Branch on `code`, not on the message or HTTP status alone. Full table:
-[api-reference.md](api-reference.md#error-codes).
+[API reference](api-reference.md#error-codes).
 
 ## 12. Test checklist for integrators
 

@@ -64,6 +64,7 @@ type Server struct {
 	submissions submissions
 	writes      writeCache
 	shared      *idem.Shared
+	groups      *groupRegistry
 }
 
 // New builds an Echo server.
@@ -74,7 +75,7 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	if cfg.Workspace != nil && cfg.AuditGrants == nil {
 		cfg.AuditGrants = access.New("")
 	}
-	s := &Server{node: n, cfg: cfg, auth: newAuthenticator(cfg), shared: cfg.Shared}
+	s := &Server{node: n, cfg: cfg, auth: newAuthenticator(cfg), shared: cfg.Shared, groups: newGroupRegistry()}
 	if cfg.RateLimit > 0 {
 		s.lim = newLimiter(cfg.RateLimit, cfg.RateLimit*2)
 	}
@@ -154,6 +155,7 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.GET("/v1/webhooks/key", s.webhookKey)
 	e.GET("/v1/proofs/*", s.keyProof)
 	e.GET("/v1/channels/:channel/messages", s.listMessages, s.workspaceAction(workspace.ActionChannelRead))
+	e.GET("/v1/channels/:channel/group", s.getChannelGroup, s.workspaceAction(workspace.ActionChannelRead))
 	e.GET("/v1/governance/params", s.governanceParams)
 	e.GET("/v1/governance/proposals", s.listProposals)
 	e.GET("/v1/governance/proposals/:id", s.getProposal)
@@ -165,6 +167,10 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.POST("/v1/blocks/produce", s.produceBlock, s.require("admin"), s.idempotent)
 	e.POST("/v1/faucet", s.faucet, s.require("write"), s.idempotent)
 	e.POST("/v1/channels/:channel/messages", s.publishMessage, s.require("write"), s.workspaceAction(workspace.ActionChannelWrite), s.idempotent)
+	e.POST("/v1/channels/:channel/group", s.createChannelGroup, s.require("write"), s.workspaceAction(workspace.ActionChannelWrite))
+	e.POST("/v1/channels/:channel/group/commits", s.commitChannelGroup, s.require("write"), s.workspaceAction(workspace.ActionChannelWrite))
+	e.POST("/v1/channels/:channel/group/seal", s.sealChannelMessage, s.require("write"), s.workspaceAction(workspace.ActionChannelWrite))
+	e.POST("/v1/channels/:channel/group/open", s.openChannelMessage, s.require("read"), s.workspaceAction(workspace.ActionChannelRead))
 	e.PUT("/v1/admin/log-level", s.setLogLevel, s.require("admin"))
 	e.GET("/v1/workspace", s.getWorkspace)
 	e.GET("/v1/workspace/members", s.listWorkspaceMembers, s.workspaceAction(workspace.ActionMemberRead))

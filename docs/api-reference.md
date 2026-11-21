@@ -15,8 +15,8 @@ Every node also serves a read-only HTML explorer at `/explorer` (and `/`
 redirects to it) and a self-custody wallet at `/wallet`. Neither is part of this
 document: they call the same public `/v1` endpoints, and the wallet's only write
 is a signed transaction. See
-[operator-guide.md](operator-guide.md#read-only-explorer) and
-[operator-guide.md](operator-guide.md#self-custody-wallet).
+[operator guide](operator-guide.md#read-only-explorer) and
+[operator guide](operator-guide.md#self-custody-wallet).
 
 ## Authentication
 
@@ -438,6 +438,54 @@ Page:
 
 A cursor older than the channel retention window is
 `410 CURSOR_EXPIRED`; restart from `after=0`.
+
+### Channel groups
+
+One MLS-style group per channel: a per-epoch secret rotated on every membership
+change. The node holds the member keys, so this is server-side encryption and
+the node can read plaintext.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/v1/channels/{channel}/group` | Member list and current epoch |
+| POST | `/v1/channels/{channel}/group` | Create the group |
+| POST | `/v1/channels/{channel}/group/commits` | Add, remove, or update a member |
+| POST | `/v1/channels/{channel}/group/seal` | Encrypt under the current epoch |
+| POST | `/v1/channels/{channel}/group/open` | Decrypt any epoch the node holds |
+
+```json
+{"members": ["alice", "bob"]}
+```
+
+```json
+{"group": "team", "epoch": 0,
+ "members": [{"id": "alice", "identity": "5003…"}, {"id": "bob", "identity": "9678…"}]}
+```
+
+`identity` is the member's Ed25519 public key as hex; private keys never leave
+the node. A commit takes `{"action": "add|remove|update", "member": "carol",
+"signer": "alice"}`. `signer` defaults to the authenticated identity and a
+workspace member cannot sign as somebody else. `add` and `update` generate fresh
+keys; `update` rotates one member's keys. Each commit advances `epoch`.
+
+Seal takes `{"plaintext": "<base64>"}` and returns
+`{"ciphertext": "<base64>", "epoch": n}`; open takes `{"ciphertext": "<base64>"}`
+and returns `{"plaintext": "<base64>"}`. Byte fields are base64 because they are
+Go `[]byte` in JSON. Messages sealed in an earlier epoch stay readable because
+the node keeps every secret it saw.
+
+| Status | Code | When |
+| --- | --- | --- |
+| 404 | `GROUP_NOT_FOUND` | The channel has no group |
+| 409 | `GROUP_EXISTS` | The channel already has a group |
+| 404 | `MEMBER_NOT_FOUND` | The named member is not in the group |
+| 409 | `MEMBER_EXISTS` | `add` names a current member |
+| 409 | `STALE_EPOCH` | A commit does not extend the current epoch |
+| 403 | `NOT_GROUP_MEMBER` | The signer is not a member |
+| 403 | `BAD_SIGNATURE` | The commit signature does not verify |
+| 400 | `INVALID_GROUP` | Malformed member, ciphertext, or group state |
+
+Groups are in memory; a restart drops them.
 
 ### Events
 

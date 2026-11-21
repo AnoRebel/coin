@@ -376,7 +376,7 @@ threshold/velocity rules and freezes only rule IDs named in the freeze policy;
 `travelrule` carries originator and beneficiary data; `vc` verifies
 verifiable-credential presentations for issuer, subject, and expiry;
 `profile` implements the `fatf`, `mica`, and `iso20022` compliance profiles.
-See [security.md](security.md) for the threat model and what each control does
+See [security](security.md) for the threat model and what each control does
 not cover.
 
 ## Wiring checklist
