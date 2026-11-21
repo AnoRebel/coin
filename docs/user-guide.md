@@ -448,7 +448,8 @@ uv run arne proof --key "balance/arce-devnet1.../arce:devnet"
 ```
 
 To verify independently, fetch `/v1/status`, take `state_root`, and verify the
-siblings with `arne.smt` (Python) or `internal/smt` (Go). A proof with
+siblings with the Python or Go SMT implementation (the [repository
+map](developer-guide.md#repository-map) names both). A proof with
 `"included": false` proves the key is absent at that root.
 
 ## 10. Batch payments
@@ -506,9 +507,10 @@ logged. Access stops at `until` without any manual cleanup.
 
 Audit records can be exported as a hash-chained log: each record commits to the
 previous one, so an edited, reordered, or removed entry fails verification.
-This export is a library today (`internal/audit`, `arne.audit`); the workspace
-JSONL file is not chained yet. Anchoring the newest hash somewhere external is
-what detects truncation.
+This export is a library today (see [hash-chained audit
+logs](developer-guide.md#hash-chained-audit-logs)); the workspace JSONL file is
+not chained yet. Anchoring the newest hash somewhere external is what detects
+truncation.
 
 ## 12. Recovery and key safety
 
