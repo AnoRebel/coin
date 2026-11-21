@@ -1086,6 +1086,12 @@ err = group.Apply(commit, "alice", aliceSeed) // bob gets ErrNotMember
   `commit`, `apply`, `seal`, `open`) and the same five HTTP routes. Commits and
   epoch envelopes are byte-compatible: the Go and Python implementations
   exchange welcomes, sealed messages, and signed commits unchanged.
+  `TestMLSInteropGoPython` keeps that honest. Go creates a group, adds a member,
+  and seals at two epochs; `python/arne/mlscheck.py` joins from the Go welcome,
+  opens both messages, seals its own, removes a member, and returns a commit and
+  a welcome; Go then opens the Python ciphertext, applies the Python commit, and
+  joins from the Python welcome. Key derivation, the epoch AEAD, the signed
+  commit body, and both envelope formats are checked in one round trip.
 
 `shortcut:` the log is in memory, subscriptions are hints, and group state is
 in memory. Do not describe channels as end-to-end encrypted or durable.
