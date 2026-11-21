@@ -32,8 +32,9 @@ func TestExplorerServesReadOnlyPage(t *testing.T) {
 	body := w.Body.String()
 	for _, want := range []string{
 		"ARNE explorer", "/v1/blocks?limit=20", "/v1/transactions/", "/v1/accounts/",
-		"/v1/validators", "/v1/governance/params", "/v1/governance/proposals?limit=100",
-		"#/validators", "#/governance",
+		"/v1/validators", "/v1/shielded/reserves", "/v1/shielded/circuits", "/v1/shielded/policy",
+		"/v1/governance/params", "/v1/governance/proposals?limit=100",
+		"#/validators", "#/shielded", "#/governance",
 		`<link rel="stylesheet" href="/explorer/theme.css">`,
 		`<link rel="stylesheet" href="/explorer/app.css">`,
 		`<script type="module" nonce="`, `from "/explorer/live.js"`, `/v1/events?stream=blocks`,

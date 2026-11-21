@@ -75,6 +75,7 @@ const explorerHTML = `<!doctype html>
 <a href="#/" data-nav="blocks">Blocks</a>
 <a href="#/assets" data-nav="assets">Assets</a>
 <a href="#/validators" data-nav="validators">Validators</a>
+<a href="#/shielded" data-nav="shielded">Shielded</a>
 <a href="#/governance" data-nav="governance">Governance</a>
 <a href="/wallet">Wallet</a>
 <a href="/workspace">Workspace</a>
@@ -265,6 +266,7 @@ function render() {
     : parts[0] === "account" ? function () { return account(parts[1]); }
     : parts[0] === "asset" ? function () { return asset(decodeURIComponent(parts.slice(1).join("/"))); }
     : parts[0] === "validators" ? validators
+    : parts[0] === "shielded" ? shielded
     : parts[0] === "governance" ? governance
     : parts[0] === "proposal" ? function () { return proposal(parts[1]); }
     : function () { return Promise.reject(new Error("unknown route")); };
@@ -272,7 +274,7 @@ function render() {
     view.querySelectorAll(".skeleton-rows").forEach(function (node) { node.remove(); });
     // a failed fetch still needs a heading, or the page has no name at all
     if (!view.querySelector("h1")) {
-      var titles = { "": "Latest blocks", block: "Block", tx: "Transaction", account: "Account", assets: "Assets", asset: "Asset", validators: "Validators", governance: "Governance", proposal: "Proposal" };
+      var titles = { "": "Latest blocks", block: "Block", tx: "Transaction", account: "Account", assets: "Assets", asset: "Asset", validators: "Validators", shielded: "Shielded pool", governance: "Governance", proposal: "Proposal" };
       view.insertBefore(pageHead(titles[parts[0]] || "Explorer", ""), view.firstChild);
     }
     view.append(note(String(error.message || error), true));
@@ -399,6 +401,52 @@ function validators() {
     done(table(["Address", "Key type", "Voting power", "Proposer priority"], body.items.map(function (v) {
       return [monoShort(v.address), v.pub_key_type, v.voting_power, v.proposer_priority];
     }), [2, 3]));
+  });
+}
+
+function shielded() {
+  var done = placeholder(5);
+  return Promise.all([
+    loadAssets(),
+    api("/v1/shielded/reserves"),
+    api("/v1/shielded/circuits"),
+    api("/v1/shielded/policy")
+  ]).then(function (results) {
+    var reserves = results[1].reserves || [];
+    var circuits = results[2].circuits || [];
+    var policy = results[3] || {};
+    view.insertBefore(pageHead("Shielded pool", "The confidential pool hides amounts and assets. This view shows only what the chain makes public: reserves, circuit versions, and the transfer policy."), view.firstChild);
+    var box = el("div");
+    box.append(el("h2", "Reserves"));
+    if (!reserves.length) {
+      box.append(emptyState("No reserves", "Nothing is in the shielded pool."));
+    } else {
+      box.append(table(["Asset", "Amount"], reserves.map(function (r) {
+        return [link("#/asset/" + encodeURIComponent(r.asset), r.asset), amount(r.asset, r.amount)];
+      }), [1]));
+    }
+    box.append(el("h2", "Circuits"));
+    if (!circuits.length) {
+      box.append(emptyState("No circuits", "This chain has not committed a proof circuit."));
+    } else {
+      box.append(table(["Version", "Digest", "Activated", "Deprecated"], circuits.map(function (c) {
+        return [c.version, monoShort(c.digest), c.activated_at, c.deprecated_at || "—"];
+      })));
+    }
+    box.append(el("h2", "Compliance policy"));
+    var doc = policy.policy;
+    if (!doc) {
+      box.append(emptyState("No policy", "The pool has no confidential-transfer policy."));
+    } else {
+      var versions = doc.versions || [];
+      box.append(facts([["Active version", policy.active || "none"], ["Versions", versions.length]]));
+      if (versions.length) {
+        box.append(table(["Version", "Activation height", "Default", "Rules"], versions.map(function (v) {
+          return [v.version, v.activation_height, (v.default && v.default.decision) || "—", (v.rules || []).length];
+        }), [1, 3]));
+      }
+    }
+    done(box);
   });
 }
 

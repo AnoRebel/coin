@@ -365,6 +365,10 @@ no external requests, so it works on an air-gapped node:
 - an account's nonce, auth, and balances
 - the asset list and one asset's supply, burned amount, and issuer
 - the consensus validator set, with voting power and proposer priority
+- the shielded pool's public surface: reserves per asset, the committed proof
+  circuit versions with their activation and deprecation heights, and the
+  confidential-transfer policy with each version's activation height, default
+  decision, and rule count
 - governance parameters, the proposal list, and one proposal with its actions
   and votes
 - a search box that accepts a block height, 64-character transaction hash,
