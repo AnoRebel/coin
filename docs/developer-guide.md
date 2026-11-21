@@ -1209,6 +1209,12 @@ e = SHA-256(nullifier domain || version || pk || cm || nf || R1 || R2)
 has no committed circuit (`ErrProof`), so a prover cannot skip version
 agreement by inventing a number.
 
+Every shielded wire parser is fuzzed nightly: `FuzzParsePoint`, `FuzzEnvelope`,
+`FuzzNullifierProof`, and `FuzzValueProof` in `internal/shielded` feed random
+points, sealed notes, spend proofs, and range proofs and require a clean error
+instead of a panic. A valid seed for each target keeps the corpus from drifting
+into only malformed input.
+
 `GET /v1/shielded/circuits` lists every commitment,
 `GET /v1/shielded/circuits/{version}` returns one, and
 `GET /v1/shielded/circuits?height=N` returns the one active at a height. The

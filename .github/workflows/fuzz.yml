@@ -25,6 +25,14 @@ jobs:
             target: FuzzLifecycle
           - package: ./internal/contracts
             target: FuzzLifecycle
+          - package: ./internal/shielded
+            target: FuzzParsePoint
+          - package: ./internal/shielded
+            target: FuzzEnvelope
+          - package: ./internal/shielded
+            target: FuzzNullifierProof
+          - package: ./internal/shielded
+            target: FuzzValueProof
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
