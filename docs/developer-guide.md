@@ -1041,7 +1041,8 @@ page, err := store.Read("team", 0, 100) // after=0 starts at the oldest
 
 ### Group epochs
 
-`internal/mls` supplies the ciphertext for encrypted channels. It implements
+`internal/mls` (mirrored by `python/arne/mls.py`) supplies the ciphertext for
+encrypted channels. It implements
 the MLS group-key model — one secret per epoch, rotated on every add, remove,
 or update — not RFC 9420 on the wire. There is no TreeKEM, HPKE, KeyPackage,
 Welcome framing, or proposal system; commits are Ed25519-signed canonical CBOR
@@ -1081,6 +1082,10 @@ err = group.Apply(commit, "alice", aliceSeed) // bob gets ErrNotMember
   sealed epoch secret and member list and would move `Seal`/`Open` into the
   client. `shortcut:` the wire format is ARNE-specific; adopting RFC 9420 would
   replace it.
+- Python exposes the same group core in `python/arne/mls.py` (`new`, `join`,
+  `commit`, `apply`, `seal`, `open`) and the same five HTTP routes. Commits and
+  epoch envelopes are byte-compatible: the Go and Python implementations
+  exchange welcomes, sealed messages, and signed commits unchanged.
 
 `shortcut:` the log is in memory, subscriptions are hints, and group state is
 in memory. Do not describe channels as end-to-end encrypted or durable.

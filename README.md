@@ -38,7 +38,7 @@ implemented**. Nothing here is audited; do not put real value on it.
 | CometBFT / BFT PoS consensus | ABCI app wired; single-validator devnet verified, multi-node not yet |
 | WASM contracts, templates | Specified |
 | Shielded transfers (shield, private transfer, unshield) | Implemented (Go + Python) |
-| Encrypted team messaging | Server-side channel groups (MLS-style, Go) |
+| Encrypted team messaging | Server-side channel groups (MLS-style, Go + Python) |
 | ISO 20022 / ILP / EVM connectors | Specified |
 | Governance, staking lifecycle, slashing | Specified |
 | Web console, SDKs | Specified |
