@@ -335,6 +335,12 @@
   font-size: var(--type-body-sm);
   overflow-wrap: anywhere;
 }
+/* Event attributes sit inside a table cell, so the label column shrinks. */
+.facts.compact {
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0 var(--space-3);
+}
+.facts.compact dt { padding-top: 0; }
 
 .mono { font-family: var(--font-family-mono); font-size: 0.92em; }
 .num {

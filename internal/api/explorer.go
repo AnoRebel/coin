@@ -347,24 +347,49 @@ function block(height) {
   });
 }
 
+// eventAttrs renders an event's attributes as key/value rows instead of raw
+// JSON. A public amount is formatted with the asset's decimals; long hex stays
+// monospaced so hashes and addresses are copyable.
+function eventAttrs(attrs) {
+  var dl = el("dl", null, { class: "facts compact" });
+  var source = attrs || {};
+  var asset = source.asset;
+  Object.keys(source).forEach(function (key) {
+    var value = source[key];
+    if (value === "" || value === null || value === undefined) return;
+    var text = String(value);
+    if (key === "amount" && asset && /^[0-9]+$/.test(text)) text = amount(asset, text);
+    dl.append(el("dt", key));
+    var dd = el("dd");
+    var machine = /^[0-9a-f]{32,}$/i.test(text) || /^(?:arce|arne)[a-z0-9-]*1[0-9a-z]{20,}$/i.test(text);
+    dd.append(machine ? mono(text) : document.createTextNode(text));
+    dl.append(dd);
+  });
+  return dl;
+}
+
 function tx(hash) {
   if (!hash) return Promise.reject(new Error("missing transaction hash"));
   var done = placeholder(3);
-  return api("/v1/transactions/" + encodeURIComponent(hash)).then(function (r) {
+  // Asset decimals only improve formatting; a failed lookup must not hide the
+  // receipt, so fall back to base units.
+  return loadAssets().catch(function () { return []; }).then(function () {
+    return api("/v1/transactions/" + encodeURIComponent(hash));
+  }).then(function (r) {
     view.insertBefore(pageHead("Transaction", short(r.hash), "#/", "All blocks"), view.firstChild);
     var panel = el("section", null, { class: "panel" });
     panel.append(facts([
       ["Hash", mono(r.hash)],
       ["Block", r.height ? link("#/block/" + r.height, r.height) : ""],
       ["Result", badge(r.success ? "ok" : (r.code || "failed"), r.success ? "ok" : "bad")],
-      ["Fee", r.fee ? r.fee + " " + (r.fee_asset || "") : ""],
+      ["Fee", r.fee ? amount(r.fee_asset, r.fee) + " " + (r.fee_asset || "") : ""],
     ]));
     done(panel);
     view.append(el("h2", "Events"));
     var events = r.events || [];
     if (!events.length) { view.append(emptyState("No events", "The transaction changed no state.")); return; }
-    view.append(table(["Type", "Attributes"], events.map(function (e) {
-      return [e.type, mono(JSON.stringify(e.attrs))];
+    view.append(table(["Type", "Details"], events.map(function (e) {
+      return [e.type, eventAttrs(e.attrs)];
     })));
   });
 }

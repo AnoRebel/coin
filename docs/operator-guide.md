@@ -361,7 +361,9 @@ no external requests, so it works on an air-gapped node:
 
 - latest blocks, with transaction count and proposer
 - a block, with each transaction's result, fee, and events
-- a transaction receipt, including `transfer` and other receipt events
+- a transaction receipt, including `transfer` and other receipt events, with
+  each event's attributes shown as key/value rows; public amounts are formatted
+  with the asset's decimals and addresses and hashes stay monospaced
 - an account's nonce, auth, and balances
 - the asset list and one asset's supply, burned amount, and issuer
 - the consensus validator set, with voting power and proposer priority
