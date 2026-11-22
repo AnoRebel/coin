@@ -86,4 +86,14 @@ provide("navigation", navigation);
 [data-slot="root"]:has(> a[data-slot="link"]):has(> span.hidden) > a[data-slot="link"] {
   grid-column: 1 / -1;
 }
+
+/*
+ * The footer container uses the page gutter (32px), but the sidebar links sit
+ * 16px further in. Match that inset so the copyright lines up with the nav.
+ */
+@media (min-width: 1024px) {
+  footer [data-slot="left"] {
+    padding-inline-start: 1rem;
+  }
+}
 </style>
