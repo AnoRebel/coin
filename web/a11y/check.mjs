@@ -19,6 +19,7 @@ const cases = [
   { name: "explorer-validators", path: "/explorer#/validators" },
   { name: "explorer-governance", path: "/explorer#/governance" },
   { name: "explorer-assets", path: "/explorer#/assets" },
+  { name: "explorer-shielded", path: "/explorer#/shielded" },
   { name: "wallet-setup", path: "/wallet" },
   { name: "wallet-account", path: "/wallet", wallet: true },
   { name: "workspace-session", path: "/workspace" },

@@ -193,6 +193,7 @@
   margin: 0 auto;
   padding: var(--space-8) var(--app-gutter) var(--space-16);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-6);
   align-content: start;
 }
@@ -350,6 +351,8 @@
 
 .table-wrap {
   overflow-x: auto;
+  min-inline-size: 0;
+  max-inline-size: 100%;
   border: var(--border-width-hairline) solid var(--border-subtle);
   border-radius: var(--radius-md);
   background: var(--surface-raised-1);
