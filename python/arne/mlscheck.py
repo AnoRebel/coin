@@ -16,8 +16,7 @@ from typing import Any
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from . import memo
-from . import mls
+from . import memo, mls
 
 
 def _member(spec: dict[str, str]) -> tuple[mls.Member, bytes, mls.Signer]:

@@ -886,6 +886,42 @@ def cmd_asset_register(args: argparse.Namespace) -> int:
     return _submit(args.url, _signed_tx(args, types.TX_REGISTER_ASSET, payload), args.wait)
 
 
+def _channel_group_path(channel: str) -> str:
+    from urllib.parse import quote
+
+    return f"/v1/channels/{quote(channel, safe='')}/group"
+
+
+def cmd_channel_group_create(args: argparse.Namespace) -> int:
+    print(json.dumps(_post(args.url, _channel_group_path(args.channel), {"members": args.member}), indent=2))
+    return 0
+
+
+def cmd_channel_group_show(args: argparse.Namespace) -> int:
+    print(json.dumps(_get(args.url, _channel_group_path(args.channel)), indent=2))
+    return 0
+
+
+def cmd_channel_group_commit(args: argparse.Namespace) -> int:
+    payload = {"action": args.action, "member": args.member}
+    if args.signer:
+        payload["signer"] = args.signer
+    print(json.dumps(_post(args.url, _channel_group_path(args.channel) + "/commits", payload), indent=2))
+    return 0
+
+
+def cmd_channel_group_seal(args: argparse.Namespace) -> int:
+    payload = {"plaintext": base64.b64encode(args.text.encode()).decode()}
+    print(json.dumps(_post(args.url, _channel_group_path(args.channel) + "/seal", payload), indent=2))
+    return 0
+
+
+def cmd_channel_group_open(args: argparse.Namespace) -> int:
+    payload = {"ciphertext": args.ciphertext}
+    print(json.dumps(_post(args.url, _channel_group_path(args.channel) + "/open", payload), indent=2))
+    return 0
+
+
 # --- parser ---
 
 
@@ -1080,6 +1116,37 @@ def build_parser() -> argparse.ArgumentParser:
     connector_settle.add_argument("--url", default=DEFAULT_URL)
     connector_settle.add_argument("--wait", action="store_true")
     connector_settle.set_defaults(func=cmd_connector_settle)
+
+    channel = sub.add_parser("channel", help="manage a team channel's group")
+    channel_sub = channel.add_subparsers(dest="channel_command", required=True)
+    group = channel_sub.add_parser("group", help="manage the channel's MLS group")
+    group_sub = group.add_subparsers(dest="group_command", required=True)
+    group_create = group_sub.add_parser("create", help="create the group with one key pair per member")
+    group_create.add_argument("--channel", required=True, help="channel label")
+    group_create.add_argument("--member", action="append", required=True, help="member id (repeatable)")
+    group_create.add_argument("--url", default=DEFAULT_URL)
+    group_create.set_defaults(func=cmd_channel_group_create)
+    group_show = group_sub.add_parser("show", help="show the member list and current epoch")
+    group_show.add_argument("--channel", required=True, help="channel label")
+    group_show.add_argument("--url", default=DEFAULT_URL)
+    group_show.set_defaults(func=cmd_channel_group_show)
+    group_commit = group_sub.add_parser("commit", help="add, remove, or rotate a member")
+    group_commit.add_argument("--channel", required=True, help="channel label")
+    group_commit.add_argument("--action", required=True, help="add, remove, or update")
+    group_commit.add_argument("--member", required=True, help="member id")
+    group_commit.add_argument("--signer", default="", help="member signing the commit")
+    group_commit.add_argument("--url", default=DEFAULT_URL)
+    group_commit.set_defaults(func=cmd_channel_group_commit)
+    group_seal = group_sub.add_parser("seal", help="encrypt text under the current epoch key")
+    group_seal.add_argument("--channel", required=True, help="channel label")
+    group_seal.add_argument("--text", required=True)
+    group_seal.add_argument("--url", default=DEFAULT_URL)
+    group_seal.set_defaults(func=cmd_channel_group_seal)
+    group_open = group_sub.add_parser("open", help="decrypt a ciphertext from any epoch")
+    group_open.add_argument("--channel", required=True, help="channel label")
+    group_open.add_argument("--ciphertext", required=True, help="base64 ciphertext")
+    group_open.add_argument("--url", default=DEFAULT_URL)
+    group_open.set_defaults(func=cmd_channel_group_open)
 
     migrate = sub.add_parser("migrate", help="inspect or migrate the on-disk schema")
     migrate.add_argument("--data-dir", required=True)

@@ -1083,7 +1083,8 @@ err = group.Apply(commit, "alice", aliceSeed) // bob gets ErrNotMember
   client. `shortcut:` the wire format is ARNE-specific; adopting RFC 9420 would
   replace it.
 - Python exposes the same group core in `python/arne/mls.py` (`new`, `join`,
-  `commit`, `apply`, `seal`, `open`) and the same five HTTP routes. Commits and
+  `commit`, `apply`, `seal`, `open`), the same five HTTP routes, and the same
+  `arne channel group create|show|commit|seal|open` commands. Commits and
   epoch envelopes are byte-compatible: the Go and Python implementations
   exchange welcomes, sealed messages, and signed commits unchanged.
   `TestMLSInteropGoPython` keeps that honest. Go creates a group, adds a member,
