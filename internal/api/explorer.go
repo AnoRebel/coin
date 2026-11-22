@@ -415,7 +415,7 @@ function account(address) {
     var balances = Object.keys(a.balances || {});
     if (!balances.length) { view.append(emptyState("No balances", "This account holds no assets.")); return; }
     view.append(table(["Asset", "Amount"], balances.map(function (id) {
-      return [link("#/asset/" + encodeURIComponent(id), id), a.balances[id]];
+      return [link("#/asset/" + encodeURIComponent(id), id), amount(id, a.balances[id])];
     }), [1]));
   });
 }
