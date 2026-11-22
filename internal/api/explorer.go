@@ -318,7 +318,9 @@ function prependBlock(b) {
 function block(height) {
   if (!height) return Promise.reject(new Error("missing block height"));
   var done = placeholder(6);
-  return api("/v1/blocks/" + encodeURIComponent(height)).then(function (b) {
+  return loadAssets().catch(function () { return []; }).then(function () {
+    return api("/v1/blocks/" + encodeURIComponent(height));
+  }).then(function (b) {
     view.insertBefore(pageHead("Block " + b.height, time(b.time), "#/", "All blocks"), view.firstChild);
     var panel = el("section", null, { class: "panel" });
     var head = el("div", null, { class: "panel-head" });
@@ -341,7 +343,7 @@ function block(height) {
       view.append(table(["Hash", "Result", "Fee", "Events"], receipts.map(function (r) {
         var result = r.error ? badge(r.error, "bad") : badge(r.success ? "ok" : (r.code || "failed"), r.success ? "ok" : "bad");
         var events = (r.events || []).map(function (e) { return e.type; }).join(", ");
-        return [link("#/tx/" + r.hash, short(r.hash)), result, r.fee ? r.fee + " " + r.fee_asset : "", events];
+        return [link("#/tx/" + r.hash, short(r.hash)), result, r.fee ? amount(r.fee_asset, r.fee) + " " + (r.fee_asset || "") : "", events];
       }), [2]));
     });
   });
