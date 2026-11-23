@@ -371,10 +371,13 @@ no external requests, so it works on an air-gapped node:
   circuit versions with their activation and deprecation heights, and the
   confidential-transfer policy with each version's activation height, default
   decision, and rule count
+- one shielded note by commitment: its asset, owner key, value commitment,
+  binding scalar, sealed payload, and whether it has been spent
 - governance parameters, the proposal list, and one proposal with its actions
   and votes
 - a search box that accepts a block height, 64-character transaction hash,
-  32-character proposal ID, account address, or asset id
+  96-character note commitment, 32-character proposal ID, account address, or
+  asset id
 
 Styling comes from the crystal-neuo v4 design system, vendored as
 `internal/api/explorer/theme.css` and served at `/explorer/theme.css`, with the

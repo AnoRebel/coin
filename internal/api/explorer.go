@@ -81,7 +81,7 @@ const explorerHTML = `<!doctype html>
 <a href="/workspace">Workspace</a>
 </nav>
 <span class="spacer"></span>
-<form id="search" role="search"><input id="q" aria-label="Search height, transaction, address, or asset" placeholder="Search height, tx, address, asset"></form>
+<form id="search" role="search"><input id="q" aria-label="Search height, transaction, address, asset, or note" placeholder="Search height, tx, address, asset, note"></form>
 <span id="status" class="status-pill" role="status">connecting</span>
 <details class="appearance">
 <summary>Appearance</summary>
@@ -245,6 +245,7 @@ function navFor(parts) {
   if (section === "block" || section === "tx" || section === "account") section = "blocks";
   if (section === "asset") section = "assets";
   if (section === "proposal") section = "governance";
+  if (section === "note") section = "shielded";
   document.querySelectorAll(".site-nav a[data-nav]").forEach(function (node) {
     if (node.dataset.nav === section) node.setAttribute("aria-current", "page");
     else node.removeAttribute("aria-current");
@@ -269,12 +270,13 @@ function render() {
     : parts[0] === "shielded" ? shielded
     : parts[0] === "governance" ? governance
     : parts[0] === "proposal" ? function () { return proposal(parts[1]); }
+    : parts[0] === "note" ? function () { return shieldedNote(parts[1]); }
     : function () { return Promise.reject(new Error("unknown route")); };
   run().catch(function (error) {
     view.querySelectorAll(".skeleton-rows").forEach(function (node) { node.remove(); });
     // a failed fetch still needs a heading, or the page has no name at all
     if (!view.querySelector("h1")) {
-      var titles = { "": "Latest blocks", block: "Block", tx: "Transaction", account: "Account", assets: "Assets", asset: "Asset", validators: "Validators", shielded: "Shielded pool", governance: "Governance", proposal: "Proposal" };
+      var titles = { "": "Latest blocks", block: "Block", tx: "Transaction", account: "Account", assets: "Assets", asset: "Asset", validators: "Validators", shielded: "Shielded pool", note: "Shielded note", governance: "Governance", proposal: "Proposal" };
       view.insertBefore(pageHead(titles[parts[0]] || "Explorer", ""), view.firstChild);
     }
     view.append(note(String(error.message || error), true));
@@ -442,7 +444,7 @@ function shielded() {
     var reserves = results[1].reserves || [];
     var circuits = results[2].circuits || [];
     var policy = results[3] || {};
-    view.insertBefore(pageHead("Shielded pool", "The confidential pool hides amounts and assets. This view shows only what the chain makes public: reserves, circuit versions, and the transfer policy."), view.firstChild);
+    view.insertBefore(pageHead("Shielded pool", "The confidential pool hides amounts and assets. This view shows only what the chain makes public: reserves, circuit versions, and the transfer policy. Paste a note commitment into search to inspect one note."), view.firstChild);
     var box = el("div");
     box.append(el("h2", "Reserves"));
     if (!reserves.length) {
@@ -474,6 +476,27 @@ function shielded() {
       }
     }
     done(box);
+  });
+}
+
+function shieldedNote(commitment) {
+  if (!commitment) return Promise.reject(new Error("missing note commitment"));
+  var done = placeholder(4);
+  return loadAssets().catch(function () { return []; }).then(function () {
+    return api("/v1/shielded/notes/" + encodeURIComponent(commitment));
+  }).then(function (n) {
+    view.insertBefore(pageHead("Shielded note", short(n.commitment), "#/shielded", "Shielded pool"), view.firstChild);
+    var panel = el("section", null, { class: "panel" });
+    panel.append(facts([
+      ["Commitment", mono(n.commitment)],
+      ["Asset", link("#/asset/" + encodeURIComponent(n.asset), n.asset)],
+      ["Owner key", mono(n.owner)],
+      ["Value commitment", mono(n.cv)],
+      ["Binding scalar", mono(n.d)],
+      ["State", n.spent ? badge("spent", "warn") : badge("unspent", "ok")],
+      ["Sealed payload", mono(n.enc)],
+    ]));
+    done(panel);
   });
 }
 
@@ -573,6 +596,7 @@ document.getElementById("search").addEventListener("submit", function (event) {
   if (!q) return;
   if (/^[0-9]+$/.test(q)) location.hash = "#/block/" + q;
   else if (q.indexOf(":") > 0) location.hash = "#/asset/" + encodeURIComponent(q);
+  else if (/^[0-9a-f]{96}$/.test(q)) location.hash = "#/note/" + q;
   else if (/^[0-9a-f]{64}$/.test(q)) location.hash = "#/tx/" + q;
   else if (/^[0-9a-f]{32}$/.test(q)) location.hash = "#/proposal/" + q;
   else location.hash = "#/account/" + encodeURIComponent(q);

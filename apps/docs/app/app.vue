@@ -88,12 +88,13 @@ provide("navigation", navigation);
 }
 
 /*
- * The footer container uses the page gutter (32px), but the sidebar links sit
- * 16px further in. Match that inset so the copyright lines up with the nav.
+ * The footer container uses the page gutter (32px), but the sidebar link
+ * labels sit 26px further in (16px item inset + 10px link padding). Match
+ * that inset so the copyright lines up with the nav labels, not the pills.
  */
 @media (min-width: 1024px) {
   footer [data-slot="left"] {
-    padding-inline-start: 1rem;
+    padding-inline-start: 1.625rem;
   }
 }
 </style>
