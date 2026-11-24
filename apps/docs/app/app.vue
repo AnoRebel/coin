@@ -88,6 +88,16 @@ provide("navigation", navigation);
 }
 
 /*
+ * Inline code is one unbreakable token, so a long metric name in a sentence
+ * pushes the whole page past a phone's width. Let it break anywhere, except in
+ * table cells, where tables already scroll and `anywhere` would squeeze
+ * columns down to a single character.
+ */
+main :not(pre, td, th) > code {
+  overflow-wrap: anywhere;
+}
+
+/*
  * The footer container uses the page gutter (32px), but the sidebar link
  * labels sit 26px further in (16px item inset + 10px link padding). Match
  * that inset so the copyright lines up with the nav labels, not the pills.
