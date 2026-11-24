@@ -167,6 +167,22 @@ func TestNullifierIsDeterministicAndKeyed(t *testing.T) {
 	}
 }
 
+func TestNullifierBaseRebuildsTheNullifier(t *testing.T) {
+	spend := spendKey(t, 6)
+	cm, err := (Note{Asset: "arce:devnet", Amount: 9, Owner: spend.Owner(), Rcm: [32]byte{4}}).Commitment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	basePoint := NullifierBase(cm)
+	base, err := parsePoint(basePoint[:])
+	if err != nil {
+		t.Fatalf("exported base is not a point: %v", err)
+	}
+	if got := pointOf(mulPoint(spend.nk, base)); got != spend.Nullifier(cm) {
+		t.Fatal("a client using the exported base computes a different nullifier")
+	}
+}
+
 func TestNullifierProof(t *testing.T) {
 	spend := spendKey(t, 3)
 	other := spendKey(t, 4)

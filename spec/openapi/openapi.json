@@ -515,6 +515,10 @@
                           },
                           "spent": {
                             "type": "boolean"
+                          },
+                          "nullifier_base": {
+                            "type": "string",
+                            "description": "H(cm), the public nullifier base a spender needs; hex."
                           }
                         }
                       }
@@ -595,6 +599,10 @@
                     },
                     "spent": {
                       "type": "boolean"
+                    },
+                    "nullifier_base": {
+                      "type": "string",
+                      "description": "H(cm), the public nullifier base a spender needs; hex."
                     }
                   }
                 }

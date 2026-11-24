@@ -26,6 +26,11 @@ func nullifierBase(cm Point) *bls12381.G1 {
 	return hashToG1Parts(nullifierDomain, cm[:])
 }
 
+// NullifierBase returns H(cm), the public hash-to-curve base a spender needs.
+// It is deterministic and reveals nothing, so a wallet that cannot compute
+// hash-to-curve can fetch it with the note.
+func NullifierBase(cm Point) Point { return pointOf(nullifierBase(cm)) }
+
 // NullifierProof proves log_G(pk) == log_H(cm)(nf) for the note's owner key and
 // nullifier. It is a Chaum-Pedersen proof made non-interactive with
 // Fiat-Shamir: two scalars, 64 bytes.

@@ -1293,9 +1293,15 @@ of a deposit or withdrawal as public.
 
 The stored note record is `asset`, `owner`, `cv`, `d`, and `enc`; `enc` is an
 AEAD ciphertext and the rest are points or a binding scalar. No plaintext amount
-is stored, and `GET /v1/shielded/notes` returns the same fields. A receipt for a
-private transfer carries only `asset`, `inputs`, and `outputs`, so the API
+is stored, and `GET /v1/shielded/notes` returns the same fields plus three the
+node derives on read: `commitment`, `spent`, and `nullifier_base`. A receipt for
+a private transfer carries only `asset`, `inputs`, and `outputs`, so the API
 response and the block explorer cannot reconstruct the hidden value.
+
+`nullifier_base` is `H(cm)`, the hash-to-curve base a spender needs to compute
+`nf = nk * H(cm)` and prove the nullifier. It is public and deterministic, so a
+client that cannot compute hash-to-curve can fetch it with the note; a wrong
+value can only produce a proof the ledger rejects.
 
 Node logs are JSON on stderr and pass through a redacting handler. Attribute
 names that look like credentials are replaced with `[REDACTED]`, including
@@ -1348,6 +1354,28 @@ The pool keeps a derived owner index at `shielded/owner/<owner>/<cm>` so a walle
 finds its notes without scanning the whole pool. The index is written on insert
 and is not consensus-critical: the note record at `shielded/note/<cm>` is
 authoritative, and a missing index entry only hides a note from `scan`.
+
+### The browser client
+
+The node-served wallet does the same work without a terminal. `internal/api/wallet/shielded.js`
+is a second implementation of the pool client: commitments, range proofs,
+binding differences, nullifiers, spend proofs, and sealed envelopes, built on
+`bls.js` (BLS12-381 G1 arithmetic and compression) and `memo.js` (X25519,
+HKDF-SHA-256, ChaCha20-Poly1305, and canonical CBOR). `internal/api/wallet/shielded.test.js`
+replays `spec/vectors/shielded.json` byte for byte, so a change to either
+implementation fails before a wallet can sign.
+
+Two things the browser client does differently, both on purpose:
+
+- It never computes hash-to-curve. The three Pedersen generators are pinned
+  constants and the per-note nullifier base arrives in the notes response.
+- The three modules are served as separate files and imported only when a
+  wallet opens the private pool, so a visitor who never opens it never
+  downloads the curve arithmetic.
+
+The wallet derives the same shielded seed as the CLI,
+`SHA-256("arne-shielded-wallet-v1:" || mnemonic)`, so a note created in one is
+readable in the other.
 
 ## Hash-chained audit logs
 

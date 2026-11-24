@@ -84,6 +84,69 @@ function write(out, value, depth) {
   throw new Error("cbor: unsupported " + typeof value);
 }
 
+// decode reads the canonical CBOR the node writes: nil, booleans, unsigned and
+// negative integers, byte strings, text, arrays, and maps with text keys. The
+// wallet only reads what it wrote, so tags and floats are rejected.
+export function decode(bytes) {
+  const state = { at: 0 };
+  const value = read(bytes, state, 0);
+  if (state.at !== bytes.length) throw new Error("cbor: trailing bytes");
+  return value;
+}
+
+function read(bytes, state, depth) {
+  if (depth > 64) throw new Error("cbor: depth limit");
+  const head = bytes[state.at++];
+  if (head === undefined) throw new Error("cbor: truncated");
+  if (head === 0xf6) return null;
+  if (head === 0xf5) return true;
+  if (head === 0xf4) return false;
+  const major = head >> 5;
+  const info = head & 31;
+  const arg = readArg(bytes, state, info);
+  switch (major) {
+    case 0: return arg;
+    case 1: return -1n - arg;
+    case 2: return take(bytes, state, Number(arg));
+    case 3: return new TextDecoder().decode(take(bytes, state, Number(arg)));
+    case 4: {
+      const out = [];
+      for (let i = 0n; i < arg; i++) out.push(read(bytes, state, depth + 1));
+      return out;
+    }
+    case 5: {
+      const out = {};
+      for (let i = 0n; i < arg; i++) {
+        const key = read(bytes, state, depth + 1);
+        if (typeof key !== "string") throw new Error("cbor: map key is not text");
+        out[key] = read(bytes, state, depth + 1);
+      }
+      return out;
+    }
+    default: throw new Error("cbor: unsupported major type " + major);
+  }
+}
+
+function readArg(bytes, state, info) {
+  if (info < 24) return BigInt(info);
+  const width = info === 24 ? 1 : info === 25 ? 2 : info === 26 ? 4 : info === 27 ? 8 : 0;
+  if (width === 0) throw new Error("cbor: reserved length");
+  let n = 0n;
+  for (let i = 0; i < width; i++) {
+    const b = bytes[state.at++];
+    if (b === undefined) throw new Error("cbor: truncated");
+    n = (n << 8n) | BigInt(b);
+  }
+  return n;
+}
+
+function take(bytes, state, n) {
+  if (state.at + n > bytes.length) throw new Error("cbor: truncated");
+  const out = bytes.slice(state.at, state.at + n);
+  state.at += n;
+  return out;
+}
+
 function compareBytes(a, b) {
   for (let i = 0; i < a.length && i < b.length; i++) {
     if (a[i] !== b[i]) return a[i] - b[i];
@@ -93,11 +156,12 @@ function compareBytes(a, b) {
 
 function head(out, major, n) {
   const m = major << 5;
-  if (n < 24n) out.push(m | Number(n));
-  else if (n <= 0xffn) out.push(m | 24, Number(n));
-  else if (n <= 0xffffn) out.push(m | 25, Number(n >> 8n), Number(n & 0xffn));
-  else if (n <= 0xffffffffn) out.push(m | 26, ...be(n, 4));
-  else out.push(m | 27, ...be(n, 8));
+  const v = BigInt(n);
+  if (v < 24n) out.push(m | Number(v));
+  else if (v <= 0xffn) out.push(m | 24, Number(v));
+  else if (v <= 0xffffn) out.push(m | 25, Number(v >> 8n), Number(v & 0xffn));
+  else if (v <= 0xffffffffn) out.push(m | 26, ...be(v, 4));
+  else out.push(m | 27, ...be(v, 8));
 }
 
 function be(n, width) {
@@ -377,6 +441,19 @@ export async function submitTx(api, bytes) {
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body?.error?.message || "submit failed: " + response.status);
   return body;
+}
+
+// waitForTx polls until the transaction has a receipt. The submit endpoint
+// accepts into the mempool, so a caller that must read what the transaction
+// created (a shielded note) has to wait for the block. Returns null on timeout.
+export async function waitForTx(api, hash, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const response = await fetch(api + "/v1/transactions/" + encodeURIComponent(hash));
+    if (response.ok) return response.json();
+    if (response.status !== 404 || Date.now() > deadline) return null;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
 }
 
 export function faucet(api, address) {

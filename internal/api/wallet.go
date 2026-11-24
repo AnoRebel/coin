@@ -16,6 +16,19 @@ var walletHTML []byte
 //go:embed wallet/wallet.js
 var walletJS []byte
 
+// The shielded module and its two dependencies are served separately and
+// fetched only when a wallet opens the private pool, so a visitor who never
+// does never downloads the curve arithmetic.
+//
+//go:embed wallet/bls.js
+var walletBLS []byte
+
+//go:embed wallet/memo.js
+var walletMemo []byte
+
+//go:embed wallet/shielded.js
+var walletShielded []byte
+
 // walletPage serves a self-custody wallet next to the explorer. Keys are
 // generated, stored, and used only in the browser; the page talks to the same
 // public JSON endpoints as any other client, and the only write it makes is a
@@ -29,6 +42,15 @@ func (s *Server) walletScript(c *echo.Context) error {
 	// not pair new HTML with old JavaScript.
 	c.Response().Header().Set("Cache-Control", "public, max-age=300")
 	return c.Blob(http.StatusOK, "text/javascript; charset=utf-8", walletJS)
+}
+
+// walletModule serves the lazily imported shielded modules. A module and the
+// module it imports must come from one release, so they revalidate.
+func (s *Server) walletModule(script []byte) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		c.Response().Header().Set("Cache-Control", "no-cache")
+		return c.Blob(http.StatusOK, "text/javascript; charset=utf-8", script)
+	}
 }
 
 // walletWordlist serves the same BIP-39 list the node derives keys from, so

@@ -37,13 +37,14 @@ func (s *State) ShieldedReserve(asset string) uint64 {
 // ShieldedNote is one stored note as a wallet sees it. The amount is not here:
 // only the sealed envelope holds it.
 type ShieldedNote struct {
-	Commitment string `json:"commitment"`
-	Asset      string `json:"asset"`
-	Owner      string `json:"owner"`
-	CV         string `json:"cv"`
-	D          string `json:"d"`
-	Enc        string `json:"enc"`
-	Spent      bool   `json:"spent"`
+	Commitment    string `json:"commitment"`
+	Asset         string `json:"asset"`
+	Owner         string `json:"owner"`
+	CV            string `json:"cv"`
+	D             string `json:"d"`
+	Enc           string `json:"enc"`
+	Spent         bool   `json:"spent"`
+	NullifierBase string `json:"nullifier_base"`
 }
 
 // ShieldedNotes pages the notes addressed to one owner key. after is the last
@@ -78,6 +79,7 @@ func (s *State) ShieldedNotes(owner shielded.Point, after string, limit int) ([]
 			Commitment: cm.String(), Asset: rec.Asset, Owner: rec.Owner.String(),
 			CV: rec.CV.String(), D: hex.EncodeToString(rec.D),
 			Enc: hex.EncodeToString(rec.Enc), Spent: pool.SpentNote(cm),
+			NullifierBase: shielded.NullifierBase(cm).String(),
 		})
 		if len(out) == limit {
 			cursor = cmHex

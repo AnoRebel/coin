@@ -38,8 +38,10 @@ the node printed for both accounts.
 
 Then open <http://127.0.0.1:8080/wallet> for a self-custody wallet served by the
 same node: create a wallet, press "Get devnet funds", and send a payment without
-copying a mnemonic into a terminal. The explorer is at `/explorer`, and
-`/workspace` is the team page: channels, invoices, payroll, roles, and audit.
+copying a mnemonic into a terminal. Its "Private pool" card also shields a
+balance, sends a private note, and unshields again, all proved in the browser.
+The explorer is at `/explorer`, and `/workspace` is the team page: channels,
+invoices, payroll, roles, and audit.
 
 Set these shell variables once so the rest of the page works unchanged:
 
@@ -290,8 +292,8 @@ and the JSON-RPC methods.
 
 MLS group messaging, Helm/Terraform deployment, and automatic validator key
 rotation are specified or partially built, not shipped. The shielded pool is
-live but limited: the range proof is large, inputs are named by commitment, and
-there is no third-party audit.
+live in the CLI and the browser wallet, but limited: the range proof is large,
+inputs are named by commitment, and there is no third-party audit.
 The explorer, the browser wallet, the team workspace, and the read-only API are
 live on every node. Each guide marks what is real, and the code wins over the
 docs.

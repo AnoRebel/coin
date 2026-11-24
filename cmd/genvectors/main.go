@@ -790,6 +790,7 @@ func shieldedVectors() map[string]any {
 		nf := spend.Nullifier(commitments[i])
 		nullifiers = append(nullifiers, map[string]any{
 			"commitment": commitments[i].String(), "nullifier": nf.String(),
+			"base": shielded.NullifierBase(commitments[i]).String(),
 		})
 		prefix := fmt.Sprintf("arne-shielded-spend-%d", i)
 		proof, err := spend.SignSpend(commitments[i], detStream(prefix))

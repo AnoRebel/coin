@@ -641,6 +641,13 @@ When you receive a note, run `shielded scan`. It asks the node for the notes
 addressed to your owner key, decrypts each envelope with your incoming key, and
 adds it to your local file.
 
+The wallet page at `/wallet` does the same without a terminal. Open the
+“Private pool” card to find three forms: **Shield**, **Send privately**, and
+**Unshield**. The card shows your owner and incoming keys with copy buttons so
+you can hand them to a sender, lists every note this browser can read, and adds
+up your shielded total per asset. Proving happens in the page and takes about a
+second per output; the recovery phrase never leaves the browser.
+
 Notes live in `shielded-notes-<owner prefix>.json` in the current directory, one
 file per shielded key, mode `0600`; `--file` overrides the path. That file holds
 the note randomness, so back it up with the mnemonic: losing it means losing the

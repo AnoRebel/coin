@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 
 import {
   buildTransfer, deriveKey, formatUnits, newMnemonic, parseUnits,
-  submitTx, toHex, validateAddress, validateMnemonic, walletFromMnemonic,
+  submitTx, toHex, validateAddress, validateMnemonic, waitForTx, walletFromMnemonic,
 } from "./wallet.js";
 
 const vector = (name) =>
@@ -88,6 +88,25 @@ test("a new mnemonic validates and restores", async () => {
     }
   }
   assert.equal(rejected, true, "no single-word change broke the checksum");
+});
+
+test("waitForTx polls past the mempool", async () => {
+  const calls = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (calls.length < 3) return new Response("", { status: 404 });
+    return new Response(JSON.stringify({ hash: "ab", success: true }), {
+      status: 200, headers: { "Content-Type": "application/json" },
+    });
+  };
+  try {
+    const receipt = await waitForTx("/api", "ab");
+    assert.equal(receipt.success, true);
+    assert.equal(calls.length, 3);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 test("no key material leaves the client", async () => {

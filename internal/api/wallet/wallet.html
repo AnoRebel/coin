@@ -199,6 +199,70 @@
 <p id="stake-status" class="muted" role="status"></p>
 </section>
 
+<section class="panel" id="shielded-card" hidden>
+<div class="panel-head"><h2>Private pool</h2><button id="shielded-refresh" class="btn ghost" type="button">Refresh</button></div>
+<p class="muted">A note in the pool hides its amount from the chain. This browser holds the key that reads and spends your notes; the node only stores them sealed.</p>
+
+<dl class="facts">
+<dt>Owner key</dt><dd class="copy-row"><span id="shielded-owner" class="value mono"></span><button id="copy-owner" class="btn" type="button">Copy</button></dd>
+<dt>Incoming key</dt><dd class="copy-row"><span id="shielded-incoming" class="value mono"></span><button id="copy-incoming" class="btn" type="button">Copy</button></dd>
+<dt>Shielded</dt><dd id="shielded-balance">—</dd>
+</dl>
+<p class="hint muted">Give both keys to someone who wants to send you a private note. The owner key spends, the incoming key reads; keep them together.</p>
+
+<div class="table-wrap" tabindex="0">
+<table class="data" id="shielded-notes-table">
+<thead><tr><th scope="col">Asset</th><th scope="col" class="right">Amount</th><th scope="col">State</th><th scope="col">Note</th></tr></thead>
+<tbody id="shielded-notes"></tbody>
+</table>
+</div>
+<p id="shielded-empty" class="muted" hidden>No notes yet. Shield a public balance below to create one.</p>
+
+<div class="split three">
+<section class="panel quiet">
+<div class="panel-head"><h3>Shield</h3></div>
+<form id="shield-form" class="form-grid">
+<div class="form-grid two">
+<label class="field"><span>Asset</span><select id="shield-asset"></select></label>
+<label class="field"><span>Amount</span><input id="shield-amount" inputmode="decimal" placeholder="0.0" required></label>
+</div>
+<div class="btn-row"><button type="submit" class="btn primary">Shield</button></div>
+</form>
+<p id="shield-status" class="muted" role="status"></p>
+</section>
+
+<section class="panel quiet">
+<div class="panel-head"><h3>Send privately</h3></div>
+<form id="private-form" class="form-grid">
+<div class="form-grid two">
+<label class="field"><span>Asset</span><select id="private-asset"></select></label>
+<label class="field"><span>Amount</span><input id="private-amount" inputmode="decimal" placeholder="0.0" required></label>
+</div>
+<label class="field"><span>Recipient owner key</span><input id="private-to" class="mono" spellcheck="false" autocomplete="off" required>
+<span class="hint">Their owner key, from their private pool card.</span></label>
+<label class="field"><span>Recipient incoming key</span><input id="private-incoming-key" class="mono" spellcheck="false" autocomplete="off" required>
+<span class="hint">Lets them read the amount. A note without it is unreadable.</span></label>
+<div class="btn-row"><button type="submit" class="btn primary">Send</button></div>
+</form>
+<p id="private-status" class="muted" role="status"></p>
+</section>
+
+<section class="panel quiet">
+<div class="panel-head"><h3>Unshield</h3></div>
+<form id="unshield-form" class="form-grid">
+<div class="form-grid two">
+<label class="field"><span>Asset</span><select id="unshield-asset"></select></label>
+<label class="field"><span>Amount</span><input id="unshield-amount" inputmode="decimal" placeholder="0.0" required></label>
+</div>
+<label class="field"><span>Public address</span><input id="unshield-to" class="mono" spellcheck="false" required>
+<span class="hint">Checked against this network before it is used.</span></label>
+<div class="btn-row"><button type="submit" class="btn primary">Unshield</button></div>
+</form>
+<p id="unshield-status" class="muted" role="status"></p>
+</section>
+</div>
+</section>
+
 </main>
 <script type="module" nonce="{{nonce}}">
 import * as arne from "/wallet/wallet.js";
@@ -206,7 +270,7 @@ import { follow } from "/explorer/live.js";
 
 const DB = "arne-wallet";
 const STORE = "keys";
-const state = { status: null, wallet: null, assets: [], account: null, words: [], pending: null };
+const state = { status: null, wallet: null, mnemonic: "", assets: [], account: null, words: [], pending: null };
 const live = { state: "connecting" };
 
 const $ = (id) => document.getElementById(id);
@@ -311,6 +375,7 @@ async function refresh() {
     const info = assetInfo(asset);
     select.append(el("option", `${info.symbol} · ${asset}`, { value: asset }));
   }
+  if (pool.keys) renderPool();
   return account;
 }
 
@@ -321,7 +386,7 @@ function renderWallet() {
     "arce:" + state.wallet.address + "?network=" + encodeURIComponent(state.status.network);
   show("setup", false);
   show("new-wallet", false);
-  for (const id of ["wallet-head", "account-card", "receive-card", "send-card", "history-card", "staking-card"]) {
+  for (const id of ["wallet-head", "account-card", "receive-card", "send-card", "history-card", "staking-card", "shielded-card"]) {
     show(id, true);
   }
   paintStatus();
@@ -376,10 +441,11 @@ async function loadHistory() {
 // --- wallet lifecycle -----------------------------------------------------
 
 async function openWallet(record) {
+  state.mnemonic = record.mnemonic;
   state.wallet = await arne.walletFromMnemonic(record.mnemonic, state.status.network, { index: record.index ?? 0 });
   renderWallet();
   await refresh();
-  await Promise.all([loadHistory(), loadStake()]);
+  await Promise.all([loadHistory(), loadStake(), openPool()]);
 }
 
 async function createWallet() {
@@ -493,6 +559,233 @@ async function stakeTx(type) {
   }
 }
 
+// --- private pool ---------------------------------------------------------
+
+// The pool module is fetched only after a wallet exists, so a visitor who never
+// opens one never downloads the curve arithmetic.
+let shieldedLib = null;
+const shieldedModule = () => (shieldedLib ??= import("/wallet/shielded.js"));
+const pool = { keys: null, notes: [] };
+
+function poolStatus(id, text, kind) {
+  const node = $(id);
+  node.textContent = text;
+  node.className = kind === "bad" ? "bad" : kind === "ok" ? "ok" : "muted";
+}
+
+async function openPool() {
+  const mod = await shieldedModule();
+  pool.keys = await mod.walletKeys(state.mnemonic);
+  $("shielded-owner").textContent = mod.toHex(pool.keys.owner);
+  $("shielded-incoming").textContent = mod.toHex(pool.keys.incoming);
+  try {
+    await refreshPool();
+  } catch (error) {
+    // The keys are still usable; only the list is missing.
+    poolStatus("shield-status", "could not load notes: " + error.message, "bad");
+  }
+}
+
+// refreshPool reads the notes addressed to this owner and decrypts the ones
+// this incoming key can open. The node stores only the sealed envelope.
+async function refreshPool() {
+  const mod = await shieldedModule();
+  const owner = mod.toHex(pool.keys.owner);
+  const response = await fetch("/v1/shielded/notes?owner=" + owner + "&limit=1000", {
+    headers: { Accept: "application/json" },
+  });
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(body?.error?.message || "notes: " + response.status);
+  const notes = [];
+  for (const raw of body.notes ?? []) {
+    const entry = { ...raw, amount: null };
+    try {
+      const note = await mod.openNote(pool.keys.ivk, mod.fromHex(raw.enc));
+      entry.amount = note.amount;
+      entry.rcm = note.rcm;
+    } catch {
+      // A note sealed to another incoming key stays unreadable; still list it.
+    }
+    notes.push(entry);
+  }
+  pool.notes = notes;
+  renderPool();
+}
+
+function renderPool() {
+  const totals = new Map();
+  for (const note of pool.notes) {
+    if (note.spent || note.amount === null) continue;
+    totals.set(note.asset, (totals.get(note.asset) ?? 0n) + BigInt(note.amount));
+  }
+  const assets = [...totals.keys()].sort();
+  $("shielded-balance").textContent = assets.length
+    ? assets.map((asset) => formatAmount(asset, totals.get(asset)) + " " + assetInfo(asset).symbol).join(" · ")
+    : "nothing shielded yet";
+
+  const body = $("shielded-notes");
+  body.replaceChildren();
+  for (const note of [...pool.notes].reverse()) {
+    const row = el("tr");
+    row.append(
+      el("td", assetInfo(note.asset).symbol),
+      el("td", note.amount === null ? "unreadable" : formatAmount(note.asset, note.amount), { class: "right num" }),
+      el("td", note.spent ? "spent" : "unspent", { class: note.spent ? "muted nowrap" : "ok nowrap" }),
+    );
+    const cell = el("td", null, { class: "mono" });
+    cell.append(el("a", note.commitment.slice(0, 12) + "…", { href: "/explorer#/note/" + note.commitment }));
+    row.append(cell);
+    body.append(row);
+  }
+  $("shielded-notes-table").hidden = pool.notes.length === 0;
+  show("shielded-empty", pool.notes.length === 0);
+
+  const options = [...new Set([
+    arne.nativeAsset(state.status.network),
+    ...assets,
+    ...(state.assets ?? []).map((asset) => asset.id),
+    ...Object.keys(state.account?.balances ?? {}),
+  ])];
+  for (const id of ["shield-asset", "private-asset", "unshield-asset"]) {
+    const select = $(id);
+    const keep = select.value;
+    select.replaceChildren();
+    for (const asset of options) {
+      select.append(el("option", `${assetInfo(asset).symbol} · ${asset}`, { value: asset }));
+    }
+    if (options.includes(keep)) select.value = keep;
+  }
+}
+
+// pickPoolNotes chooses unspent notes of one asset covering amount.
+function pickPoolNotes(asset, amount) {
+  const picked = [];
+  let total = 0n;
+  for (const note of pool.notes) {
+    if (total >= amount) break;
+    if (note.spent || note.asset !== asset || note.amount === null) continue;
+    picked.push(note);
+    total += BigInt(note.amount);
+  }
+  const symbol = assetInfo(asset).symbol;
+  if (total < amount) {
+    throw new Error(`not enough shielded ${symbol}: have ${formatAmount(asset, total)}, need ${formatAmount(asset, amount)}`);
+  }
+  if (picked.length > 8) throw new Error("more than 8 notes needed; shield a larger amount first");
+  return { picked, total };
+}
+
+async function sendShielded(type, payload, statusId, okText) {
+  const account = await arne.account("", state.wallet.address);
+  const built = await arne.buildTx(state.wallet, type, payload, {
+    nonce: account.nonce,
+    feeAsset: arne.nativeAsset(state.status.network),
+  });
+  await arne.submitTx("", built.bytes);
+  const receipt = await arne.waitForTx("", built.hash);
+  if (receipt && !receipt.success) throw new Error(receipt.error || "transaction failed");
+  poolStatus(statusId, okText + " " + built.hash.slice(0, 12) + "…", "ok");
+  await refresh();
+  // A landed transaction must not be reported as a failure just because the
+  // notes list did not reload; the Refresh button retries it.
+  await refreshPool().catch((error) => poolStatus(statusId, okText + " Reload the notes with Refresh: " + error.message, "bad"));
+}
+
+async function submitShielded(event, statusId, run) {
+  event.preventDefault();
+  const button = event.target.querySelector('button[type="submit"]');
+  button.disabled = true;
+  try {
+    await run(await shieldedModule());
+  } catch (error) {
+    poolStatus(statusId, error.message, "bad");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function shieldSubmit(event) {
+  await submitShielded(event, "shield-status", async (mod) => {
+    poolStatus("shield-status", "building the proof in this browser…");
+    const asset = $("shield-asset").value;
+    const amount = arne.parseUnits($("shield-amount").value, assetInfo(asset).decimals);
+    if (amount === 0n) throw new Error("amount must be positive");
+    const note = { asset, amount, owner: pool.keys.owner, rcm: crypto.getRandomValues(new Uint8Array(32)) };
+    const out = await mod.buildOutput(note, pool.keys.incoming, null, mod.random);
+    await sendShielded("shield", {
+      asset,
+      amount,
+      outputs: [mod.outputPayload(out)],
+      net_r: await mod.netBlinding([], [note]),
+    }, "shield-status", "shielded.");
+    $("shield-form").reset();
+  });
+}
+
+async function privateSubmit(event) {
+  await submitShielded(event, "private-status", async (mod) => {
+    poolStatus("private-status", "building the proof in this browser…");
+    const asset = $("private-asset").value;
+    const amount = arne.parseUnits($("private-amount").value, assetInfo(asset).decimals);
+    if (amount === 0n) throw new Error("amount must be positive");
+    const toOwner = mod.fromHex($("private-to").value.trim());
+    if (toOwner.length !== 48) throw new Error("owner key must be 48 bytes of hex");
+    const toIncoming = mod.fromHex($("private-incoming-key").value.trim());
+    if (toIncoming.length !== 32) throw new Error("incoming key must be 32 bytes of hex");
+
+    const { picked, total } = pickPoolNotes(asset, amount);
+    const outputs = [{ asset, amount, owner: toOwner, rcm: crypto.getRandomValues(new Uint8Array(32)) }];
+    const recipients = [toIncoming];
+    if (total > amount) {
+      outputs.push({ asset, amount: total - amount, owner: pool.keys.owner, rcm: crypto.getRandomValues(new Uint8Array(32)) });
+      recipients.push(pool.keys.incoming);
+    }
+    if (picked.length + outputs.length > 8) throw new Error("too many notes in one transaction");
+
+    const inputs = [];
+    for (const note of picked) inputs.push(await mod.spendInput(note, pool.keys.nk, mod.random));
+    const outPayload = [];
+    for (let i = 0; i < outputs.length; i++) {
+      outPayload.push(mod.outputPayload(await mod.buildOutput(outputs[i], recipients[i], null, mod.random)));
+    }
+    await sendShielded("shielded_transfer", {
+      asset,
+      inputs,
+      outputs: outPayload,
+      net_r: await mod.netBlinding(picked, outputs),
+    }, "private-status", "sent privately.");
+    $("private-form").reset();
+  });
+}
+
+async function unshieldSubmit(event) {
+  await submitShielded(event, "unshield-status", async (mod) => {
+    poolStatus("unshield-status", "building the proof in this browser…");
+    const asset = $("unshield-asset").value;
+    const amount = arne.parseUnits($("unshield-amount").value, assetInfo(asset).decimals);
+    if (amount === 0n) throw new Error("amount must be positive");
+    const to = $("unshield-to").value.trim();
+    arne.validateAddress(to, state.status.network);
+
+    const { picked, total } = pickPoolNotes(asset, amount);
+    const outputs = total > amount
+      ? [{ asset, amount: total - amount, owner: pool.keys.owner, rcm: crypto.getRandomValues(new Uint8Array(32)) }]
+      : [];
+    if (picked.length + outputs.length > 8) throw new Error("too many notes in one transaction");
+
+    const inputs = [];
+    for (const note of picked) inputs.push(await mod.spendInput(note, pool.keys.nk, mod.random));
+    const outPayload = [];
+    for (const note of outputs) {
+      outPayload.push(mod.outputPayload(await mod.buildOutput(note, pool.keys.incoming, null, mod.random)));
+    }
+    const payload = { asset, amount, to, inputs, net_r: await mod.netBlinding(picked, outputs) };
+    if (outPayload.length) payload.outputs = outPayload;
+    await sendShielded("unshield", payload, "unshield-status", "unshielded.");
+    $("unshield-form").reset();
+  });
+}
+
 // --- appearance and boot --------------------------------------------------
 
 for (const axis of ["material", "theme", "density"]) {
@@ -540,6 +833,14 @@ $("sign-send").addEventListener("click", signAndSend);
 $("history-refresh").addEventListener("click", loadHistory);
 $("stake-form").addEventListener("submit", (event) => { event.preventDefault(); stakeTx("bond"); });
 $("unbond").addEventListener("click", () => stakeTx("unbond"));
+$("shield-form").addEventListener("submit", shieldSubmit);
+$("private-form").addEventListener("submit", privateSubmit);
+$("unshield-form").addEventListener("submit", unshieldSubmit);
+$("shielded-refresh").addEventListener("click", () => {
+  refreshPool().catch((error) => poolStatus("shield-status", error.message, "bad"));
+});
+$("copy-owner").addEventListener("click", () => navigator.clipboard.writeText($("shielded-owner").textContent));
+$("copy-incoming").addEventListener("click", () => navigator.clipboard.writeText($("shielded-incoming").textContent));
 
 // Incoming and outgoing transfers repaint the account without a manual
 // refresh; a burst in one block collapses into one repaint.

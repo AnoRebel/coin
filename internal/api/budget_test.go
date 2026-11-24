@@ -45,6 +45,9 @@ func TestPageWeightBudget(t *testing.T) {
 		"/explorer/app.css":     8 << 10,
 		"/explorer/live.js":     2 << 10,
 		"/wallet/wallet.js":     10 << 10,
+		"/wallet/bls.js":        4 << 10,
+		"/wallet/memo.js":       4 << 10,
+		"/wallet/shielded.js":   5 << 10,
 		"/workspace/channel.js": 3 << 10,
 		"/wallet/wordlist.txt":  16 << 10,
 	} {

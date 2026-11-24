@@ -115,6 +115,9 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.GET("/explorer/live.js", s.explorerLiveJS)
 	e.GET("/wallet", s.walletPage)
 	e.GET("/wallet/wallet.js", s.walletScript)
+	e.GET("/wallet/bls.js", s.walletModule(walletBLS))
+	e.GET("/wallet/memo.js", s.walletModule(walletMemo))
+	e.GET("/wallet/shielded.js", s.walletModule(walletShielded))
 	e.GET("/wallet/wordlist.txt", s.walletWordlist)
 	e.GET("/workspace", s.workspacePage)
 	e.GET("/workspace/channel.js", s.workspaceChannelScript)
@@ -946,7 +949,7 @@ func (s *Server) shieldedNote(c *echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{
 		"commitment": cm.String(), "asset": rec.Asset, "owner": rec.Owner.String(),
 		"cv": rec.CV.String(), "d": hex.EncodeToString(rec.D), "enc": hex.EncodeToString(rec.Enc),
-		"spent": pool.SpentNote(cm),
+		"spent": pool.SpentNote(cm), "nullifier_base": shielded.NullifierBase(cm).String(),
 	})
 }
 
