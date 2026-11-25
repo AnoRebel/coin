@@ -9,10 +9,10 @@
     "postinstall": "nuxt prepare"
   },
   "dependencies": {
-    "@nuxt/content": "^3.16.2",
-    "@scalar/nuxt": "0.6.89",
+    "@nuxt/content": "^3.17.0",
+    "@scalar/nuxt": "0.6.96",
     "docus": "^5.15.0",
-    "nuxt": "^4.6.4",
+    "nuxt": "^4.7.0",
     "nuxt-umami": "^3.2.1"
   }
 }

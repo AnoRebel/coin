@@ -62,6 +62,7 @@ export default defineNuxtConfig({
             "ts",
             "html",
             "css",
+            "http",
             "vue",
             "shell",
             "sh",
