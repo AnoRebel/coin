@@ -28,6 +28,10 @@ var knownArneMetrics = map[string]bool{
 	"arne_clock_sync_degraded":                       true,
 	"arne_clock_warn_seconds":                        true,
 	"arne_clock_unsafe_seconds":                      true,
+	// Served by `arned connector run` on its own listen address.
+	"arne_connector_settlements_total":           true,
+	"arne_connector_settlement_duration_seconds": true,
+	"arne_connector_exposure_base_units":         true,
 }
 
 var arneMetric = regexp.MustCompile(`arne_[a-z0-9_]+`)

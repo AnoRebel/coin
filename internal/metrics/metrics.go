@@ -9,11 +9,13 @@ package metrics
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // Options supplies live gauges. A nil callback leaves that gauge unregistered.
@@ -141,9 +143,35 @@ func New(opts Options) *Registry {
 	return r
 }
 
-// Handler serves the Prometheus text exposition.
+// Handler serves the Prometheus text exposition. CometBFT registers its own
+// metrics in the default registry, so the scrape merges that namespace in.
+// Only the cometbft_ prefix is taken: the default registry also holds Go and
+// process collectors that this registry already provides.
 func (r *Registry) Handler() http.Handler {
-	return promhttp.HandlerFor(r.reg, promhttp.HandlerOpts{})
+	return promhttp.HandlerFor(prometheus.Gatherers{
+		r.reg,
+		prefixed{prometheus.DefaultGatherer, cometNamespace + "_"},
+	}, promhttp.HandlerOpts{})
+}
+
+// cometNamespace is the namespace CometBFT's metrics are registered under.
+const cometNamespace = "cometbft"
+
+// prefixed keeps the families whose name starts with prefix.
+type prefixed struct {
+	g      prometheus.Gatherer
+	prefix string
+}
+
+func (p prefixed) Gather() ([]*dto.MetricFamily, error) {
+	families, err := p.g.Gather()
+	kept := families[:0]
+	for _, family := range families {
+		if strings.HasPrefix(family.GetName(), p.prefix) {
+			kept = append(kept, family)
+		}
+	}
+	return kept, err
 }
 
 // ObserveRequest counts one completed API request. An empty route is labelled

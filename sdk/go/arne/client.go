@@ -195,6 +195,9 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, conte
 	if c.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}
+	if c.HTTP == nil {
+		return errors.New("arne: client has no HTTP client; build it with arne.New")
+	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return err

@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/anorebel/coin/internal/connector"
+	"github.com/anorebel/coin/internal/connector/settle"
 )
 
 func handshakeFile(t *testing.T, body string) string {
@@ -46,5 +49,46 @@ func TestNegotiateConnectorRejects(t *testing.T) {
 		if _, err := negotiateConnector(handshakeFile(t, test.body)); !errors.Is(err, test.want) {
 			t.Fatalf("%s: %v", name, err)
 		}
+	}
+}
+
+func TestWatchInboxSettlesOnceAndFilesByOutcome(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{"a.xml": "<ok/>", "b.xml": "<bad/>"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	var settled []string
+	failures := 0
+	settleFn := func(_ context.Context, raw []byte) (settle.Result, error) {
+		settled = append(settled, string(raw))
+		if string(raw) == "<bad/>" {
+			return settle.Result{}, errors.New("rejected")
+		}
+		return settle.Result{Hash: "ab"}, nil
+	}
+	report := func(_ string, _ time.Duration, err error) {
+		if err != nil {
+			failures++
+		}
+		if len(settled) == 2 {
+			cancel()
+		}
+	}
+	if err := watchInbox(ctx, dir, time.Millisecond, settleFn, report); err != nil {
+		t.Fatal(err)
+	}
+	if len(settled) != 2 || failures != 1 {
+		t.Fatalf("settled %v, failures %d", settled, failures)
+	}
+	for _, want := range [][2]string{{"done", "a.xml"}, {"failed", "b.xml"}} {
+		if _, err := os.Stat(filepath.Join(dir, want[0], want[1])); err != nil {
+			t.Fatalf("%s/%s: %v", want[0], want[1], err)
+		}
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 2 {
+		t.Fatalf("inbox still holds %d entries", len(entries))
 	}
 }

@@ -111,7 +111,12 @@ func startCmd() *cobra.Command {
 			cfg.RPC.ListenAddress = rpcAddr
 			cfg.P2P.ListenAddress = p2pAddr
 			cfg.Consensus.TimeoutCommit = interval
-			cfg.Instrumentation.Prometheus = false
+			// CometBFT registers peer, mempool, block-gossip, and validator
+			// participation metrics in the default Prometheus registry. The
+			// node's own /metrics handler merges that namespace, so no second
+			// scrape endpoint is opened.
+			cfg.Instrumentation.Prometheus = true
+			cfg.Instrumentation.PrometheusListenAddr = ""
 
 			genDoc, created, mnemonic, err := loadOrCreateGenesis(cfg, network, mnemonic)
 			if err != nil {

@@ -46,6 +46,9 @@ guide. The rules are checked by `tests/monitoring_test.go`.
 
 Clock-skew series (`arne_clock_skew_seconds`, `arne_clock_sync_degraded`,
 `arne_clock_warn_seconds`, `arne_clock_unsafe_seconds`) appear only when the
-node is started with `--time-source`. The connector, validator-participation,
-and key-rotation series are absent until those runtime adapters exist; do not
-add alerts that depend on them.
+node is started with `--time-source`. CometBFT's own `cometbft_*` series
+(peers, gossip volumes, block parts, mempool, validator participation) are
+merged into the node's `/metrics`; scrape that one endpoint. Connector series
+come from `arned connector run` on its own `--metrics-listen` address, so add a
+second target labelled with the connector name. Key-rotation series are absent
+until that runtime adapter exists; do not add alerts that depend on them.

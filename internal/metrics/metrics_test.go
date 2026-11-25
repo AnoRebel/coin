@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 func scrape(t *testing.T, r *Registry) string {
@@ -57,5 +59,26 @@ func TestNilGaugesAreNotRegistered(t *testing.T) {
 		if strings.Contains(body, absent) {
 			t.Fatalf("unexpected metric %q", absent)
 		}
+	}
+}
+
+func TestCometMetricsAreMergedAndOthersAreNot(t *testing.T) {
+	comet := prometheus.NewRegistry()
+	comet.MustRegister(prometheus.NewGauge(prometheus.GaugeOpts{
+		Namespace: cometNamespace, Subsystem: "consensus", Name: "height", Help: "test",
+	}))
+	comet.MustRegister(prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "go_goroutines", Help: "test",
+	}))
+	body := scrape(t, New(Options{}))
+	if strings.Contains(body, "cometbft_") {
+		t.Fatalf("no CometBFT metrics are registered in this process yet")
+	}
+	gathered, err := prefixed{prometheus.Gatherers{comet}, cometNamespace + "_"}.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(gathered) != 1 || gathered[0].GetName() != "cometbft_consensus_height" {
+		t.Fatalf("gathered %v", gathered)
 	}
 }

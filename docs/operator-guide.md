@@ -651,8 +651,24 @@ of assuming it:
     `arne_clock_warn_seconds`, and `arne_clock_unsafe_seconds` when a time
     source is configured;
   - Go runtime and process collectors (`go_goroutines`, heap, GC, RSS, CPU).
-  Connector metrics appear once adapters run inside the node; until then the
-  connector is a CLI handshake only.
+  - The `cometbft_*` series, merged from CometBFT's own registry because the
+    node refuses to open a second endpoint. They cover what the node cannot
+    see from the application side: `cometbft_p2p_peers`,
+    `cometbft_p2p_message_receive_bytes_total{message_type}` (block and
+    transaction gossip by message class),
+    `cometbft_consensus_block_gossip_parts_received`,
+    `cometbft_consensus_duplicate_vote`, `cometbft_mempool_size`,
+    `cometbft_consensus_validator_last_signed_height{validator_address}` and
+    `cometbft_consensus_validator_missed_blocks{validator_address}` for
+    participation, and `cometbft_consensus_missing_validators_power`. A vector
+    appears only once it has a value, so peer series start with the first peer
+    and validator series with the first vote.
+- The connector is a separate process and serves its own `/metrics` from
+  `connector run`: `arne_connector_settlements_total{result}`,
+  `arne_connector_settlement_duration_seconds`, and
+  `arne_connector_exposure_base_units{asset}`. Scrape it next to the node and
+  label it with the connector's own instance name; see
+  [connectors](connectors.md#running-as-a-service).
 - Logs are JSON on stderr with `time`, `level`, `msg`, `component`,
   `request_id`, `trace_id`, `span_id`, `method`, `route`, `status`, and
   `duration_ms`. Requests accept a well-formed `X-Request-ID` or receive a

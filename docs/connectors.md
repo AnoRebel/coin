@@ -166,6 +166,35 @@ creditor address, and the reservation ID. Amounts with more precision than the
 asset's `decimals` are refused rather than rounded, because rounding silently
 changes a payment; trailing zeros are fine.
 
+### Running as a service
+
+`connector run` settles every `*.xml` file that appears in an inbox directory,
+which matches how most banks deliver `pacs.008` files (SFTP or a shared drop).
+Each file is moved to `done/` or `failed/` after one attempt, so a restart
+cannot pay the same file twice. A failed file is retried only if the move itself
+failed and it is still in the inbox.
+
+```sh
+export ARNE_API=http://127.0.0.1:8080
+./bin/arned connector run --inbox /srv/connector/inbox \
+  --config connector.json --mnemonic "$CONNECTOR_MNEMONIC" \
+  --network arne:devnet --max-fee 10000 --metrics-listen 127.0.0.1:9464
+```
+
+The process serves its own Prometheus endpoint, because the connector holds its
+own state and is not part of the node:
+
+| Metric | Meaning |
+| --- | --- |
+| `arne_connector_settlements_total{result="settled"\|"failed"}` | Files processed, by outcome |
+| `arne_connector_settlement_duration_seconds` | Time from reading a file to a submitted transaction |
+| `arne_connector_exposure_base_units{asset}` | Exposure held by settled payments, in base units |
+
+A payment is only "settled" in the metric once the node accepted the
+transaction. Reservations are not released after a successful submit — that is
+what bounds the connector's cumulative exposure — so the exposure gauge is
+monotonic until the process restarts.
+
 Go:
 
 ```go
