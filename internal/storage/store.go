@@ -14,7 +14,7 @@ import (
 	"sync"
 
 	"github.com/anorebel/coin/internal/ledger"
-	"github.com/cockroachdb/pebble"
+	"github.com/cockroachdb/pebble/v2"
 )
 
 // Store is the persistence contract.

@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/anorebel/coin/internal/ledger"
-	"github.com/cockroachdb/pebble"
+	"github.com/cockroachdb/pebble/v2"
 )
 
 func openTestPebble(t *testing.T) *Pebble {

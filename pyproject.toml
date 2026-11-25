@@ -26,10 +26,10 @@ arne = "arne.cli:main"
 dev = [
     "pytest>=9.2.0",
     "ruff>=0.17.3",
-    "wasmtime>=50.0.1",
+    "wasmtime>=50.0.1,<51",  # Go stays on 50: wasmtime-go 51 fails to link
 ]
 wasm = [
-    "wasmtime>=50.0.1",
+    "wasmtime>=50.0.1,<51",  # Go stays on 50: wasmtime-go 51 fails to link
 ]
 
 [build-system]
