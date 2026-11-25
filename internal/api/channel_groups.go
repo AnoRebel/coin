@@ -2,30 +2,23 @@ package api
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
-	"sort"
 	"strings"
 	"sync"
 
 	"github.com/labstack/echo/v5"
 
-	"github.com/anorebel/coin/internal/memo"
 	"github.com/anorebel/coin/internal/mls"
 )
 
-// channelGroup is the node's view of one channel's MLS group. The node holds
-// the member signing keys and memo seeds so the API can commit and seal without
-// a second client; that also means the node can read channel plaintext.
+// channelGroup is the node's view of one channel's group: public member keys
+// and the current epoch secret sealed to each member. The node never holds a
+// private key or a plaintext epoch secret, so it cannot read channel plaintext.
 type channelGroup struct {
-	mu      sync.Mutex
-	group   *mls.Group
-	signers map[string]ed25519.PrivateKey
-	seeds   map[string][]byte
+	mu  sync.Mutex
+	doc mls.Document
 }
 
 // groupRegistry maps a channel label to its group. State is in memory, like the
@@ -56,74 +49,53 @@ func (r *groupRegistry) put(channel string, g *channelGroup) bool {
 	return true
 }
 
-type groupCreateRequest struct {
-	Members []string `json:"members"`
-}
-
-// createChannelGroup creates a group for the channel with one key pair per
-// named member. Private keys never leave the node.
+// createChannelGroup stores a public group document built by a client. The
+// document carries member public keys and the epoch secret sealed to each
+// member, so the node can relay it without being able to read it.
 func (s *Server) createChannelGroup(c *echo.Context) error {
+	channel := c.Param("channel")
 	body, err := readBody(c)
 	if err != nil {
 		return err
 	}
-	var in groupCreateRequest
+	var doc mls.Document
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
-		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "invalid group body")
+	if err := dec.Decode(&doc); err != nil {
+		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "invalid group document")
 	}
-	if len(in.Members) == 0 || len(in.Members) > mls.MaxMembers {
-		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "members must name 1 to 256 people")
+	if doc.Group != channel {
+		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "group id must match the channel")
 	}
-	members := make([]mls.Member, 0, len(in.Members))
-	signers := make(map[string]ed25519.PrivateKey, len(in.Members))
-	seeds := make(map[string][]byte, len(in.Members))
-	for _, id := range in.Members {
-		if !validGroupMemberID(id) {
-			return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "invalid member id")
-		}
-		if _, exists := signers[id]; exists {
-			return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "duplicate member id")
-		}
-		member, key, seed, err := newGroupMember(id)
-		if err != nil {
-			return err
-		}
-		members = append(members, member)
-		signers[id] = key
-		seeds[id] = seed
+	if doc.Epoch != 0 {
+		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "a new group starts at epoch 0")
 	}
-	channel := c.Param("channel")
-	group, err := mls.New(channel, members, rand.Reader)
-	if err != nil {
+	if err := mls.ValidateDocument(doc); err != nil {
 		return groupError(err)
 	}
-	if !s.groups.put(channel, &channelGroup{group: group, signers: signers, seeds: seeds}) {
+	if !s.groups.put(channel, &channelGroup{doc: doc}) {
 		return apiErr(http.StatusConflict, "GROUP_EXISTS", "channel already has a group")
 	}
-	return c.JSON(http.StatusOK, groupView(group))
+	return c.JSON(http.StatusOK, doc)
 }
 
-// getChannelGroup returns the member list and current epoch.
+// getChannelGroup returns the public group document.
 func (s *Server) getChannelGroup(c *echo.Context) error {
-	channel := c.Param("channel")
-	cg, ok := s.groups.get(channel)
+	cg, ok := s.groups.get(c.Param("channel"))
 	if !ok {
 		return apiErr(http.StatusNotFound, "GROUP_NOT_FOUND", "channel has no group")
 	}
 	cg.mu.Lock()
 	defer cg.mu.Unlock()
-	return c.JSON(http.StatusOK, groupView(cg.group))
+	return c.JSON(http.StatusOK, cg.doc)
 }
 
 type groupCommitRequest struct {
-	Action string `json:"action"`
-	Member string `json:"member"`
-	Signer string `json:"signer,omitempty"`
+	Commit mls.Commit `json:"commit"`
 }
 
-// commitChannelGroup rotates the epoch after an add, remove, or key update.
+// commitChannelGroup verifies a signed epoch transition from a member and
+// replaces the stored document. The node never sees the new epoch secret.
 func (s *Server) commitChannelGroup(c *echo.Context) error {
 	channel := c.Param("channel")
 	cg, ok := s.groups.get(channel)
@@ -140,185 +112,45 @@ func (s *Server) commitChannelGroup(c *echo.Context) error {
 	if err := dec.Decode(&in); err != nil {
 		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "invalid commit body")
 	}
-	signer, err := s.groupSigner(c, cg, in.Signer)
-	if err != nil {
-		return err
+	if in.Commit.Group != channel {
+		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "commit group must match the channel")
 	}
-	action := mls.Action(in.Action)
-	if action != mls.Add && action != mls.Remove && action != mls.Update {
-		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "action must be add, remove, or update")
-	}
-	if !validGroupMemberID(in.Member) {
-		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "invalid member id")
+	if actor := s.groupActor(c); actor != "" && actor != in.Commit.Signer {
+		return apiErr(http.StatusForbidden, "FORBIDDEN", "signer must match the authenticated principal")
 	}
 
 	cg.mu.Lock()
 	defer cg.mu.Unlock()
-
-	change := mls.Member{ID: in.Member}
-	var newKey ed25519.PrivateKey
-	var newSeed []byte
-	if action == mls.Add || action == mls.Update {
-		change, newKey, newSeed, err = newGroupMember(in.Member)
-		if err != nil {
-			return err
-		}
+	if !hasGroupMember(cg.doc.Members, in.Commit.Signer) {
+		return apiErr(http.StatusForbidden, "NOT_GROUP_MEMBER", "signer is not a group member")
 	}
-	commit, err := cg.group.Commit(action, change, mls.Signer{ID: signer, Key: cg.signers[signer]}, rand.Reader)
-	if err != nil {
+	if err := mls.VerifyCommit(cg.doc, in.Commit); err != nil {
 		return groupError(err)
 	}
-	// Any member of the new epoch can unwrap the rotated secret.
-	applier := commit.Members[0].ID
-	if err := cg.group.Apply(commit, applier, cg.seeds[applier]); err != nil {
-		return groupError(err)
+	cg.doc = mls.Document{
+		V: in.Commit.V, Group: in.Commit.Group, Epoch: in.Commit.Epoch,
+		Members: in.Commit.Members, Wrapped: in.Commit.Wrapped,
 	}
-	switch action {
-	case mls.Add:
-		cg.signers[in.Member] = newKey
-		cg.seeds[in.Member] = newSeed
-	case mls.Update:
-		cg.signers[in.Member] = newKey
-		cg.seeds[in.Member] = newSeed
-	case mls.Remove:
-		delete(cg.signers, in.Member)
-		delete(cg.seeds, in.Member)
-	}
-	return c.JSON(http.StatusOK, groupView(cg.group))
+	return c.JSON(http.StatusOK, cg.doc)
 }
 
-type groupSealRequest struct {
-	Plaintext []byte `json:"plaintext"`
+func (s *Server) groupActor(c *echo.Context) string {
+	if actor, _ := c.Get("actor").(string); actor != "" {
+		return actor
+	}
+	if cred := credentialFrom(c); cred != nil && cred.Subject != "" && !strings.HasPrefix(cred.Subject, "api-key:") {
+		return cred.Subject
+	}
+	return ""
 }
 
-// sealChannelMessage encrypts plaintext under the current epoch key.
-func (s *Server) sealChannelMessage(c *echo.Context) error {
-	cg, err := s.channelGroup(c)
-	if err != nil {
-		return err
-	}
-	body, err := readBody(c)
-	if err != nil {
-		return err
-	}
-	var in groupSealRequest
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil || len(in.Plaintext) == 0 {
-		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "plaintext is required")
-	}
-	cg.mu.Lock()
-	defer cg.mu.Unlock()
-	sealed, err := cg.group.Seal(in.Plaintext, rand.Reader)
-	if err != nil {
-		return groupError(err)
-	}
-	return c.JSON(http.StatusOK, map[string]any{"ciphertext": sealed, "epoch": cg.group.Epoch})
-}
-
-type groupOpenRequest struct {
-	Ciphertext []byte `json:"ciphertext"`
-}
-
-// openChannelMessage decrypts a payload from any epoch the node still holds.
-func (s *Server) openChannelMessage(c *echo.Context) error {
-	cg, err := s.channelGroup(c)
-	if err != nil {
-		return err
-	}
-	body, err := readBody(c)
-	if err != nil {
-		return err
-	}
-	var in groupOpenRequest
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil || len(in.Ciphertext) == 0 {
-		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "ciphertext is required")
-	}
-	cg.mu.Lock()
-	defer cg.mu.Unlock()
-	plaintext, err := cg.group.Open(in.Ciphertext)
-	if err != nil {
-		return groupError(err)
-	}
-	return c.JSON(http.StatusOK, map[string]any{"plaintext": plaintext})
-}
-
-func (s *Server) channelGroup(c *echo.Context) (*channelGroup, error) {
-	cg, ok := s.groups.get(c.Param("channel"))
-	if !ok {
-		return nil, apiErr(http.StatusNotFound, "GROUP_NOT_FOUND", "channel has no group")
-	}
-	return cg, nil
-}
-
-// groupSigner resolves who signs the commit. A workspace member cannot sign as
-// somebody else.
-func (s *Server) groupSigner(c *echo.Context, cg *channelGroup, claimed string) (string, error) {
-	actor, _ := c.Get("actor").(string)
-	if actor == "" {
-		if cred := credentialFrom(c); cred != nil && cred.Subject != "" && !strings.HasPrefix(cred.Subject, "api-key:") {
-			actor = cred.Subject
+func hasGroupMember(members []mls.Member, id string) bool {
+	for _, m := range members {
+		if m.ID == id {
+			return true
 		}
 	}
-	if actor != "" && claimed != "" && claimed != actor {
-		return "", apiErr(http.StatusForbidden, "FORBIDDEN", "signer must match the authenticated principal")
-	}
-	if claimed == "" {
-		claimed = actor
-	}
-	if claimed == "" {
-		return "", apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "signer is required")
-	}
-	if _, ok := cg.signers[claimed]; !ok {
-		return "", apiErr(http.StatusForbidden, "NOT_GROUP_MEMBER", "signer is not a group member")
-	}
-	return claimed, nil
-}
-
-func groupView(g *mls.Group) map[string]any {
-	members := make([]map[string]string, 0, len(g.Members))
-	for _, m := range g.Members {
-		members = append(members, map[string]string{"id": m.ID, "identity": hex.EncodeToString(m.Identity)})
-	}
-	sort.Slice(members, func(i, j int) bool { return members[i]["id"] < members[j]["id"] })
-	return map[string]any{"group": g.ID, "epoch": g.Epoch, "members": members}
-}
-
-// newGroupMember generates the signing key and memo key for one member.
-func newGroupMember(id string) (mls.Member, ed25519.PrivateKey, []byte, error) {
-	identity, key, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		return mls.Member{}, nil, nil, err
-	}
-	seed := make([]byte, 32)
-	if _, err := rand.Read(seed); err != nil {
-		return mls.Member{}, nil, nil, err
-	}
-	receive, err := memo.PublicKey(seed)
-	if err != nil {
-		return mls.Member{}, nil, nil, err
-	}
-	return mls.Member{ID: id, Identity: identity, Key: receive}, key, seed, nil
-}
-
-// validGroupMemberID keeps member labels printable and URL-safe.
-func validGroupMemberID(value string) bool {
-	if value == "" || len(value) > 128 {
-		return false
-	}
-	for _, r := range value {
-		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' {
-			continue
-		}
-		switch r {
-		case '_', '-', '.', ':', '@':
-			continue
-		}
-		return false
-	}
-	return true
+	return false
 }
 
 func groupError(err error) error {

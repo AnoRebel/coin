@@ -184,7 +184,7 @@ curl -N "http://127.0.0.1:8080/v1/events?from=120"   # replay from height
 
 Each event:
 
-```
+```text
 id: 7
 event: block
 data: {"type":"block","height":7,"time":...,"hash":"...","tx_hashes":["..."]}
@@ -269,7 +269,7 @@ principal token never grants `admin`.
 
 Always read `decimals` from `/v1/assets/{id}`. Convert at the edge:
 
-```
+```python
 base_units = human_amount * 10**decimals
 ```
 

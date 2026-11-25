@@ -9,9 +9,11 @@ removal protects later epochs, not earlier messages.
 
 from __future__ import annotations
 
+import base64
 import os
 import threading
 from dataclasses import dataclass, field
+from typing import Any
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
@@ -104,11 +106,33 @@ class Welcome:
 
 
 @dataclass
+class Document:
+    """Public group state: member public keys and the epoch secret sealed to
+    each member. A node stores and relays it without holding any private key."""
+
+    v: int
+    group: str
+    epoch: int
+    members: list[Member]
+    wrapped: dict[str, bytes]
+
+
+@dataclass
+class State:
+    """One member's private view: the public document plus the epoch secrets
+    that member has recovered."""
+
+    doc: Document
+    secrets: dict[int, bytes] = field(default_factory=dict)
+
+
+@dataclass
 class Group:
     id: str
     epoch: int
     members: list[Member]
     secrets: dict[int, bytes] = field(default_factory=dict)
+    wrapped: dict[str, bytes] = field(default_factory=dict)
     _lock: threading.RLock = field(default_factory=threading.RLock, repr=False)
 
     def member(self, member_id: str) -> Member | None:
@@ -155,25 +179,11 @@ class Group:
 
     def apply(self, commit: Commit, member_id: str, seed: bytes) -> None:
         with self._lock:
-            if commit.v != VERSION or commit.group != self.id:
-                _fail(COMMIT, "version or group")
-            if commit.base_epoch != self.epoch or commit.epoch != self.epoch + 1:
-                _fail(STALE, "commit does not extend this epoch")
-            _validate_members(commit.members)
-            signer = _find_member(self.members, commit.signer)
-            if signer is None or signer.identity != commit.identity:
-                _fail(SIGNATURE, "bad commit signature")
-            try:
-                Ed25519PublicKey.from_public_bytes(commit.identity).verify(
-                    commit.sig, _commit_body(commit)
-                )
-            except InvalidSignature:
-                _fail(SIGNATURE, "bad commit signature")
-            _validate_transition(commit.action, self.members, commit.members)
+            verify_commit(self._document_locked(), commit)
             if _find_member(commit.members, member_id) is None:
                 _fail(NOT_MEMBER, "not a group member")
             sealed = commit.wrapped.get(member_id)
-            if sealed is None or len(commit.wrapped) != len(commit.members):
+            if sealed is None:
                 _fail(NOT_MEMBER, "not a group member")
             try:
                 secret = memo.open_memo(seed, sealed)
@@ -183,7 +193,26 @@ class Group:
                 _fail(DECRYPT, "cannot decrypt")
             self.epoch = commit.epoch
             self.members = _clone_members(commit.members)
+            self.wrapped = dict(commit.wrapped)
             self.secrets[self.epoch] = secret
+
+    def document(self) -> Document:
+        """Return the public group state: safe to store on an untrusted node."""
+        with self._lock:
+            return self._document_locked()
+
+    def _document_locked(self) -> Document:
+        return Document(
+            VERSION, self.id, self.epoch, _clone_members(self.members), dict(self.wrapped)
+        )
+
+    def state(self) -> State:
+        """Return this member's private view, including every epoch secret."""
+        with self._lock:
+            return State(
+                doc=self._document_locked(),
+                secrets={epoch: bytes(secret) for epoch, secret in self.secrets.items()},
+            )
 
     def seal(self, plaintext: bytes) -> bytes:
         if len(plaintext) > MAX_PLAINTEXT:
@@ -231,7 +260,12 @@ def new(id: str, members: list[Member]) -> Group:
     """Create a group at epoch 0."""
     _validate_group_id(id)
     _validate_members(members)
-    return Group(id=id, epoch=0, members=_clone_members(members), secrets={0: _random(32)})
+    secret = _random(32)
+    wrapped = {m.id: memo.seal(m.key, secret) for m in _clone_members(members)}
+    return Group(
+        id=id, epoch=0, members=_clone_members(members),
+        secrets={0: secret}, wrapped=wrapped,
+    )
 
 
 def generate_member(member_id: str) -> tuple[Member, bytes, bytes]:
@@ -267,7 +301,220 @@ def join(welcome: Welcome, member_id: str, seed: bytes) -> Group:
         epoch=welcome.epoch,
         members=_clone_members(welcome.members),
         secrets={welcome.epoch: secret},
+        wrapped={member_id: bytes(welcome.sealed)},
     )
+
+
+def restore(state: State, member_id: str, seed: bytes) -> Group:
+    """Rebuild a member's view from a public document and the epoch secrets it
+    already holds. A fresh joiner recovers the current epoch from the document;
+    a removed member keeps the epochs it had."""
+    _validate_document_core(state.doc)
+    group = Group(
+        id=state.doc.group,
+        epoch=state.doc.epoch,
+        members=_clone_members(state.doc.members),
+        secrets={epoch: bytes(secret) for epoch, secret in state.secrets.items()},
+        wrapped=dict(state.doc.wrapped),
+    )
+    for secret in group.secrets.values():
+        if len(secret) != 32:
+            _fail(GROUP, "epoch secret")
+    member = _find_member(group.members, member_id)
+    if member is None:
+        if not group.secrets:
+            _fail(NOT_MEMBER, "not a group member")
+        return group
+    try:
+        public = memo.public_key(seed)
+    except memo.MemoError:
+        _fail(NOT_MEMBER, "not a group member")
+    if public != member.key:
+        _fail(NOT_MEMBER, "not a group member")
+    if group.epoch not in group.secrets:
+        sealed = state.doc.wrapped.get(member_id)
+        if sealed is None:
+            _fail(NOT_MEMBER, "not a group member")
+        try:
+            secret = memo.open_memo(seed, sealed)
+        except memo.MemoError:
+            _fail(DECRYPT, "cannot decrypt")
+        if len(secret) != 32:
+            _fail(DECRYPT, "cannot decrypt")
+        group.secrets[group.epoch] = secret
+    return group
+
+
+def validate_document(doc: Document) -> None:
+    """Check a public document received from a client."""
+    _validate_document_core(doc)
+    if len(doc.wrapped) != len(doc.members):
+        _fail(GROUP, "wrapped secrets")
+    for member in doc.members:
+        if not doc.wrapped.get(member.id):
+            _fail(GROUP, f"no wrapped secret for {member.id}")
+
+
+def _validate_document_core(doc: Document) -> None:
+    if doc.v != VERSION:
+        _fail(GROUP, "version")
+    _validate_group_id(doc.group)
+    _validate_members(doc.members)
+
+
+def verify_commit(current: Document, commit: Commit) -> None:
+    """Check a commit against the public document without applying it."""
+    _validate_document_core(current)
+    if commit.v != VERSION or commit.group != current.group:
+        _fail(COMMIT, "version or group")
+    if commit.base_epoch != current.epoch or commit.epoch != current.epoch + 1:
+        _fail(STALE, "commit does not extend this epoch")
+    _validate_members(commit.members)
+    signer = _find_member(current.members, commit.signer)
+    if signer is None or signer.identity != commit.identity:
+        _fail(SIGNATURE, "bad commit signature")
+    try:
+        Ed25519PublicKey.from_public_bytes(commit.identity).verify(
+            commit.sig, _commit_body(commit)
+        )
+    except InvalidSignature:
+        _fail(SIGNATURE, "bad commit signature")
+    _validate_transition(commit.action, current.members, commit.members)
+    if len(commit.wrapped) != len(commit.members):
+        _fail(COMMIT, "wrapped secrets")
+    for member in commit.members:
+        if not commit.wrapped.get(member.id):
+            _fail(COMMIT, f"no wrapped secret for {member.id}")
+
+
+def _b64(raw: bytes) -> str:
+    return base64.b64encode(raw).decode()
+
+
+def _unb64(value: Any, field: str) -> bytes:
+    if not isinstance(value, str) or not value:
+        _fail(GROUP, f"{field} is required")
+    try:
+        return base64.b64decode(value, validate=True)
+    except Exception:
+        _fail(GROUP, f"{field} must be base64")
+
+
+def _members_json(members: list[Member]) -> list[dict[str, str]]:
+    return [
+        {"id": m.id, "identity": _b64(m.identity), "key": _b64(m.key)}
+        for m in _clone_members(members)
+    ]
+
+
+def _members_from_json(items: Any) -> list[Member]:
+    if not isinstance(items, list):
+        _fail(GROUP, "members")
+    members = []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            _fail(GROUP, "member")
+        members.append(
+            Member(item["id"], _unb64(item.get("identity"), "identity"), _unb64(item.get("key"), "key"))
+        )
+    return members
+
+
+def _int(value: Any, field: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        _fail(GROUP, f"{field} must be an integer")
+    return value
+
+
+def document_json(doc: Document) -> dict[str, Any]:
+    return {
+        "v": doc.v,
+        "group": doc.group,
+        "epoch": doc.epoch,
+        "members": _members_json(doc.members),
+        "wrapped": {key: _b64(value) for key, value in doc.wrapped.items()},
+    }
+
+
+def document_from_json(data: Any) -> Document:
+    if not isinstance(data, dict):
+        _fail(GROUP, "document")
+    group = data.get("group")
+    if not isinstance(group, str):
+        _fail(GROUP, "group")
+    return Document(
+        v=_int(data.get("v"), "v"),
+        group=group,
+        epoch=_int(data.get("epoch"), "epoch"),
+        members=_members_from_json(data.get("members")),
+        wrapped={
+            key: _unb64(value, "wrapped")
+            for key, value in (data.get("wrapped") or {}).items()
+        },
+    )
+
+
+def commit_json(commit: Commit) -> dict[str, Any]:
+    return {
+        "v": commit.v,
+        "group": commit.group,
+        "base_epoch": commit.base_epoch,
+        "epoch": commit.epoch,
+        "action": commit.action,
+        "members": _members_json(commit.members),
+        "wrapped": {key: _b64(value) for key, value in commit.wrapped.items()},
+        "signer": commit.signer,
+        "identity": _b64(commit.identity),
+        "sig": _b64(commit.sig),
+    }
+
+
+def commit_from_json(data: Any) -> Commit:
+    if not isinstance(data, dict):
+        _fail(COMMIT, "commit")
+    group = data.get("group")
+    action = data.get("action")
+    signer = data.get("signer")
+    if not isinstance(group, str) or not isinstance(action, str) or not isinstance(signer, str):
+        _fail(COMMIT, "commit")
+    return Commit(
+        v=_int(data.get("v"), "v"),
+        group=group,
+        base_epoch=_int(data.get("base_epoch"), "base_epoch"),
+        epoch=_int(data.get("epoch"), "epoch"),
+        action=action,
+        members=_members_from_json(data.get("members")),
+        wrapped={
+            key: _unb64(value, "wrapped")
+            for key, value in (data.get("wrapped") or {}).items()
+        },
+        signer=signer,
+        identity=_unb64(data.get("identity"), "identity"),
+        sig=_unb64(data.get("sig"), "sig"),
+    )
+
+
+def state_json(state: State) -> dict[str, Any]:
+    return {
+        "doc": document_json(state.doc),
+        "secrets": {str(epoch): _b64(secret) for epoch, secret in state.secrets.items()},
+    }
+
+
+def state_from_json(data: Any) -> State:
+    if not isinstance(data, dict):
+        _fail(GROUP, "state")
+    secrets = data.get("secrets") or {}
+    if not isinstance(secrets, dict):
+        _fail(GROUP, "secrets")
+    restored: dict[int, bytes] = {}
+    for epoch, value in secrets.items():
+        try:
+            index = int(epoch)
+        except (TypeError, ValueError):
+            _fail(GROUP, "secret epoch")
+        restored[index] = _unb64(value, "secret")
+    return State(doc=document_from_json(data.get("doc")), secrets=restored)
 
 
 def _epoch_aead(group: str, secret: bytes) -> ChaCha20Poly1305:
@@ -402,7 +649,18 @@ __all__ = [
     "VERSION",
     "Welcome",
     "Commit",
+    "Document",
+    "State",
+    "commit_from_json",
+    "commit_json",
+    "document_from_json",
+    "document_json",
     "generate_member",
     "join",
     "new",
+    "restore",
+    "state_from_json",
+    "state_json",
+    "validate_document",
+    "verify_commit",
 ]

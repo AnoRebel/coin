@@ -3329,7 +3329,7 @@
           "Messaging"
         ],
         "summary": "Read the channel group",
-        "description": "Returns the member list and current epoch. A node that has no group for the channel returns 404 GROUP_NOT_FOUND.",
+        "description": "Returns the public group document: member public keys, the current epoch, and the epoch secret sealed to each member. The node cannot read channel plaintext. A node that has no group for the channel returns 404 GROUP_NOT_FOUND.",
         "parameters": [
           {
             "name": "channel",
@@ -3388,8 +3388,8 @@
         "tags": [
           "Messaging"
         ],
-        "summary": "Create the channel group",
-        "description": "Generates one Ed25519 identity key and one memo key per member. Private keys stay on the node. Groups are in memory and a restart drops them.",
+        "summary": "Store the channel group document",
+        "description": "Stores a public document built by a member's client. The document must be for this channel, start at epoch 0, and seal the epoch secret to every member. The node holds no private key. Groups are in memory and a restart drops them.",
         "parameters": [
           {
             "name": "channel",
@@ -3406,7 +3406,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ChannelGroupCreate"
+                "$ref": "#/components/schemas/ChannelGroup"
               }
             }
           }
@@ -3471,7 +3471,7 @@
           "Messaging"
         ],
         "summary": "Advance the channel group epoch",
-        "description": "Adds, removes, or rotates one member and seals the next epoch secret to every member of the new epoch. Messages sealed in an earlier epoch stay readable.",
+        "description": "Applies a signed add, remove, or update produced by a member's client. The node verifies the signature and the member-list diff, then stores the next document; it cannot unwrap the new epoch secret.",
         "parameters": [
           {
             "name": "channel",
@@ -3535,169 +3535,6 @@
             }
           },
           "409": {
-            "description": "Error envelope; `code` is stable and `message` is human readable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error envelope; `code` is stable and `message` is human readable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/channels/{channel}/group/seal": {
-      "post": {
-        "tags": [
-          "Messaging"
-        ],
-        "summary": "Seal a message under the current epoch",
-        "parameters": [
-          {
-            "name": "channel",
-            "in": "path",
-            "required": true,
-            "description": "Channel label.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChannelGroupSeal"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChannelGroupSealed"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Error envelope; `code` is stable and `message` is human readable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Error envelope; `code` is stable and `message` is human readable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Error envelope; `code` is stable and `message` is human readable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error envelope; `code` is stable and `message` is human readable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/v1/channels/{channel}/group/open": {
-      "post": {
-        "tags": [
-          "Messaging"
-        ],
-        "summary": "Open a sealed channel message",
-        "description": "Decrypts a payload from any epoch the node still holds.",
-        "parameters": [
-          {
-            "name": "channel",
-            "in": "path",
-            "required": true,
-            "description": "Channel label.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ChannelGroupOpen"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Success",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ChannelGroupOpened"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Error envelope; `code` is stable and `message` is human readable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Error envelope; `code` is stable and `message` is human readable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "404": {
             "description": "Error envelope; `code` is stable and `message` is human readable.",
             "content": {
               "application/json": {
@@ -4612,6 +4449,11 @@
       "ChannelGroup": {
         "type": "object",
         "properties": {
+          "v": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Document format version."
+          },
           "group": {
             "type": "string",
             "description": "Group id, which is the channel label."
@@ -4622,15 +4464,27 @@
           },
           "members": {
             "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
             "items": {
               "$ref": "#/components/schemas/ChannelGroupMember"
             }
+          },
+          "wrapped": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "contentEncoding": "base64"
+            },
+            "description": "Current epoch secret sealed to each member, keyed by member id."
           }
         },
         "required": [
+          "v",
           "group",
           "epoch",
-          "members"
+          "members",
+          "wrapped"
         ]
       },
       "ChannelGroupMember": {
@@ -4642,34 +4496,50 @@
           },
           "identity": {
             "type": "string",
-            "description": "Ed25519 public key as 64 lowercase hex characters."
+            "contentEncoding": "base64",
+            "description": "Ed25519 public key."
+          },
+          "key": {
+            "type": "string",
+            "contentEncoding": "base64",
+            "description": "X25519 memo public key."
           }
         },
         "required": [
           "id",
-          "identity"
-        ]
-      },
-      "ChannelGroupCreate": {
-        "type": "object",
-        "properties": {
-          "members": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 256,
-            "items": {
-              "type": "string"
-            },
-            "description": "Unique member labels."
-          }
-        },
-        "required": [
-          "members"
+          "identity",
+          "key"
         ]
       },
       "ChannelGroupCommit": {
         "type": "object",
         "properties": {
+          "commit": {
+            "$ref": "#/components/schemas/ChannelGroupCommitBody"
+          }
+        },
+        "required": [
+          "commit"
+        ]
+      },
+      "ChannelGroupCommitBody": {
+        "type": "object",
+        "properties": {
+          "v": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "group": {
+            "type": "string"
+          },
+          "base_epoch": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 1
+          },
           "action": {
             "type": "string",
             "enum": [
@@ -4678,72 +4548,46 @@
               "update"
             ]
           },
-          "member": {
-            "type": "string",
-            "description": "Member label the action applies to."
+          "members": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 256,
+            "items": {
+              "$ref": "#/components/schemas/ChannelGroupMember"
+            }
+          },
+          "wrapped": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "contentEncoding": "base64"
+            }
           },
           "signer": {
-            "type": "string",
-            "description": "Member signing the commit. Defaults to the authenticated identity."
-          }
-        },
-        "required": [
-          "action",
-          "member"
-        ]
-      },
-      "ChannelGroupSeal": {
-        "type": "object",
-        "properties": {
-          "plaintext": {
+            "type": "string"
+          },
+          "identity": {
             "type": "string",
             "contentEncoding": "base64",
-            "description": "Up to 32 KiB."
-          }
-        },
-        "required": [
-          "plaintext"
-        ]
-      },
-      "ChannelGroupSealed": {
-        "type": "object",
-        "properties": {
-          "ciphertext": {
-            "type": "string",
-            "contentEncoding": "base64"
+            "description": "Signing member's Ed25519 public key."
           },
-          "epoch": {
-            "type": "integer",
-            "minimum": 0
-          }
-        },
-        "required": [
-          "ciphertext",
-          "epoch"
-        ]
-      },
-      "ChannelGroupOpen": {
-        "type": "object",
-        "properties": {
-          "ciphertext": {
+          "sig": {
             "type": "string",
-            "contentEncoding": "base64"
+            "contentEncoding": "base64",
+            "description": "Ed25519 signature over the canonical commit body."
           }
         },
         "required": [
-          "ciphertext"
-        ]
-      },
-      "ChannelGroupOpened": {
-        "type": "object",
-        "properties": {
-          "plaintext": {
-            "type": "string",
-            "contentEncoding": "base64"
-          }
-        },
-        "required": [
-          "plaintext"
+          "v",
+          "group",
+          "base_epoch",
+          "epoch",
+          "action",
+          "members",
+          "wrapped",
+          "signer",
+          "identity",
+          "sig"
         ]
       }
     },

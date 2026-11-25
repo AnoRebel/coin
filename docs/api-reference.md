@@ -442,37 +442,41 @@ A cursor older than the channel retention window is
 ### Channel groups
 
 One MLS-style group per channel: a per-epoch secret rotated on every membership
-change. The node holds the member keys, so this is server-side encryption and
-the node can read plaintext.
+change. The node stores only the public document, so it cannot read plaintext
+and has no route that seals or opens a message.
 
 | Method | Path | Description |
 | --- | --- | --- |
-| GET | `/v1/channels/{channel}/group` | Member list and current epoch |
-| POST | `/v1/channels/{channel}/group` | Create the group |
-| POST | `/v1/channels/{channel}/group/commits` | Add, remove, or update a member |
-| POST | `/v1/channels/{channel}/group/seal` | Encrypt under the current epoch |
-| POST | `/v1/channels/{channel}/group/open` | Decrypt any epoch the node holds |
+| GET | `/v1/channels/{channel}/group` | Public document: members, epoch, sealed secrets |
+| POST | `/v1/channels/{channel}/group` | Store a document built by a client |
+| POST | `/v1/channels/{channel}/group/commits` | Apply a signed add, remove, or update |
+
+A document carries member public keys and the current epoch secret sealed to
+each member:
 
 ```json
-{"members": ["alice", "bob"]}
+{"v": 1, "group": "team", "epoch": 0,
+ "members": [{"id": "alice", "identity": "<base64 Ed25519 public key>",
+              "key": "<base64 X25519 public key>"}],
+ "wrapped": {"alice": "<base64 sealed epoch secret>"}}
 ```
+
+`identity` is the member's Ed25519 public key and `key` the memo public key;
+both are public. A new group starts at `epoch: 0` and must name every member in
+`wrapped`. A commit is the signed transition produced by a member's client:
 
 ```json
-{"group": "team", "epoch": 0,
- "members": [{"id": "alice", "identity": "5003…"}, {"id": "bob", "identity": "9678…"}]}
+{"commit": {"v": 1, "group": "team", "base_epoch": 0, "epoch": 1,
+  "action": "add", "members": [{"id": "alice", "identity": "…", "key": "…"}],
+  "wrapped": {"alice": "…"}, "signer": "alice",
+  "identity": "<base64>", "sig": "<base64>"}}
 ```
 
-`identity` is the member's Ed25519 public key as hex; private keys never leave
-the node. A commit takes `{"action": "add|remove|update", "member": "carol",
-"signer": "alice"}`. `signer` defaults to the authenticated identity and a
-workspace member cannot sign as somebody else. `add` and `update` generate fresh
-keys; `update` rotates one member's keys. Each commit advances `epoch`.
-
-Seal takes `{"plaintext": "<base64>"}` and returns
-`{"ciphertext": "<base64>", "epoch": n}`; open takes `{"ciphertext": "<base64>"}`
-and returns `{"plaintext": "<base64>"}`. Byte fields are base64 because they are
-Go `[]byte` in JSON. Messages sealed in an earlier epoch stay readable because
-the node keeps every secret it saw.
+The node verifies the signature and the member-list diff against the stored
+document, then stores the new epoch. It cannot unwrap the new epoch secret. A
+workspace member cannot sign as somebody else. Byte fields are base64 because
+they are Go `[]byte` in JSON. Clients seal and open messages locally; there is
+no node route for it.
 
 | Status | Code | When |
 | --- | --- | --- |
@@ -483,7 +487,7 @@ the node keeps every secret it saw.
 | 409 | `STALE_EPOCH` | A commit does not extend the current epoch |
 | 403 | `NOT_GROUP_MEMBER` | The signer is not a member |
 | 403 | `BAD_SIGNATURE` | The commit signature does not verify |
-| 400 | `INVALID_GROUP` | Malformed member, ciphertext, or group state |
+| 400 | `INVALID_GROUP` | Malformed document, member, or group state |
 
 Groups are in memory; a restart drops them.
 
@@ -494,7 +498,7 @@ Groups are in memory; a restart drops them.
 `transactions` sends one `transaction` event per transaction with its receipt,
 and `messages` sends channel messages when `channel=<name>` is also given.
 
-```
+```text
 id: 7
 event: block
 data: {"type":"block","height":7,"time":…,"hash":"…","tx_hashes":["…"]}
@@ -527,7 +531,7 @@ Python also accepts `from_height`.
 The message stream uses sequence numbers as event ids and supports `?from=`
 (inclusive) or `Last-Event-ID` (exclusive):
 
-```
+```text
 id: 3
 event: message
 data: {"type":"message","message":{"id":"…","channel":"team","sender":"alice",
@@ -548,7 +552,7 @@ curl -N "http://127.0.0.1:8080/v1/events?stream=messages&channel=team&from=1"
 With `--webhook` configured, the node POSTs one signed event per finalized
 transaction. Delivery is at-least-once; retries reuse `delivery_id`.
 
-```
+```http
 POST /your-endpoint
 Content-Type: application/json
 X-Arne-Delivery: 9f0c…            (stable across retries)

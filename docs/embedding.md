@@ -105,7 +105,7 @@ no message or governance endpoints, so the SDK does not pretend otherwise.
 
 Install from another module:
 
-```
+```text
 require github.com/anorebel/coin v0.0.0
 replace github.com/anorebel/coin => ../coin
 ```

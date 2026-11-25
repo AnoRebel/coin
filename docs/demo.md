@@ -290,7 +290,8 @@ and the JSON-RPC methods.
 
 ## What is not a live demo
 
-MLS group messaging, Helm/Terraform deployment, and automatic validator key
+MLS group messaging is available from the CLI (`arned channel group`), not in
+the browser workspace. Helm/Terraform deployment and automatic validator key
 rotation are specified or partially built, not shipped. The shielded pool is
 live in the CLI and the browser wallet, but limited: the range proof is large,
 inputs are named by commitment, and there is no third-party audit.

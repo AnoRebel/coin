@@ -32,7 +32,6 @@ API_VERSION = "v1"
 IDEMPOTENCY_TTL = 24 * 3600
 IDEMPOTENCY_LIMIT = 10_000
 _IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
-_GROUP_MEMBER_ID = re.compile(r"[A-Za-z0-9_.:@-]{1,128}")
 _PROPOSAL_ID = re.compile(r"[0-9a-f]{32}")
 GOVERNANCE_STATUSES = {
     "deposit", "voting", "passed", "rejected", "timelock", "executed", "cancelled", "failed",
@@ -182,7 +181,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
     limiter = RateLimiter(config.rate_limit) if config.rate_limit > 0 else None
     channels = config.channels or messaging.Store(retention=24 * 3600)
     # Channel groups are in memory, like the channel log: a restart drops them.
-    groups: dict[str, tuple[mls.Group, dict[str, bytes], dict[str, bytes]]] = {}
+    groups: dict[str, mls.Document] = {}
     groups_lock = threading.Lock()
     # shortcut: process-local cache; persist before multi-instance API deployment.
     submissions: dict[bytes, tuple[bytes, str, float]] = {}
@@ -880,6 +879,9 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
         return {"message": message_view(stored), "duplicate": duplicate}
 
     # --- channel groups ---
+    # The node stores only the public document: member public keys and the
+    # epoch secret sealed to each member. It holds no private key, so it cannot
+    # read channel plaintext.
 
     def group_error(exc: mls.MlsError) -> ApiError:
         status, code = {
@@ -891,17 +893,12 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
         }.get(exc.code, (400, "INVALID_GROUP"))
         return ApiError(status, code, str(exc))
 
-    def group_view(group: mls.Group) -> dict[str, Any]:
-        members = [{"id": m.id, "identity": m.identity.hex()} for m in group.members]
-        members.sort(key=lambda m: m["id"])
-        return {"group": group.id, "epoch": group.epoch, "members": members}
-
-    def channel_group(channel: str) -> tuple[mls.Group, dict[str, bytes], dict[str, bytes]]:
+    def channel_group(channel: str) -> mls.Document:
         with groups_lock:
-            entry = groups.get(channel)
-        if entry is None:
+            doc = groups.get(channel)
+        if doc is None:
             raise ApiError(404, "GROUP_NOT_FOUND", "channel has no group")
-        return entry
+        return doc
 
     async def group_payload(request: Request) -> dict[str, Any]:
         try:
@@ -912,31 +909,10 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             raise ApiError(400, "INVALID_ARGUMENT", "invalid group body")
         return payload
 
-    def group_bytes(payload: dict[str, Any], field: str) -> bytes:
-        raw = payload.get(field)
-        if not isinstance(raw, str) or not raw:
-            raise ApiError(400, "INVALID_ARGUMENT", f"{field} is required")
-        try:
-            return base64.b64decode(raw, validate=True)
-        except (ValueError, binascii.Error) as exc:
-            raise ApiError(400, "INVALID_ARGUMENT", f"{field} must be base64") from exc
-
-    def group_signer(actor: str | None, signers: dict[str, bytes], claimed: str) -> str:
-        if actor is not None:
-            if claimed and claimed != actor:
-                raise ApiError(403, "FORBIDDEN", "signer must match the authenticated principal")
-            claimed = actor
-        if not claimed:
-            raise ApiError(400, "INVALID_ARGUMENT", "signer is required")
-        if claimed not in signers:
-            raise ApiError(403, "NOT_GROUP_MEMBER", "signer is not a group member")
-        return claimed
-
     @app.get("/v1/channels/{channel}/group")
     def get_channel_group(channel: str, request: Request) -> dict[str, Any]:
         require_ws(request, ws.CHANNEL_READ)
-        group, _, _ = channel_group(channel)
-        return group_view(group)
+        return mls.document_json(channel_group(channel))
 
     @app.post("/v1/channels/{channel}/group")
     async def create_channel_group(channel: str, request: Request) -> dict[str, Any]:
@@ -944,30 +920,23 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
         require("write")(request)
         require_ws(request, ws.CHANNEL_WRITE)
         payload = await group_payload(request)
-        members = payload.get("members")
-        if not isinstance(members, list) or not 1 <= len(members) <= mls.MAX_MEMBERS:
-            raise ApiError(400, "INVALID_ARGUMENT", "members must name 1 to 256 people")
-        records: list[mls.Member] = []
-        signers: dict[str, bytes] = {}
-        seeds: dict[str, bytes] = {}
-        for member_id in members:
-            if not isinstance(member_id, str) or _GROUP_MEMBER_ID.fullmatch(member_id) is None:
-                raise ApiError(400, "INVALID_ARGUMENT", "invalid member id")
-            if member_id in signers:
-                raise ApiError(400, "INVALID_ARGUMENT", "duplicate member id")
-            member, seed, memo_seed = mls.generate_member(member_id)
-            records.append(member)
-            signers[member_id] = seed
-            seeds[member_id] = memo_seed
         try:
-            group = mls.new(channel, records)
+            doc = mls.document_from_json(payload)
+        except mls.MlsError as exc:
+            raise group_error(exc) from exc
+        if doc.group != channel:
+            raise ApiError(400, "INVALID_ARGUMENT", "group id must match the channel")
+        if doc.epoch != 0:
+            raise ApiError(400, "INVALID_ARGUMENT", "a new group starts at epoch 0")
+        try:
+            mls.validate_document(doc)
         except mls.MlsError as exc:
             raise group_error(exc) from exc
         with groups_lock:
             if channel in groups:
                 raise ApiError(409, "GROUP_EXISTS", "channel already has a group")
-            groups[channel] = (group, signers, seeds)
-        return group_view(group)
+            groups[channel] = doc
+        return mls.document_json(doc)
 
     @app.post("/v1/channels/{channel}/group/commits")
     async def commit_channel_group(channel: str, request: Request) -> dict[str, Any]:
@@ -975,61 +944,33 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
         require("write")(request)
         actor = require_ws(request, ws.CHANNEL_WRITE)
         payload = await group_payload(request)
-        action = payload.get("action")
-        member_id = payload.get("member")
-        if action not in mls.ACTIONS:
-            raise ApiError(400, "INVALID_ARGUMENT", "action must be add, remove, or update")
-        if not isinstance(member_id, str) or _GROUP_MEMBER_ID.fullmatch(member_id) is None:
-            raise ApiError(400, "INVALID_ARGUMENT", "invalid member id")
-        claimed = payload.get("signer")
-        group, signers, seeds = channel_group(channel)
-        signer = group_signer(actor, signers, claimed if isinstance(claimed, str) else "")
+        try:
+            commit = mls.commit_from_json(payload.get("commit"))
+        except mls.MlsError as exc:
+            raise group_error(exc) from exc
+        if commit.group != channel:
+            raise ApiError(400, "INVALID_ARGUMENT", "commit group must match the channel")
+        if actor and actor != commit.signer:
+            raise ApiError(403, "FORBIDDEN", "signer must match the authenticated principal")
         with groups_lock:
-            change = mls.Member(member_id, b"", b"")
-            new_seed = None
-            new_memo_seed = None
-            if action in (mls.ADD, mls.UPDATE):
-                change, new_seed, new_memo_seed = mls.generate_member(member_id)
+            doc = groups.get(channel)
+            if doc is None:
+                raise ApiError(404, "GROUP_NOT_FOUND", "channel has no group")
+            if not any(member.id == commit.signer for member in doc.members):
+                raise ApiError(403, "NOT_GROUP_MEMBER", "signer is not a group member")
             try:
-                commit = group.commit(action, change, mls.Signer(signer, signers[signer]))
-                applier = commit.members[0].id
-                group.apply(commit, applier, seeds[applier])
+                mls.verify_commit(doc, commit)
             except mls.MlsError as exc:
                 raise group_error(exc) from exc
-            if action in (mls.ADD, mls.UPDATE):
-                signers[member_id] = new_seed  # type: ignore[assignment]
-                seeds[member_id] = new_memo_seed  # type: ignore[assignment]
-            else:
-                signers.pop(member_id, None)
-                seeds.pop(member_id, None)
-        return group_view(group)
-
-    @app.post("/v1/channels/{channel}/group/seal")
-    async def seal_channel_message(channel: str, request: Request) -> dict[str, Any]:
-        rate_check(request)
-        require("write")(request)
-        require_ws(request, ws.CHANNEL_WRITE)
-        group, _, _ = channel_group(channel)
-        payload = await group_payload(request)
-        plaintext = group_bytes(payload, "plaintext")
-        try:
-            sealed = group.seal(plaintext)
-        except mls.MlsError as exc:
-            raise group_error(exc) from exc
-        return {"ciphertext": base64.b64encode(sealed).decode(), "epoch": group.epoch}
-
-    @app.post("/v1/channels/{channel}/group/open")
-    async def open_channel_message(channel: str, request: Request) -> dict[str, Any]:
-        require("read")(request)
-        require_ws(request, ws.CHANNEL_READ)
-        group, _, _ = channel_group(channel)
-        payload = await group_payload(request)
-        ciphertext = group_bytes(payload, "ciphertext")
-        try:
-            plaintext = group.open(ciphertext)
-        except mls.MlsError as exc:
-            raise group_error(exc) from exc
-        return {"plaintext": base64.b64encode(plaintext).decode()}
+            updated = mls.Document(
+                v=commit.v,
+                group=commit.group,
+                epoch=commit.epoch,
+                members=commit.members,
+                wrapped=commit.wrapped,
+            )
+            groups[channel] = updated
+        return mls.document_json(updated)
 
     # --- writes ---
 

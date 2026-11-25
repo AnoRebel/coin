@@ -14,6 +14,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from . import (
     __version__,
@@ -22,6 +23,7 @@ from . import (
     connector_limits,
     governance,
     ledger,
+    mls,
     paymenturi,
     preview,
     types,
@@ -892,8 +894,108 @@ def _channel_group_path(channel: str) -> str:
     return f"/v1/channels/{quote(channel, safe='')}/group"
 
 
+_GROUP_MEMBER_ID = re.compile(r"[A-Za-z0-9_.:@-]{1,128}")
+
+
+def _group_token(member: mls.Member) -> str:
+    return f"{member.id}={member.identity.hex()}={member.key.hex()}"
+
+
+def _parse_group_token(token: str) -> mls.Member:
+    parts = token.strip().split("=", 2)
+    if len(parts) != 3:
+        raise ValueError("--member must be id=identity-hex=memo-key-hex (from keygen)")
+    if _GROUP_MEMBER_ID.fullmatch(parts[0]) is None:
+        raise ValueError("member id must be 1-128 letters, digits, or ._:@-")
+    try:
+        identity = bytes.fromhex(parts[1])
+        key = bytes.fromhex(parts[2])
+    except ValueError as exc:
+        raise ValueError("--member identity and memo key must be hex") from exc
+    if len(identity) != 32 or len(key) != 32:
+        raise ValueError("--member identity and memo key must be 32 bytes")
+    return mls.Member(parts[0], identity, key)
+
+
+def _write_secret(path: str, value: Any) -> None:
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        json.dump(value, handle, indent=2)
+    os.chmod(path, 0o600)
+
+
+def _read_json_file(path: str) -> Any:
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _group_state_path(channel: str, member: str) -> str:
+    safe = channel.replace("/", "_").replace("\\", "_").replace(" ", "_")
+    return f"{safe}-{member}.group"
+
+
+def _load_group_state(path: str) -> tuple[dict[str, Any], mls.Group]:
+    state = _read_json_file(path)
+    seed = base64.b64decode(state["memo_seed"])
+    view = mls.restore(mls.state_from_json(state["view"]), state["member"], seed)
+    return state, view
+
+
+def cmd_channel_group_keygen(args: argparse.Namespace) -> int:
+    if _GROUP_MEMBER_ID.fullmatch(args.id) is None:
+        raise ValueError("--id must be 1-128 letters, digits, or ._:@-")
+    private = Ed25519PrivateKey.generate()
+    identity = private.private_bytes_raw()
+    memo_seed = os.urandom(32)
+    path = args.out or f"{args.id}.key"
+    _write_secret(
+        path,
+        {
+            "id": args.id,
+            "identity": base64.b64encode(identity).decode(),
+            "memo_seed": base64.b64encode(memo_seed).decode(),
+        },
+    )
+    member = mls.Member(args.id, private.public_key().public_bytes_raw(), memo_codec.public_key(memo_seed))
+    print(_group_token(member))
+    print(f"wrote {path} (keep it private)", file=sys.stderr)
+    return 0
+
+
 def cmd_channel_group_create(args: argparse.Namespace) -> int:
-    print(json.dumps(_post(args.url, _channel_group_path(args.channel), {"members": args.member}), indent=2))
+    members = [_parse_group_token(token) for token in args.member]
+    group = mls.new(args.channel, members)
+    document = _post(args.url, _channel_group_path(args.channel), mls.document_json(group.document()))
+    print(json.dumps(document, indent=2))
+    return 0
+
+
+def cmd_channel_group_join(args: argparse.Namespace) -> int:
+    keys = _read_json_file(args.key)
+    if keys.get("id") != args.id:
+        raise ValueError(f"{args.key} holds the key for {keys.get('id')!r}, not {args.id!r}")
+    seed = base64.b64decode(keys["memo_seed"])
+    document = mls.document_from_json(_get(args.url, _channel_group_path(args.channel)))
+    path = args.state or _group_state_path(args.channel, args.id)
+    # Re-running join catches up and keeps epochs this member already saw.
+    secrets: dict[int, bytes] = {}
+    try:
+        prior = _read_json_file(path)
+        if prior.get("member") == args.id and prior["view"]["doc"]["group"] == args.channel:
+            secrets = mls.state_from_json(prior["view"]).secrets
+    except (OSError, ValueError, KeyError, TypeError):
+        secrets = {}
+    view = mls.restore(mls.State(document, secrets), args.id, seed)
+    _write_secret(
+        path,
+        {
+            "member": args.id,
+            "identity": keys["identity"],
+            "memo_seed": keys["memo_seed"],
+            "view": mls.state_json(view.state()),
+        },
+    )
+    print(json.dumps({"group": view.id, "epoch": view.epoch, "member": args.id, "state": path}, indent=2))
     return 0
 
 
@@ -903,22 +1005,44 @@ def cmd_channel_group_show(args: argparse.Namespace) -> int:
 
 
 def cmd_channel_group_commit(args: argparse.Namespace) -> int:
-    payload = {"action": args.action, "member": args.member}
-    if args.signer:
-        payload["signer"] = args.signer
-    print(json.dumps(_post(args.url, _channel_group_path(args.channel) + "/commits", payload), indent=2))
+    state, view = _load_group_state(args.state)
+    seed = base64.b64decode(state["memo_seed"])
+    if args.action in (mls.ADD, mls.UPDATE):
+        change = _parse_group_token(args.member)
+    elif args.action == mls.REMOVE:
+        if _GROUP_MEMBER_ID.fullmatch(args.member) is None:
+            raise ValueError("--member must be a member id for remove")
+        change = mls.Member(args.member, b"", b"")
+    else:
+        raise ValueError("--action must be add, remove, or update")
+    signer = mls.Signer(state["member"], base64.b64decode(state["identity"]))
+    commit = view.commit(args.action, change, signer)
+    result = _post(
+        args.url,
+        _channel_group_path(view.id) + "/commits",
+        {"commit": mls.commit_json(commit)},
+    )
+    view.apply(commit, state["member"], seed)
+    state["view"] = mls.state_json(view.state())
+    _write_secret(args.state, state)
+    print(json.dumps(result, indent=2))
     return 0
 
 
 def cmd_channel_group_seal(args: argparse.Namespace) -> int:
-    payload = {"plaintext": base64.b64encode(args.text.encode()).decode()}
-    print(json.dumps(_post(args.url, _channel_group_path(args.channel) + "/seal", payload), indent=2))
+    _, view = _load_group_state(args.state)
+    sealed = view.seal(args.text.encode())
+    print(json.dumps({"ciphertext": base64.b64encode(sealed).decode(), "epoch": view.epoch}, indent=2))
     return 0
 
 
 def cmd_channel_group_open(args: argparse.Namespace) -> int:
-    payload = {"ciphertext": args.ciphertext}
-    print(json.dumps(_post(args.url, _channel_group_path(args.channel) + "/open", payload), indent=2))
+    _, view = _load_group_state(args.state)
+    try:
+        ciphertext = base64.b64decode(args.ciphertext, validate=True)
+    except Exception as exc:
+        raise ValueError("--ciphertext must be base64") from exc
+    print(json.dumps({"plaintext": view.open(ciphertext).decode()}, indent=2))
     return 0
 
 
@@ -1121,31 +1245,39 @@ def build_parser() -> argparse.ArgumentParser:
     channel_sub = channel.add_subparsers(dest="channel_command", required=True)
     group = channel_sub.add_parser("group", help="manage the channel's MLS group")
     group_sub = group.add_subparsers(dest="group_command", required=True)
-    group_create = group_sub.add_parser("create", help="create the group with one key pair per member")
+    group_keygen = group_sub.add_parser("keygen", help="create a member key pair and print its public token")
+    group_keygen.add_argument("--id", required=True, help="member id")
+    group_keygen.add_argument("--out", default="", help="key file (default <id>.key)")
+    group_keygen.set_defaults(func=cmd_channel_group_keygen)
+    group_create = group_sub.add_parser("create", help="create the group from member public tokens")
     group_create.add_argument("--channel", required=True, help="channel label")
-    group_create.add_argument("--member", action="append", required=True, help="member id (repeatable)")
+    group_create.add_argument("--member", action="append", required=True, help="member token from keygen (repeatable)")
     group_create.add_argument("--url", default=DEFAULT_URL)
     group_create.set_defaults(func=cmd_channel_group_create)
-    group_show = group_sub.add_parser("show", help="show the member list and current epoch")
+    group_join = group_sub.add_parser("join", help="fetch the group and keep this member's keys locally")
+    group_join.add_argument("--channel", required=True, help="channel label")
+    group_join.add_argument("--id", required=True, help="member id")
+    group_join.add_argument("--key", required=True, help="key file from keygen")
+    group_join.add_argument("--state", default="", help="state file (default <channel>-<id>.group)")
+    group_join.add_argument("--url", default=DEFAULT_URL)
+    group_join.set_defaults(func=cmd_channel_group_join)
+    group_show = group_sub.add_parser("show", help="show the public member list and current epoch")
     group_show.add_argument("--channel", required=True, help="channel label")
     group_show.add_argument("--url", default=DEFAULT_URL)
     group_show.set_defaults(func=cmd_channel_group_show)
-    group_commit = group_sub.add_parser("commit", help="add, remove, or rotate a member")
-    group_commit.add_argument("--channel", required=True, help="channel label")
+    group_commit = group_sub.add_parser("commit", help="add, remove, or rotate a member and advance the epoch")
+    group_commit.add_argument("--state", required=True, help="state file from join")
     group_commit.add_argument("--action", required=True, help="add, remove, or update")
-    group_commit.add_argument("--member", required=True, help="member id")
-    group_commit.add_argument("--signer", default="", help="member signing the commit")
+    group_commit.add_argument("--member", required=True, help="member token for add/update, member id for remove")
     group_commit.add_argument("--url", default=DEFAULT_URL)
     group_commit.set_defaults(func=cmd_channel_group_commit)
     group_seal = group_sub.add_parser("seal", help="encrypt text under the current epoch key")
-    group_seal.add_argument("--channel", required=True, help="channel label")
+    group_seal.add_argument("--state", required=True, help="state file from join")
     group_seal.add_argument("--text", required=True)
-    group_seal.add_argument("--url", default=DEFAULT_URL)
     group_seal.set_defaults(func=cmd_channel_group_seal)
-    group_open = group_sub.add_parser("open", help="decrypt a ciphertext from any epoch")
-    group_open.add_argument("--channel", required=True, help="channel label")
+    group_open = group_sub.add_parser("open", help="decrypt a ciphertext from any epoch this member holds")
+    group_open.add_argument("--state", required=True, help="state file from join")
     group_open.add_argument("--ciphertext", required=True, help="base64 ciphertext")
-    group_open.add_argument("--url", default=DEFAULT_URL)
     group_open.set_defaults(func=cmd_channel_group_open)
 
     migrate = sub.add_parser("migrate", help="inspect or migrate the on-disk schema")
@@ -1283,7 +1415,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
-    except (ValueError, ledger.LedgerError, types.ValidationError) as exc:
+    except (ValueError, ledger.LedgerError, mls.MlsError, types.ValidationError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 

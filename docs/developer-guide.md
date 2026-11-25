@@ -173,7 +173,7 @@ signatures. The hash is stable across languages and is the receipt key.
 
 State is a sparse Merkle tree keyed by strings:
 
-```
+```text
 account/<address>/nonce       uint64, big-endian 8 bytes
 account/<address>/auth        auth suite string
 balance/<address>/<asset>     uint64, big-endian 8 bytes
@@ -211,7 +211,7 @@ false` and a stable code. Failed transactions are free
 
 Fee:
 
-```
+```text
 fee = max(base_fee, min_fee) + priority_fee   // must be <= max_fee
 burn       = fee * burn_bps      / 10000
 validators = fee * validator_bps / 10000
@@ -753,7 +753,7 @@ skips when `uv` is absent; CI's conformance job runs it after `uv sync`.
 `make bench-python` (or `uv run python -m arne.bench`) measures block
 application, in-process API requests, and block import on the current machine:
 
-```
+```text
 block    3113.9 tx/s  floor 200  ok
 api        88.5 req/s  floor 50  ok
 sync      740.0 tx/s  floor 200  ok
@@ -1056,6 +1056,13 @@ commit, err := group.Commit(mls.Remove, mls.Member{ID: "bob"}, aliceSigner, rand
 err = group.Apply(commit, "alice", aliceSeed) // bob gets ErrNotMember
 ```
 
+The node never runs the lines above. It stores `group.Document()` (public
+member keys plus the sealed epoch secret) and calls `mls.VerifyCommit(doc,
+commit)` on a member's signed transition. A member persists `group.State()`
+(document plus the epoch secrets it recovered) and rebuilds it with
+`mls.Restore(state, memberID, seed)`, which recovers the current epoch from the
+document for a fresh joiner.
+
 - A commit carries the next member list and the new epoch secret sealed to each
   member of that epoch. `Apply` verifies the signer's identity against the
   *current* member list, checks the signature over the whole commit, then
@@ -1068,23 +1075,29 @@ err = group.Apply(commit, "alice", aliceSeed) // bob gets ErrNotMember
 - `Seal`/`Open` use ChaCha20-Poly1305 under a per-group HKDF key and tag the
   epoch, so a member decrypts history it witnessed without needing the current
   secret.
-- Epoch state is in memory. The HTTP API keeps one group per channel:
-  `POST /v1/channels/{channel}/group` creates it, `GET` returns the member list
-  and epoch, `POST .../commits` applies an `add`, `remove`, or `update`,
-  `POST .../seal` encrypts, and `POST .../open` decrypts. The node generates
-  and keeps each member's Ed25519 identity key and memo seed, so it signs
-  commits and unwraps epoch secrets itself; private keys are never returned.
-  Member IDs are labels, not workspace members, so a caller can model an
-  external counterparty. The commit signer defaults to the authenticated
-  identity and cannot be another member.
-- `shortcut:` the node is a key custodian for API-managed groups, so this is
-  server-side encryption, not end-to-end. Client-held keys would return only the
-  sealed epoch secret and member list and would move `Seal`/`Open` into the
-  client. `shortcut:` the wire format is ARNE-specific; adopting RFC 9420 would
-  replace it.
+- Epoch state is in memory. The HTTP API keeps one public document per channel:
+  `POST /v1/channels/{channel}/group` stores the document a client built,
+  `GET` returns it, and `POST .../commits` applies a signed `add`, `remove`, or
+  `update`. The node calls `mls.VerifyCommit`, which checks the signer against
+  the current member list, the signature over the whole commit, and the
+  member-list diff; it never unwraps the sealed epoch secret. There are no
+  `seal`/`open` routes, because only a member's client holds a key that can open
+  an epoch.
+- Client-side, `Group.Document()` returns the public document, `Group.State()`
+  returns the member's private view (document plus epoch secrets), and
+  `mls.Restore(state, memberID, seed)` rebuilds it, recovering the current
+  epoch from the document when the member has not seen it yet. Persist `State`
+  only on the member's machine; the node only ever sees `Document`.
+- Member IDs are labels, not workspace members, so a caller can model an
+  external counterparty. When a workspace identity is present, the commit
+  signer must match it.
+- `shortcut:` the wire format is ARNE-specific; adopting RFC 9420 would replace
+  it. Group state is in memory, so a restart drops it.
 - Python exposes the same group core in `python/arne/mls.py` (`new`, `join`,
-  `commit`, `apply`, `seal`, `open`), the same five HTTP routes, and the same
-  `arne channel group create|show|commit|seal|open` commands. Commits and
+  `commit`, `apply`, `seal`, `open`, plus `document`, `state`, `restore`,
+  `verify_commit`, and the base64 JSON converters), the same three HTTP routes,
+  and the same `arne channel group keygen|create|join|show|commit|seal|open`
+  commands. Commits and
   epoch envelopes are byte-compatible: the Go and Python implementations
   exchange welcomes, sealed messages, and signed commits unchanged.
   `TestMLSInteropGoPython` keeps that honest. Go creates a group, adds a member,
@@ -1112,7 +1125,7 @@ must check that a spender owns the note. Three transaction types move value:
 A note commits to `(asset, amount, owner, rcm)` with a Pedersen commitment over
 BLS12-381 G1:
 
-```
+```text
 cm = amount*G + rcm*H + asset*Ha + owner*Ho
 asset = SHA-256("arne-asset-scalar-v1" || asset_id)
 owner = SHA-256("arne-owner-scalar-v1" || owner_key)
@@ -1125,7 +1138,7 @@ commitment tree.
 
 The value commitment and its published binding difference are:
 
-```
+```text
 cv = amount*G + r*H,  r = SHA-256("arne-cv-blind-v1" || rcm)
 d  = rcm - r
 ```
@@ -1145,7 +1158,7 @@ units, so 64 bits is the full range.
 
 Nullifiers are group elements:
 
-```
+```text
 pk = nk*G
 nf = nk * hash_to_G1("arne-nullifier-v2" || cm)
 ```
@@ -1159,7 +1172,7 @@ maps to `INVALID_PAYLOAD`.
 
 Value is conserved per transaction:
 
-```
+```text
 sum(cv_in) + public_in*G == sum(cv_out) + public_out*G + net_r*H
 ```
 
@@ -1205,7 +1218,7 @@ keep verifying.
 
 Range and nullifier challenges include the circuit version:
 
-```
+```text
 e = SHA-256(range domain || version || cv || index || C || A0 || A1)
 e = SHA-256(nullifier domain || version || pk || cm || nf || R1 || R2)
 ```
@@ -1242,14 +1255,14 @@ state.
 
 Requirements name an issuer key the ledger can check:
 
-```
+```text
 attestation:<64 lowercase hex characters of an Ed25519 public key>
 ```
 
 Any other requirement is refused at commit time, because the ledger could not
 verify it. An issuer signs
 
-```
+```text
 SHA-256(CBOR{
   domain: "arne-shielded-attestation-v1",
   network, asset, requirement, policy_version, signer,
@@ -1331,7 +1344,7 @@ byte-identical proof regeneration from the same randomness stream.
 
 The CLI keeps notes locally, never on the node:
 
-```
+```sh
 arned shielded keys     --mnemonic "$MNEMONIC"
 arned shielded deposit  --mnemonic "$MNEMONIC" --asset arce:devnet --amount 10
 arned shielded notes  --mnemonic "$MNEMONIC"
@@ -2973,7 +2986,7 @@ signs a manifest:
 
 The signed message is fixed so both implementations agree:
 
-```
+```text
 arne-attest-v1
 <source>
 <compiler>

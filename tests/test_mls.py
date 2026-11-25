@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import base64
-
 import pytest
 from arne import mls
 from arne.api import ApiConfig, create_app
@@ -68,14 +66,16 @@ def test_group_endpoints_round_trip() -> None:
     node, _ = make_node()
     client = TestClient(create_app(node, ApiConfig(devnet=True)))
 
-    created = client.post("/v1/channels/team/group", json={"members": ["bob", "alice"]})
+    group, alice_seed, alice_memo, _ = _group()
+    document = mls.document_json(group.document())
+    created = client.post("/v1/channels/team/group", json=document)
     assert created.status_code == 200
     body = created.json()
     assert body["epoch"] == 0
     assert [m["id"] for m in body["members"]] == ["alice", "bob"]
-    assert all(len(m["identity"]) == 64 for m in body["members"])
+    assert len(body["wrapped"]) == 2
 
-    duplicate = client.post("/v1/channels/team/group", json={"members": ["alice"]})
+    duplicate = client.post("/v1/channels/team/group", json=document)
     assert duplicate.status_code == 409
     assert duplicate.json()["error"]["code"] == "GROUP_EXISTS"
 
@@ -83,40 +83,37 @@ def test_group_endpoints_round_trip() -> None:
     assert missing.status_code == 404
     assert missing.json()["error"]["code"] == "GROUP_NOT_FOUND"
 
-    sealed = client.post(
-        "/v1/channels/team/group/seal",
-        json={"plaintext": base64.b64encode(b"hello team").decode()},
-    )
-    assert sealed.status_code == 200 and sealed.json()["epoch"] == 0
-    opened = client.post(
-        "/v1/channels/team/group/open",
-        json={"ciphertext": sealed.json()["ciphertext"]},
-    )
-    assert base64.b64decode(opened.json()["plaintext"]) == b"hello team"
+    # The node has no route that seals or opens a message.
+    assert client.post("/v1/channels/team/group/seal", json={}).status_code == 404
+    assert client.post("/v1/channels/team/group/open", json={}).status_code == 404
 
+    signer = mls.Signer("alice", alice_seed)
+    carol = mls.generate_member("carol")[0]
+    add = group.commit(mls.ADD, carol, signer)
     added = client.post(
-        "/v1/channels/team/group/commits",
-        json={"action": "add", "member": "carol", "signer": "alice"},
+        "/v1/channels/team/group/commits", json={"commit": mls.commit_json(add)}
     )
     assert added.status_code == 200 and added.json()["epoch"] == 1
     assert [m["id"] for m in added.json()["members"]] == ["alice", "bob", "carol"]
+    group.apply(add, "alice", alice_memo)
 
+    remove = group.commit(mls.REMOVE, mls.Member("carol", b"", b""), signer)
     removed = client.post(
-        "/v1/channels/team/group/commits",
-        json={"action": "remove", "member": "carol", "signer": "alice"},
+        "/v1/channels/team/group/commits", json={"commit": mls.commit_json(remove)}
     )
     assert removed.status_code == 200 and removed.json()["epoch"] == 2
     assert [m["id"] for m in removed.json()["members"]] == ["alice", "bob"]
 
-    stranger = client.post(
-        "/v1/channels/team/group/commits",
-        json={"action": "remove", "member": "bob", "signer": "nobody"},
+    stranger = group.commit(mls.REMOVE, mls.Member("bob", b"", b""), signer)
+    stranger.signer = "nobody"
+    rejected = client.post(
+        "/v1/channels/team/group/commits", json={"commit": mls.commit_json(stranger)}
     )
-    assert stranger.status_code == 403
-    assert stranger.json()["error"]["code"] == "NOT_GROUP_MEMBER"
+    assert rejected.status_code == 403
+    assert rejected.json()["error"]["code"] == "NOT_GROUP_MEMBER"
 
-    assert client.post("/v1/channels/team/group", json={"members": []}).status_code == 400
-    assert client.post("/v1/channels/team/group/seal", json={}).status_code == 400
+    broken = dict(document, wrapped={})
+    assert client.post("/v1/channels/team/group", json=broken).status_code == 400
 
 
 def test_workspace_signer_cannot_be_spoofed() -> None:
@@ -128,22 +125,30 @@ def test_workspace_signer_cannot_be_spoofed() -> None:
     client = TestClient(create_app(node, ApiConfig(devnet=True, workspace=workspace)))
     headers = {"Authorization": "Bearer alice-key"}
 
+    group, alice_seed, alice_memo, _ = _group()
     created = client.post(
-        "/v1/channels/team/group", json={"members": ["alice", "bob"]}, headers=headers
+        "/v1/channels/team/group",
+        json=mls.document_json(group.document()),
+        headers=headers,
     )
     assert created.status_code == 200
 
-    spoof = client.post(
+    signer = mls.Signer("alice", alice_seed)
+    spoof = group.commit(mls.REMOVE, mls.Member("bob", b"", b""), signer)
+    spoof.signer = "bob"
+    refused = client.post(
         "/v1/channels/team/group/commits",
-        json={"action": "remove", "member": "bob", "signer": "bob"},
+        json={"commit": mls.commit_json(spoof)},
         headers=headers,
     )
-    assert spoof.status_code == 403
-    assert spoof.json()["error"]["code"] == "FORBIDDEN"
+    assert refused.status_code == 403
+    assert refused.json()["error"]["code"] == "FORBIDDEN"
 
-    own = client.post(
+    own = group.commit(mls.ADD, mls.generate_member("carol")[0], signer)
+    accepted = client.post(
         "/v1/channels/team/group/commits",
-        json={"action": "add", "member": "carol"},
+        json={"commit": mls.commit_json(own)},
         headers=headers,
     )
-    assert own.status_code == 200
+    assert accepted.status_code == 200
+    group.apply(own, "alice", alice_memo)

@@ -584,29 +584,50 @@ What the log guarantees today:
   retrieval pointer are stored.
 - Retention is per channel. Expired messages are no longer returned.
 
-Channels are **not end-to-end encrypted**: the browser passphrase seals messages
-in the tab, but the node holds the channel log, and the MLS group mode below is
-server-side. Do not send sensitive content or treat channels as durable until
-persistent, client-held keys land.
+The workspace page is **not end-to-end encrypted**: the browser passphrase
+seals messages in the tab, but every member shares the same key and the node
+still sees sender, order, and size. The channel group mode below is different:
+keys and epoch secrets stay on each member's machine, so the node cannot read
+the messages. Neither the log nor the group survives a node restart.
 
 ### Encrypted channel groups
 
 Each channel can have an MLS-style group: one epoch secret shared by the
-members and rotated on every add, remove, or key update.
+members and rotated on every add, remove, or key update. Member keys and epoch
+secrets stay on the members' machines; the node stores only the public member
+list and the epoch secret sealed to each member, so it cannot read the channel.
 
 ```sh
-arned channel group create --channel team --member alice --member bob
-arned channel group seal --channel team --text "invoice 42 sent"
-arned channel group open --channel team --ciphertext "<base64 from seal>"
-arned channel group commit --channel team --action add --member carol --signer alice
+ALICE=$(arned channel group keygen --id alice --out alice.key)
+BOB=$(arned channel group keygen --id bob --out bob.key)
+arned channel group create --channel team --member "$ALICE" --member "$BOB"
+
+arned channel group join --channel team --id alice --key alice.key
+arned channel group join --channel team --id bob --key bob.key
+
+arned channel group seal --state team-alice.group --text "invoice 42 sent"
+arned channel group open --state team-bob.group --ciphertext "<base64 from seal>"
+```
+
+`keygen` writes a private key file (`0600`) and prints a public token that is
+safe to share. `join` fetches the group, proves the key belongs to that member,
+and writes a state file with the member's keys and epoch secrets. Keep both
+files private; re-run `join` to catch up after other members commit.
+
+Adding and removing members works the same way from any member's state file:
+
+```sh
+CAROL=$(arned channel group keygen --id carol --out carol.key)
+arned channel group join --channel team --id carol --key carol.key
+arned channel group commit --state team-alice.group --action add --member "$CAROL"
+arned channel group commit --state team-alice.group --action remove --member bob
 arned channel group show --channel team
 ```
 
-`create` prints each member's public identity. The node keeps the matching
-private keys so it can sign commits and open messages, which makes this
-server-side encryption: the log is opaque to anyone who only has the channel
-name, and a removed member cannot read later epochs, but the node can read
-plaintext. Use the workspace passphrase when the node must not see content.
+A removed member keeps the epochs it already saw, so old messages stay readable;
+removal protects later epochs only. `update` replaces a member's key and rotates
+the epoch. The group is not RFC 9420 on the wire, and group state is in memory on
+the node, so a restart drops it. Use the workspace passphrase for the chat page.
 
 `commit` actions are `add`, `remove`, and `update`; `update` rotates one
 member's keys. Messages sealed before a commit stay readable, so removal

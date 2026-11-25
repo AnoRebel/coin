@@ -172,8 +172,6 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.POST("/v1/channels/:channel/messages", s.publishMessage, s.require("write"), s.workspaceAction(workspace.ActionChannelWrite), s.idempotent)
 	e.POST("/v1/channels/:channel/group", s.createChannelGroup, s.require("write"), s.workspaceAction(workspace.ActionChannelWrite))
 	e.POST("/v1/channels/:channel/group/commits", s.commitChannelGroup, s.require("write"), s.workspaceAction(workspace.ActionChannelWrite))
-	e.POST("/v1/channels/:channel/group/seal", s.sealChannelMessage, s.require("write"), s.workspaceAction(workspace.ActionChannelWrite))
-	e.POST("/v1/channels/:channel/group/open", s.openChannelMessage, s.require("read"), s.workspaceAction(workspace.ActionChannelRead))
 	e.PUT("/v1/admin/log-level", s.setLogLevel, s.require("admin"))
 	e.GET("/v1/workspace", s.getWorkspace)
 	e.GET("/v1/workspace/members", s.listWorkspaceMembers, s.workspaceAction(workspace.ActionMemberRead))

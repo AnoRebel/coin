@@ -108,7 +108,7 @@ Default parameters:
 | `max_priority_fee` | 1e12 |
 | Split | 50% burn, 30% validators, 20% treasury |
 
-```
+```text
 fee = max(base_fee, min_fee) + priority_fee
 ```
 

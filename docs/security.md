@@ -119,9 +119,11 @@ a component requires a threat-model update in the same change.
 
 - No external audit, bug bounty, or incident-response exercise has been
   completed.
-- No MLS (RFC 9420) messaging. Channel groups rotate an epoch secret, but the
-  node holds the member keys, so messaging is not end-to-end encrypted; sealed
-  memos hide memo text only.
+- No MLS (RFC 9420) messaging. Channel groups rotate an epoch secret and keep
+  member keys and epoch secrets in member-owned files, so the node cannot read
+  group messages; the wire format is ARNE-specific, group state is in memory,
+  and the workspace chat page still uses a shared passphrase. Sealed memos hide
+  memo text only.
 - No confidential amounts on the public account path: only the shielded pool
   hides value, and WASM contracts are a library without ledger transactions.
 - No live ISO 20022, ILP/Open Payments, or EVM settlement; connectors are a

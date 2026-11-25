@@ -450,7 +450,9 @@ display name is attached to channel messages, and roles and audit stay empty.
   passphrase is kept per channel in `sessionStorage`. This is interim group
   encryption, not MLS: every member holds the same key, the node still sees
   sender, order, and size, and removing a member does not rotate the key.
-  Without a passphrase the node stores plaintext.
+  Without a passphrase the node stores plaintext. The `arned channel group` CLI
+  is the client-held alternative: members keep their own keys and epoch
+  secrets, and the node only relays the public document and signed commits.
 - invoices: an on-chain intent signed by the browser key, with a reference,
   amount, asset, memo, and optional expiry. The page shows the payment URI a
   payer's wallet can read, and looks up an intent by ID to show whether it is

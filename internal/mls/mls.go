@@ -89,7 +89,26 @@ type Group struct {
 	Members []Member
 
 	mu      sync.Mutex
+	wrapped map[string][]byte
 	secrets map[uint64][32]byte
+}
+
+// Document is the public group state: member public keys and the current epoch
+// secret sealed to each member. A node can store and relay it without learning
+// the secret or holding any private key.
+type Document struct {
+	V       uint64            `json:"v"`
+	Group   string            `json:"group"`
+	Epoch   uint64            `json:"epoch"`
+	Members []Member          `json:"members"`
+	Wrapped map[string][]byte `json:"wrapped"`
+}
+
+// State is one member's private view: the public document plus the epoch
+// secrets that member has recovered. Clients persist it; nodes never see it.
+type State struct {
+	Doc     Document          `json:"doc"`
+	Secrets map[uint64][]byte `json:"secrets"`
 }
 
 // Signer holds the commit-signing key of the member making the change.
@@ -134,9 +153,17 @@ func New(id string, members []Member, rnd io.Reader) (*Group, error) {
 	if err != nil {
 		return nil, err
 	}
+	wrapped := make(map[string][]byte, len(members))
+	for _, m := range members {
+		sealed, err := memo.Seal(m.Key, secret[:], rnd)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrGroup, err)
+		}
+		wrapped[m.ID] = sealed
+	}
 	return &Group{
 		ID: id, Epoch: 0, Members: cloneMembers(members),
-		secrets: map[uint64][32]byte{0: secret},
+		wrapped: wrapped, secrets: map[uint64][32]byte{0: secret},
 	}, nil
 }
 
@@ -196,6 +223,7 @@ func Join(w Welcome, memberID string, seed []byte) (*Group, error) {
 	copy(secret[:], plaintext)
 	return &Group{
 		ID: w.Group, Epoch: w.Epoch, Members: cloneMembers(w.Members),
+		wrapped: map[string][]byte{memberID: append([]byte(nil), w.Sealed...)},
 		secrets: map[uint64][32]byte{w.Epoch: secret},
 	}, nil
 }
@@ -253,16 +281,143 @@ func (g *Group) Apply(c Commit, memberID string, seed []byte) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	if c.V != Version || c.Group != g.ID {
+	if err := verifyCommit(g.documentLocked(), c); err != nil {
+		return err
+	}
+	if _, ok := findMember(c.Members, memberID); !ok {
+		return ErrNotMember
+	}
+	plaintext, err := memo.Open(seed, c.Wrapped[memberID])
+	if err != nil || len(plaintext) != 32 {
+		return ErrDecrypt
+	}
+	var secret [32]byte
+	copy(secret[:], plaintext)
+	g.Epoch = c.Epoch
+	g.Members = cloneMembers(c.Members)
+	g.wrapped = cloneWrapped(c.Wrapped)
+	g.secrets[g.Epoch] = secret
+	return nil
+}
+
+// Document returns the public group state: safe to store on an untrusted node.
+func (g *Group) Document() Document {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.documentLocked()
+}
+
+func (g *Group) documentLocked() Document {
+	return Document{
+		V: Version, Group: g.ID, Epoch: g.Epoch,
+		Members: cloneMembers(g.Members), Wrapped: cloneWrapped(g.wrapped),
+	}
+}
+
+// State returns the member's private view, including every epoch secret it has
+// recovered. Persist it only on the member's own machine.
+func (g *Group) State() State {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	secrets := make(map[uint64][]byte, len(g.secrets))
+	for epoch, secret := range g.secrets {
+		secrets[epoch] = append([]byte(nil), secret[:]...)
+	}
+	return State{Doc: g.documentLocked(), Secrets: secrets}
+}
+
+// Restore rebuilds a member's view from a public document and the epoch
+// secrets it already holds. If the member is in the document, the current
+// epoch secret is recovered from the document with seed, so a fresh joiner
+// needs no prior state. A member removed from the group keeps the epochs it
+// already had.
+func Restore(s State, memberID string, seed []byte) (*Group, error) {
+	if err := validateDocumentCore(s.Doc); err != nil {
+		return nil, err
+	}
+	g := &Group{
+		ID: s.Doc.Group, Epoch: s.Doc.Epoch,
+		Members: cloneMembers(s.Doc.Members), wrapped: cloneWrapped(s.Doc.Wrapped),
+		secrets: make(map[uint64][32]byte, len(s.Secrets)+1),
+	}
+	for epoch, raw := range s.Secrets {
+		if len(raw) != 32 {
+			return nil, fmt.Errorf("%w: epoch secret", ErrGroup)
+		}
+		var secret [32]byte
+		copy(secret[:], raw)
+		g.secrets[epoch] = secret
+	}
+	member, ok := findMember(g.Members, memberID)
+	if !ok {
+		if len(g.secrets) == 0 {
+			return nil, ErrNotMember
+		}
+		return g, nil
+	}
+	public, err := memo.PublicKey(seed)
+	if err != nil || !equalBytes(public, member.Key) {
+		return nil, ErrNotMember
+	}
+	if _, ok := g.secrets[g.Epoch]; !ok {
+		plaintext, err := memo.Open(seed, s.Doc.Wrapped[memberID])
+		if err != nil || len(plaintext) != 32 {
+			return nil, ErrDecrypt
+		}
+		var secret [32]byte
+		copy(secret[:], plaintext)
+		g.secrets[g.Epoch] = secret
+	}
+	return g, nil
+}
+
+// ValidateDocument checks a public document received from a client.
+func ValidateDocument(d Document) error { return validateDocument(d) }
+
+// VerifyCommit checks a commit against the current public document without
+// applying it. A node uses it to relay commits; it cannot unwrap the secret.
+func VerifyCommit(current Document, c Commit) error { return verifyCommit(current, c) }
+
+func validateDocument(d Document) error {
+	if err := validateDocumentCore(d); err != nil {
+		return err
+	}
+	if len(d.Wrapped) != len(d.Members) {
+		return fmt.Errorf("%w: wrapped secrets", ErrGroup)
+	}
+	for _, m := range d.Members {
+		if len(d.Wrapped[m.ID]) == 0 {
+			return fmt.Errorf("%w: no wrapped secret for %s", ErrGroup, m.ID)
+		}
+	}
+	return nil
+}
+
+// validateDocumentCore checks the parts a member's partial view still has.
+func validateDocumentCore(d Document) error {
+	if d.V != Version {
+		return fmt.Errorf("%w: version", ErrGroup)
+	}
+	if err := validateGroupID(d.Group); err != nil {
+		return err
+	}
+	return validateMembers(d.Members)
+}
+
+func verifyCommit(current Document, c Commit) error {
+	if err := validateDocumentCore(current); err != nil {
+		return err
+	}
+	if c.V != Version || c.Group != current.Group {
 		return fmt.Errorf("%w: version or group", ErrCommit)
 	}
-	if c.BaseEpoch != g.Epoch || c.Epoch != g.Epoch+1 {
+	if c.BaseEpoch != current.Epoch || c.Epoch != current.Epoch+1 {
 		return ErrStale
 	}
 	if err := validateMembers(c.Members); err != nil {
 		return err
 	}
-	signer, ok := findMember(g.Members, c.Signer)
+	signer, ok := findMember(current.Members, c.Signer)
 	if !ok || !equalBytes(signer.Identity, c.Identity) {
 		return ErrSignature
 	}
@@ -273,25 +428,17 @@ func (g *Group) Apply(c Commit, memberID string, seed []byte) error {
 	if !ed25519.Verify(ed25519.PublicKey(c.Identity), body, c.Sig) {
 		return ErrSignature
 	}
-	if err := validateTransition(c.Action, g.Members, c.Members); err != nil {
+	if err := validateTransition(c.Action, current.Members, c.Members); err != nil {
 		return err
 	}
-	if _, ok := findMember(c.Members, memberID); !ok {
-		return ErrNotMember
+	if len(c.Wrapped) != len(c.Members) {
+		return fmt.Errorf("%w: wrapped secrets", ErrCommit)
 	}
-	sealed, ok := c.Wrapped[memberID]
-	if !ok || len(c.Wrapped) != len(c.Members) {
-		return ErrNotMember
+	for _, m := range c.Members {
+		if len(c.Wrapped[m.ID]) == 0 {
+			return fmt.Errorf("%w: no wrapped secret for %s", ErrCommit, m.ID)
+		}
 	}
-	plaintext, err := memo.Open(seed, sealed)
-	if err != nil || len(plaintext) != 32 {
-		return ErrDecrypt
-	}
-	var secret [32]byte
-	copy(secret[:], plaintext)
-	g.Epoch = c.Epoch
-	g.Members = cloneMembers(c.Members)
-	g.secrets[g.Epoch] = secret
 	return nil
 }
 
@@ -530,6 +677,14 @@ func cloneMembers(members []Member) []Member {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func cloneWrapped(wrapped map[string][]byte) map[string][]byte {
+	out := make(map[string][]byte, len(wrapped))
+	for id, sealed := range wrapped {
+		out[id] = append([]byte(nil), sealed...)
+	}
 	return out
 }
 

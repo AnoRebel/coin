@@ -224,3 +224,101 @@ func TestSealBoundsAndWelcomeChecks(t *testing.T) {
 		t.Fatalf("welcome for an unknown member = %v", err)
 	}
 }
+
+func TestDocumentRestoreAndPublicCommit(t *testing.T) {
+	alice, bob := newActor("alice"), newActor("bob")
+	group, err := New("team", []Member{alice.member(t), bob.member(t)}, stream("init"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := group.Document()
+	if err := ValidateDocument(doc); err != nil {
+		t.Fatal(err)
+	}
+	if len(doc.Wrapped) != 2 {
+		t.Fatalf("wrapped = %d", len(doc.Wrapped))
+	}
+
+	// A node with only the document can accept a member's commit.
+	commit, err := group.Commit(Remove, Member{ID: bob.id}, alice.signer(), stream("remove"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := VerifyCommit(doc, commit); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Apply(commit, alice.id, alice.seed); err != nil {
+		t.Fatal(err)
+	}
+
+	// A fresh joiner recovers the current epoch from the document alone.
+	carol := newActor("carol")
+	doc = group.Document()
+	fresh, err := Restore(State{Doc: doc}, carol.id, carol.seed)
+	if !errors.Is(err, ErrNotMember) {
+		t.Fatalf("restore for an outsider = %v", err)
+	}
+	_ = fresh
+
+	add, err := group.Commit(Add, carol.member(t), alice.signer(), stream("add-carol"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Apply(add, alice.id, alice.seed); err != nil {
+		t.Fatal(err)
+	}
+	doc = group.Document()
+	carolView, err := Restore(State{Doc: doc}, carol.id, carol.seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := group.Seal([]byte("welcome carol"), stream("seal-carol"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := carolView.Open(msg); err != nil || string(got) != "welcome carol" {
+		t.Fatalf("carol open = %q, %v", got, err)
+	}
+
+	// The persisted state round-trips, including earlier epochs.
+	state := group.State()
+	restored, err := Restore(state, alice.id, alice.seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := restored.Open(msg); err != nil || string(got) != "welcome carol" {
+		t.Fatalf("restored open = %q, %v", got, err)
+	}
+}
+
+func TestPublicCommitRejectsTamperAndStale(t *testing.T) {
+	alice, bob := newActor("alice"), newActor("bob")
+	group, err := New("team", []Member{alice.member(t), bob.member(t)}, stream("init"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := group.Document()
+
+	commit, err := group.Commit(Remove, Member{ID: bob.id}, alice.signer(), stream("remove"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tampered := commit
+	tampered.Members = cloneMembers(commit.Members)
+	tampered.Members[0].Key[0] ^= 1
+	if err := VerifyCommit(doc, tampered); !errors.Is(err, ErrSignature) {
+		t.Fatalf("tampered = %v", err)
+	}
+	if err := VerifyCommit(doc, commit); err != nil {
+		t.Fatal(err)
+	}
+	advanced := Document{V: doc.V, Group: doc.Group, Epoch: doc.Epoch + 1, Members: doc.Members, Wrapped: doc.Wrapped}
+	if err := VerifyCommit(advanced, commit); !errors.Is(err, ErrStale) {
+		t.Fatalf("stale = %v", err)
+	}
+	missing := commit
+	missing.Wrapped = map[string][]byte{}
+	if err := VerifyCommit(doc, missing); err == nil {
+		t.Fatal("commit without wrapped secrets was accepted")
+	}
+}

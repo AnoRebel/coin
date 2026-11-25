@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from arne import memo, mls
 from arne.api import ApiConfig, create_app
 from arne.workspace import MEMBER, OWNER, Workspace
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
 from test_api import make_node
 
@@ -104,3 +106,64 @@ def test_message_stream_validates_channel_and_cursor() -> None:
     client = TestClient(create_app(node, ApiConfig(devnet=True)))
     assert client.get("/v1/events?stream=messages").status_code == 400
     assert client.get("/v1/events?stream=messages&channel=team&from=x").status_code == 400
+
+
+def _group_actor(member_id: str, byte: int):
+    private = Ed25519PrivateKey.from_private_bytes(bytes([byte]) * 32)
+    memo_seed = bytes([byte + 1]) * 32
+    member = mls.Member(
+        member_id, private.public_key().public_bytes_raw(), memo.public_key(memo_seed)
+    )
+    return private, memo_seed, member
+
+
+def test_channel_group_document_lifecycle() -> None:
+    node, _ = make_node()
+    client = TestClient(create_app(node, ApiConfig(devnet=True)))
+    alice_private, alice_seed, alice = _group_actor("alice", 1)
+    _, bob_seed, bob = _group_actor("bob", 2)
+    _, carol_seed, carol = _group_actor("carol", 3)
+    group = mls.new("team", [alice, bob])
+    document = mls.document_json(group.document())
+
+    created = client.post("/v1/channels/team/group", json=document)
+    assert created.status_code == 200
+    stored = mls.document_from_json(created.json())
+    assert stored.epoch == 0
+    assert len(stored.wrapped) == 2
+    mls.validate_document(stored)
+
+    assert client.post("/v1/channels/team/group", json=document).status_code == 409
+    assert client.post("/v1/channels/other/group", json=document).status_code == 400
+    broken = dict(document, wrapped={})
+    assert client.post("/v1/channels/team/group", json=broken).status_code == 400
+
+    # A member adds carol; the node verifies the signature and stores the result.
+    signer = mls.Signer("alice", alice_private.private_bytes_raw())
+    commit = group.commit(mls.ADD, carol, signer)
+    outsider = group.commit(mls.ADD, carol, signer)
+    outsider.signer = "mallory"
+    added = client.post(
+        "/v1/channels/team/group/commits", json={"commit": mls.commit_json(commit)}
+    )
+    assert added.status_code == 200
+    assert added.json()["epoch"] == 1
+    assert [item["id"] for item in added.json()["members"]] == ["alice", "bob", "carol"]
+
+    # Replaying the same commit is stale.
+    assert client.post(
+        "/v1/channels/team/group/commits", json={"commit": mls.commit_json(commit)}
+    ).status_code == 409
+
+    # A signer outside the group is refused.
+    assert client.post(
+        "/v1/channels/team/group/commits", json={"commit": mls.commit_json(outsider)}
+    ).status_code == 403
+
+    group.apply(commit, "alice", alice_seed)
+
+    # The public document is enough for a member to recover the current epoch.
+    fetched = mls.document_from_json(client.get("/v1/channels/team/group").json())
+    view = mls.restore(mls.State(fetched), "bob", bob_seed)
+    sealed = group.seal(b"hello after add")
+    assert view.open(sealed) == b"hello after add"
