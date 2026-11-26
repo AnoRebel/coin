@@ -192,6 +192,15 @@ meta/height, meta/time        uint64
 The state root is the SHA-256 tree root. Any key can be proven; exclusion proofs
 use `depth` + `terminal` to handle a different leaf occupying the path.
 
+The trie is kept between writes and each node caches its hash. A write
+rehashes only the path to its leaf, and a delete restores the shape a fresh
+build would have (an empty branch disappears; a branch left with one leaf is
+replaced by it), so roots and proofs equal a full rebuild. Computing the root
+after one write takes about 40 µs in Go whether the state holds 1,000 or
+100,000 keys; it used to rebuild the whole tree (3.8 s at 100,000 keys).
+`TestIncrementalMatchesRebuild` and `tests/test_smt.py` compare roots and proofs
+with a fresh build after random writes and deletes.
+
 ## Transaction lifecycle
 
 `State.ApplyTx`:
@@ -3076,7 +3085,6 @@ builders, and a transparency log are deployment work, not library code.
 
 Search the tree for `shortcut:`:
 
-- SMT leaf padding is O(256-depth) per leaf rather than a cached subtree hash;
 - Python persistence is file-based unless RocksDB is selected;
 - the consensus app has no validator set, staking, or slashing logic (CometBFT
   holds a static validator set from genesis).

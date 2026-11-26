@@ -39,6 +39,9 @@ class Node:
     val: bytes = b""
     left: Node | None = None
     right: Node | None = None
+    # Cached _hash_at for this node at its current depth; writes clear it on
+    # every node along the written path.
+    hash: bytes | None = None
 
 
 def _bit(path: bytes, depth: int) -> int:
@@ -48,12 +51,16 @@ def _bit(path: bytes, depth: int) -> int:
 def _hash_at(node: Node | None, depth: int) -> bytes:
     if node is None:
         return EMPTY
+    if node.hash is not None:
+        return node.hash
     if node.leaf:
         h = _leaf(node.path, node.val)
         for level in range(255, depth - 1, -1):
             h = _node(h, EMPTY) if _bit(node.path, level) == 0 else _node(EMPTY, h)
-        return h
-    return _node(_hash_at(node.left, depth + 1), _hash_at(node.right, depth + 1))
+    else:
+        h = _node(_hash_at(node.left, depth + 1), _hash_at(node.right, depth + 1))
+    node.hash = h
+    return h
 
 
 def _insert(node: Node | None, path: bytes, val: bytes, depth: int) -> Node:
@@ -64,6 +71,7 @@ def _insert(node: Node | None, path: bytes, val: bytes, depth: int) -> Node:
     if node.leaf:
         if node.path == path:
             node.val = val
+            node.hash = None
             return node
         return _combine(
             Node(leaf=True, path=node.path, val=node.val),
@@ -74,6 +82,30 @@ def _insert(node: Node | None, path: bytes, val: bytes, depth: int) -> Node:
         node.left = _insert(node.left, path, val, depth + 1)
     else:
         node.right = _insert(node.right, path, val, depth + 1)
+    node.hash = None
+    return node
+
+
+def _remove(node: Node | None, path: bytes, depth: int) -> Node | None:
+    """Delete path and restore the shape a fresh build would have: an empty
+    branch disappears, and a branch left with one leaf is replaced by it."""
+    if node is None:
+        return None
+    if node.leaf:
+        return None if node.path == path else node
+    if _bit(path, depth) == 0:
+        node.left = _remove(node.left, path, depth + 1)
+    else:
+        node.right = _remove(node.right, path, depth + 1)
+    node.hash = None
+    if node.left is None and node.right is None:
+        return None
+    if node.left is None and node.right.leaf:
+        node.right.hash = None
+        return node.right
+    if node.right is None and node.left.leaf:
+        node.left.hash = None
+        return node.left
     return node
 
 
@@ -127,21 +159,21 @@ class Proof:
 
 class Tree:
     def __init__(self) -> None:
+        # The trie is kept between writes and caches node hashes, so a write
+        # rehashes only its path instead of the whole state.
         self.values: dict[str, bytes] = {}
         self.trie: Node | None = None
-        self.root: bytes = EMPTY
-        self.dirty = False
 
     def get(self, key: str) -> bytes | None:
         return self.values.get(key)
 
     def set(self, key: str, value: bytes) -> None:
         self.values[key] = bytes(value)
-        self.dirty = True
+        self.trie = _insert(self.trie, key_path(key), hash_value(self.values[key]), 0)
 
     def delete(self, key: str) -> None:
-        self.values.pop(key, None)
-        self.dirty = True
+        if self.values.pop(key, None) is not None:
+            self.trie = _remove(self.trie, key_path(key), 0)
 
     def keys(self) -> list[str]:
         return sorted(self.values)
@@ -151,23 +183,14 @@ class Tree:
 
     def load(self, values: dict[str, bytes]) -> None:
         self.values = {k: bytes(v) for k, v in values.items()}
-        self.dirty = True
-
-    def _rebuild(self) -> None:
-        if not self.dirty:
-            return
         self.trie = None
         for key in self.keys():
             self.trie = _insert(self.trie, key_path(key), hash_value(self.values[key]), 0)
-        self.root = _hash_at(self.trie, 0)
-        self.dirty = False
 
     def state_root(self) -> bytes:
-        self._rebuild()
-        return self.root
+        return _hash_at(self.trie, 0)
 
     def prove(self, key: str) -> Proof:
-        self._rebuild()
         path = key_path(key)
         proof = Proof(key=key, value=self.values.get(key), depth=256, terminal=EMPTY,
                       siblings=[EMPTY] * 256)

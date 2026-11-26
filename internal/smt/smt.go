@@ -53,22 +53,26 @@ type node struct {
 	val   Hash
 	left  *node
 	right *node
+	// hash caches hashAt for this node at its current depth. A write clears
+	// it on every node along the written path.
+	hash   Hash
+	hashed bool
 }
 
-// Tree is a sparse Merkle tree over string keys.
+// Tree is a sparse Merkle tree over string keys. The trie is kept between
+// writes and each node caches its hash, so a write rehashes only its own path
+// and Root costs O(depth) after a single change instead of O(state size).
 type Tree struct {
 	values map[string][]byte
 	trie   *node
-	root   Hash
-	dirty  bool
-	// cache guards the lazy rebuild: Root and Prove may be called by several
+	// cache guards hash caching: Root and Prove may be called by several
 	// readers at once, while writes happen under the caller's exclusive lock.
 	cache sync.Mutex
 }
 
 // New returns an empty tree.
 func New() *Tree {
-	return &Tree{values: map[string][]byte{}, root: Empty, trie: nil}
+	return &Tree{values: map[string][]byte{}}
 }
 
 // Get returns the value for key.
@@ -83,13 +87,24 @@ func (t *Tree) Get(key string) ([]byte, bool) {
 // Set stores key=value.
 func (t *Tree) Set(key string, value []byte) {
 	t.values[key] = append([]byte(nil), value...)
-	t.dirty = true
+	trie, err := insert(t.trie, KeyPath(key), HashValue(value), 0)
+	if err != nil {
+		// Two keys with one SHA-256 path: practically impossible. Rebuild so
+		// the trie stays consistent with the values.
+		t.rebuild()
+		return
+	}
+	t.trie = trie
 }
 
 // Delete removes key.
 func (t *Tree) Delete(key string) {
+	if v, ok := t.values[key]; !ok || v == nil {
+		t.values[key] = nil
+		return
+	}
 	t.values[key] = nil
-	t.dirty = true
+	t.trie = remove(t.trie, KeyPath(key), 0)
 }
 
 // Len returns the number of live keys.
@@ -132,42 +147,35 @@ func (t *Tree) Load(values map[string][]byte) {
 	for k, v := range values {
 		t.values[k] = append([]byte(nil), v...)
 	}
-	t.dirty = true
+	t.rebuild()
 }
 
+// rebuild constructs the trie from the live values. Load uses it; ordinary
+// writes update the trie in place.
 func (t *Tree) rebuild() {
-	t.cache.Lock()
-	defer t.cache.Unlock()
-	if !t.dirty {
-		return
-	}
-	keys := t.Keys()
 	t.trie = nil
-	for _, k := range keys {
-		path := KeyPath(k)
-		val := HashValue(t.values[k])
-		var err error
-		t.trie, err = insert(t.trie, path, val, 0)
+	for _, k := range t.Keys() {
+		trie, err := insert(t.trie, KeyPath(k), HashValue(t.values[k]), 0)
 		if err != nil {
-			// A collision is practically impossible; keep the previous root.
-			t.dirty = false
-			return
+			continue // a SHA-256 path collision; the key cannot be committed
 		}
+		t.trie = trie
 	}
-	t.root = hashAt(t.trie, 0)
-	t.dirty = false
 }
 
 // hashAt hashes a subtree rooted at depth. A leaf is padded down to depth 256
 // with empty siblings, so every key commits at the same tree depth.
-// shortcut: padding is O(256-depth) per leaf; cache subtree hashes if state
-// grows beyond devnet scale.
+// Results are cached per node, so the padding is paid once per leaf write.
 func hashAt(n *node, depth int) Hash {
 	if n == nil {
 		return Empty
 	}
+	if n.hashed {
+		return n.hash
+	}
+	var h Hash
 	if n.leaf {
-		h := hashLeaf(n.path, n.val)
+		h = hashLeaf(n.path, n.val)
 		for level := 255; level >= depth; level-- {
 			if bit(n.path, level) == 0 {
 				h = hashNode(h, Empty)
@@ -175,9 +183,11 @@ func hashAt(n *node, depth int) Hash {
 				h = hashNode(Empty, h)
 			}
 		}
-		return h
+	} else {
+		h = hashNode(hashAt(n.left, depth+1), hashAt(n.right, depth+1))
 	}
-	return hashNode(hashAt(n.left, depth+1), hashAt(n.right, depth+1))
+	n.hash, n.hashed = h, true
+	return h
 }
 
 func insert(n *node, path Hash, val Hash, depth int) (*node, error) {
@@ -190,6 +200,7 @@ func insert(n *node, path Hash, val Hash, depth int) (*node, error) {
 	if n.leaf {
 		if n.path == path {
 			n.val = val
+			n.hashed = false
 			return n, nil
 		}
 		return combine(
@@ -205,7 +216,41 @@ func insert(n *node, path Hash, val Hash, depth int) (*node, error) {
 	if err != nil {
 		return nil, err
 	}
+	n.hashed = false
 	return n, nil
+}
+
+// remove deletes path from the subtree at depth and restores the canonical
+// shape a fresh build would have: an empty branch disappears, and a branch
+// left holding a single leaf is replaced by that leaf, which moves up a level
+// (so its padded hash changes).
+func remove(n *node, path Hash, depth int) *node {
+	if n == nil {
+		return nil
+	}
+	if n.leaf {
+		if n.path == path {
+			return nil
+		}
+		return n
+	}
+	if bit(path, depth) == 0 {
+		n.left = remove(n.left, path, depth+1)
+	} else {
+		n.right = remove(n.right, path, depth+1)
+	}
+	n.hashed = false
+	switch {
+	case n.left == nil && n.right == nil:
+		return nil
+	case n.left == nil && n.right.leaf:
+		n.right.hashed = false
+		return n.right
+	case n.right == nil && n.left.leaf:
+		n.left.hashed = false
+		return n.left
+	}
+	return n
 }
 
 // combine builds the smallest branch containing two distinct leaves.
@@ -240,8 +285,9 @@ func bit(h Hash, depth int) byte {
 
 // Root returns the current state root.
 func (t *Tree) Root() Hash {
-	t.rebuild()
-	return t.root
+	t.cache.Lock()
+	defer t.cache.Unlock()
+	return hashAt(t.trie, 0)
 }
 
 // Proof is a canonical sparse Merkle proof. Depth is the level at which the
@@ -257,7 +303,8 @@ type Proof struct {
 
 // Prove returns an inclusion or exclusion proof for key.
 func (t *Tree) Prove(key string) Proof {
-	t.rebuild()
+	t.cache.Lock()
+	defer t.cache.Unlock()
 	path := KeyPath(key)
 	p := Proof{
 		Key:      key,
