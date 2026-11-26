@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "arne.fullname" . }}
+  labels:
+    {{- include "arne.labels" . | nindent 4 }}
+    app.kubernetes.io/component: node
+spec:
+  type: {{ .Values.node.service.type }}
+  selector:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: node
+  ports:
+    - name: http
+      port: {{ .Values.node.service.port }}
+      targetPort: http

@@ -1,0 +1,11 @@
+{{- if .Values.connector.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "arne.fullname" . }}-connector
+  labels:
+    {{- include "arne.labels" . | nindent 4 }}
+    app.kubernetes.io/component: connector
+data:
+  connector.json: {{ toJson .Values.connector.config | quote }}
+{{- end }}

@@ -195,6 +195,48 @@ transaction. Reservations are not released after a successful submit — that is
 what bounds the connector's cumulative exposure — so the exposure gauge is
 monotonic until the process restarts.
 
+The mnemonic can also come from `ARNE_MNEMONIC`, so a container injects it from
+a secret instead of its command line:
+
+```sh
+export ARNE_API=http://127.0.0.1:8080
+export ARNE_MNEMONIC='...'
+arned connector run --inbox /srv/connector/inbox --config connector.json
+```
+
+### Docker Compose and Helm
+
+`deploy/docker-compose.yml` runs the connector under the `connector` profile
+next to the node. Point the inbox at a host directory and give it a funded
+devnet mnemonic:
+
+```sh
+chown -R 65532 deploy/connector/inbox   # the container runs as nonroot
+CONNECTOR_MNEMONIC='...' docker compose -f deploy/docker-compose.yml \
+  --profile connector up --build
+```
+
+`deploy/connector/config.json` is mounted read-only at `/config/connector.json`.
+It maps TZS onto the devnet's native asset, so
+`spec/vectors/iso20022/pacs008.xml` settles from the devnet faucet (account
+index 1, 10,000 ARCE).
+Replace the mapping and the account table for a real deployment. Drop a `pacs.008` file into `deploy/connector/inbox` and it moves to
+`done/` or `failed/` after one attempt.
+
+For Kubernetes, `deploy/helm/arne` deploys the node and, with
+`connector.enabled=true`, one connector replica, its config, and an inbox
+volume. The mnemonic comes from a Secret, so it never lands in the chart:
+
+```sh
+kubectl create secret generic arne-connector --from-literal=mnemonic='...'
+helm install arne deploy/helm/arne \
+  --set connector.enabled=true \
+  --set connector.existingSecret=arne-connector
+```
+
+Run one connector replica. It owns the inbox and keeps exposure limits in
+memory, so two replicas would each keep their own budget.
+
 Go:
 
 ```go

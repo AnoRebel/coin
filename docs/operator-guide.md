@@ -580,6 +580,40 @@ the indexer catches up when it returns. Override the dev password with
 Named volumes hold the ledger and the database. The healthcheck calls
 `arned status`. Back up the volumes while the stack is stopped.
 
+The `connector` profile adds the ISO 20022 settlement connector, which polls
+`deploy/connector/inbox` for `pacs.008` XML files and pays each creditor from
+its own account:
+
+```sh
+chown -R 65532 deploy/connector/inbox
+CONNECTOR_MNEMONIC='...' docker compose -f deploy/docker-compose.yml \
+  --profile connector up --build
+```
+
+The mnemonic must belong to a funded devnet account; `arned devnet` prints one
+on first start. The sample config maps TZS to the native asset, so
+`spec/vectors/iso20022/pacs008.xml` works as a first payment. The connector runs as nonroot, hence the `chown`, and serves
+`arne_connector_*` metrics on port 9464. See `docs/connectors.md` for the config
+fields and the exposure limits.
+
+## Helm
+
+`deploy/helm/arne` is a single-writer node Deployment plus the optional
+connector, its config, inbox volume, and metrics Service:
+
+```sh
+helm install arne deploy/helm/arne
+kubectl create secret generic arne-connector --from-literal=mnemonic='...'
+helm upgrade --install arne deploy/helm/arne \
+  --set connector.enabled=true \
+  --set connector.existingSecret=arne-connector
+```
+
+Set `node.command` and `node.args` to run `start` with a mounted genesis file
+for a real network. The chart does not install Postgres, Valkey, or an ingress;
+the defaults use a `10Gi` node volume and a `5Gi` inbox volume. Values and the
+connector config are documented in `deploy/helm/arne/README.md`.
+
 ## Infrastructure plan (OpenTofu)
 
 `deploy/tofu` is a provider-agnostic plan for validators, addressing, and
@@ -771,8 +805,9 @@ arned backup --home /var/lib/arne --out /backup/arne-$(date +%F).arn
 arned restore --in /backup/arne-$(date +%F).arn --home /var/lib/arne-restored
 ```
 
-For `arned start`, `--home` also contains the CometBFT keys and blockstore, so
-one archive covers the app and consensus data.
+For `arned start`, `--home` also contains the CometBFT keys and blockstore and
+the channel log and group documents under `state/`, so one archive covers the
+app, consensus, and chat data.
 
 The archive is a tar of the home encrypted and authenticated with AES-256-GCM
 under a scrypt-derived key. A wrong passphrase, a flipped byte, or a truncated

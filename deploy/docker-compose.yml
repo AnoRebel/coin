@@ -11,6 +11,9 @@ services:
       - /data
       - --indexer-url
       - postgres://arne:${POSTGRES_PASSWORD:-arne}@postgres:5432/arne?sslmode=disable
+    environment:
+      # `arned status` reads ARNE_API; the healthcheck uses it.
+      ARNE_API: http://127.0.0.1:8080
     ports:
       - "8080:8080"
     volumes:
@@ -20,7 +23,7 @@ services:
         condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "/usr/local/bin/arned", "status", "--url", "http://127.0.0.1:8080"]
+      test: ["CMD", "/usr/local/bin/arned", "status"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -40,6 +43,45 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
+
+  # ISO 20022 settlement connector. It polls an inbox directory for pacs.008
+  # XML files and pays each creditor from the connector's account. Enable with:
+  #   CONNECTOR_MNEMONIC='<funded devnet mnemonic>' docker compose --profile connector up
+  connector:
+    profiles: ["connector"]
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    command:
+      - connector
+      - run
+      - --inbox
+      - /inbox
+      - --config
+      - /config/connector.json
+      - --network
+      - arne:devnet
+      # The devnet faucet account (index 1) holds 10,000 ARCE.
+      - --index
+      - "1"
+      - --max-fee
+      - "10000"
+      - --metrics-listen
+      - 0.0.0.0:9464
+    environment:
+      ARNE_API: http://node:8080
+      # Read by `connector run`; empty fails with a clear message, so the
+      # default stack still starts without the connector profile.
+      ARNE_MNEMONIC: ${CONNECTOR_MNEMONIC:-}
+    volumes:
+      - ./connector/config.json:/config/connector.json:ro
+      - ./connector/inbox:/inbox
+    depends_on:
+      node:
+        condition: service_healthy
+    ports:
+      - "9464:9464"
     restart: unless-stopped
 
   # Reference Python node (parity implementation). Enable with:

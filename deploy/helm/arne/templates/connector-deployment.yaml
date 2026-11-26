@@ -1,0 +1,85 @@
+{{- if .Values.connector.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "arne.fullname" . }}-connector
+  labels:
+    {{- include "arne.labels" . | nindent 4 }}
+    app.kubernetes.io/component: connector
+spec:
+  replicas: 1
+  # One connector owns the inbox and its in-memory exposure limits.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: connector
+  template:
+    metadata:
+      labels:
+        {{- include "arne.labels" . | nindent 8 }}
+        app.kubernetes.io/component: connector
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/connector-config.yaml") . | sha256sum }}
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        fsGroup: 65532
+      containers:
+        - name: connector
+          image: {{ include "arne.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/arned"]
+          args:
+            - connector
+            - run
+            - --inbox
+            - /inbox
+            - --config
+            - /config/connector.json
+            - --network
+            - {{ .Values.connector.network | quote }}
+            - --index
+            - {{ .Values.connector.index | quote }}
+            - --max-fee
+            - {{ .Values.connector.maxFee | quote }}
+            - --interval
+            - {{ .Values.connector.interval | quote }}
+            - --metrics-listen
+            - 0.0.0.0:{{ .Values.connector.service.port }}
+          env:
+            - name: ARNE_API
+              value: http://{{ include "arne.fullname" . }}:{{ .Values.node.service.port }}
+            - name: ARNE_MNEMONIC
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.connector.existingSecret | default (printf "%s-connector" (include "arne.fullname" .)) }}
+                  key: mnemonic
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.connector.service.port }}
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.connector.resources | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: inbox
+              mountPath: /inbox
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "arne.fullname" . }}-connector
+        - name: inbox
+          persistentVolumeClaim:
+            claimName: {{ include "arne.fullname" . }}-connector-inbox
+{{- end }}

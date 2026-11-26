@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "arne.fullname" . }}
+  labels:
+    {{- include "arne.labels" . | nindent 4 }}
+    app.kubernetes.io/component: node
+spec:
+  replicas: 1
+  # The ledger is a single writer; a second replica would fork state.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: node
+  template:
+    metadata:
+      labels:
+        {{- include "arne.labels" . | nindent 8 }}
+        app.kubernetes.io/component: node
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        fsGroup: 65532
+      containers:
+        - name: node
+          image: {{ include "arne.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/arned"]
+          args:
+            {{- toYaml .Values.node.command | nindent 12 }}
+            {{- toYaml .Values.node.args | nindent 12 }}
+          env:
+            # `arned status` reads ARNE_API; the probes use it.
+            - name: ARNE_API
+              value: http://127.0.0.1:8080
+          ports:
+            - name: http
+              containerPort: 8080
+          readinessProbe:
+            exec:
+              command: ["/usr/local/bin/arned", "status"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["/usr/local/bin/arned", "status"]
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.node.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          {{- if .Values.node.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "arne.fullname" . }}-data
+          {{- else }}
+          emptyDir: {}
+          {{- end }}

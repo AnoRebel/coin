@@ -92,3 +92,17 @@ func TestWatchInboxSettlesOnceAndFilesByOutcome(t *testing.T) {
 		t.Fatalf("inbox still holds %d entries", len(entries))
 	}
 }
+
+func TestConnectorMnemonic(t *testing.T) {
+	t.Setenv("ARNE_MNEMONIC", "")
+	if _, err := connectorMnemonic(""); err == nil {
+		t.Fatal("missing mnemonic accepted")
+	}
+	t.Setenv("ARNE_MNEMONIC", "from-env")
+	if got, err := connectorMnemonic(""); err != nil || got != "from-env" {
+		t.Fatalf("env = %q err=%v", got, err)
+	}
+	if got, err := connectorMnemonic("from-flag"); err != nil || got != "from-flag" {
+		t.Fatalf("flag = %q err=%v", got, err)
+	}
+}

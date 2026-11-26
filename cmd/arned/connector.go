@@ -101,6 +101,10 @@ func settleCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			mnemonic, err = connectorMnemonic(mnemonic)
+			if err != nil {
+				return err
+			}
 			wallet, err := arne.WalletFromMnemonic(mnemonic, "", network, index)
 			if err != nil {
 				return err
@@ -132,10 +136,22 @@ func settleCmd() *cobra.Command {
 	cmd.Flags().Uint32Var(&index, "index", 0, "connector account index")
 	cmd.Flags().Uint64Var(&maxFee, "max-fee", 0, "maximum fee in ARCE base units")
 	cmd.Flags().BoolVar(&wait, "wait", false, "wait for the receipt")
-	for _, flag := range []string{"file", "config", "mnemonic"} {
+	for _, flag := range []string{"file", "config"} {
 		_ = cmd.MarkFlagRequired(flag)
 	}
 	return cmd
+}
+
+// connectorMnemonic reads the connector account from the flag, then the
+// environment, so a container can inject it from a secret instead of argv.
+func connectorMnemonic(flag string) (string, error) {
+	if flag != "" {
+		return flag, nil
+	}
+	if env := os.Getenv("ARNE_MNEMONIC"); env != "" {
+		return env, nil
+	}
+	return "", errors.New("connector: --mnemonic or ARNE_MNEMONIC is required")
 }
 
 // runCmd settles every pacs.008 file dropped into an inbox directory. A file
@@ -155,6 +171,10 @@ func runCmd() *cobra.Command {
 				return err
 			}
 			cfg, err := settle.LoadConfig(cfgRaw)
+			if err != nil {
+				return err
+			}
+			mnemonic, err = connectorMnemonic(mnemonic)
 			if err != nil {
 				return err
 			}
@@ -226,7 +246,7 @@ func runCmd() *cobra.Command {
 	cmd.Flags().Uint64Var(&maxFee, "max-fee", 0, "maximum fee in ARCE base units")
 	cmd.Flags().StringVar(&metricsAddr, "metrics-listen", "127.0.0.1:9464", "Prometheus listen address (empty disables)")
 	cmd.Flags().DurationVar(&interval, "interval", 2*time.Second, "how often to look for new files")
-	for _, flag := range []string{"inbox", "config", "mnemonic"} {
+	for _, flag := range []string{"inbox", "config"} {
 		_ = cmd.MarkFlagRequired(flag)
 	}
 	return cmd

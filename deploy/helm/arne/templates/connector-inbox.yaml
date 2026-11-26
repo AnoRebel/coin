@@ -1,0 +1,39 @@
+{{- if .Values.connector.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "arne.fullname" . }}-connector-inbox
+  labels:
+    {{- include "arne.labels" . | nindent 4 }}
+    app.kubernetes.io/component: connector
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.connector.inbox.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.connector.inbox.size }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "arne.fullname" . }}-connector
+  labels:
+    {{- include "arne.labels" . | nindent 4 }}
+    app.kubernetes.io/component: connector
+  {{- with .Values.connector.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.connector.service.type }}
+  selector:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: connector
+  ports:
+    - name: metrics
+      port: {{ .Values.connector.service.port }}
+      targetPort: metrics
+{{- end }}

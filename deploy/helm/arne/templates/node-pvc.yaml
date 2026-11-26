@@ -1,0 +1,17 @@
+{{- if .Values.node.persistence.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "arne.fullname" . }}-data
+  labels:
+    {{- include "arne.labels" . | nindent 4 }}
+    app.kubernetes.io/component: node
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.node.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.node.persistence.size }}
+{{- end }}

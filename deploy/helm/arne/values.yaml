@@ -1,0 +1,66 @@
+# AnoRebelNetwork node and ISO 20022 settlement connector.
+image:
+  repository: ghcr.io/anorebel/coin
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+node:
+  # `devnet` is self-contained. For a real network run `start` and mount a
+  # genesis file; see docs/operator-guide.md.
+  command: ["devnet"]
+  args:
+    - --listen
+    - 0.0.0.0:8080
+    - --data-dir
+    - /data
+  service:
+    type: ClusterIP
+    port: 8080
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClass: ""
+  resources: {}
+
+connector:
+  enabled: false
+  # The connector pays from this mnemonic's account. Provide either an existing
+  # Secret (key: mnemonic) or the value here, which renders into the chart.
+  existingSecret: ""
+  mnemonic: ""
+  network: arne:devnet
+  # The devnet faucet account (index 1) holds 10,000 ARCE; use 0 for the funder.
+  index: 1
+  maxFee: 10000
+  interval: 2s
+  # Settlement configuration, mounted as connector.json. The sample maps TZS
+  # onto the devnet's native asset, so spec/vectors/iso20022/pacs008.xml settles
+  # with a devnet mnemonic; production maps each ISO currency to its real asset.
+  config:
+    assets:
+      version: 1
+      mappings:
+        - external:
+            rail: fiat
+            scheme: iso4217
+            code: TZS
+          canonical: arce:devnet
+          decimals: 8
+          since: 1700000000
+    limits:
+      - asset: arce:devnet
+        max_exposure: 10000000000000
+        max_counterparty_exposure: 2000000000000
+        max_transfer: 1000000000000
+        rate_count: 60
+        rate_window: 60
+    accounts:
+      DE89370400440532013001: arce-devnet1q8t23v9987ns9qmtrxqxs4cqqsqjll0pz5n0e0dx
+  inbox:
+    size: 5Gi
+    storageClass: ""
+  service:
+    type: ClusterIP
+    port: 9464
+    annotations: {}
+  resources: {}
