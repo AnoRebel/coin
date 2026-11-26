@@ -29,6 +29,12 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+      - id: cddl
+        name: cddl
+        entry: uvx --python 3.13 --with pycddl==0.6.4 --with cbor2==6.3.0 python scripts/check_cddl.py
+        language: system
+        pass_filenames: false
+        files: ^(spec/cbor/|spec/vectors/(shielded|shielded_range_v2|ledger)\.json|scripts/check_cddl\.py)
       - id: go-test
         name: go test
         entry: go test ./...

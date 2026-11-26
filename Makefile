@@ -3,7 +3,7 @@ UV ?= uv
 BIN := bin/arned
 PKG := ./...
 
-.PHONY: all build install dev devnet test test-go test-py test-js test-wasm test-crypto crypto conformance lint fmt generate clean
+.PHONY: all build install dev devnet test test-go test-py test-js test-cddl test-wasm test-crypto crypto conformance lint fmt generate clean
 
 all: lint test
 
@@ -33,6 +33,10 @@ test-py:
 # Browser wallet vectors: the same keys and transactions the node accepts.
 test-js:
 	node --test internal/api/wallet/wallet.test.js internal/api/wallet/shielded.test.js internal/api/workspace/channel.test.js internal/api/explorer/live.test.js
+
+# Shielded encodings in the vectors must match spec/cbor/canonical.cddl.
+test-cddl:
+	uvx --python 3.13 --with pycddl==0.6.4 --with cbor2==6.3.0 python scripts/check_cddl.py
 
 # Deterministic wasm runtime and Go/Python fuel parity; CI runs this.
 test-wasm:

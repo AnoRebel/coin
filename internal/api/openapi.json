@@ -638,6 +638,7 @@
           "Shielded"
         ],
         "summary": "Committed proof circuits, or the circuit active at a height",
+        "description": "New chains commit circuit 2 (notes, envelopes, nullifier proofs, and older range proofs) and circuit 3 (Borromean range proofs). A chain started before circuit 3 lists only version 2 until a `suite_change` proposal with an `install_shielded_circuit` action commits it; until then, transactions carrying version 3 range proofs are refused.",
         "parameters": [
           {
             "name": "height",
@@ -4224,7 +4225,7 @@
         "properties": {
           "type": {
             "type": "string",
-            "description": "Action handler name, e.g. `set_parameter` or `treasury_spend`."
+            "description": "Action handler: `set_parameter`, `treasury_spend`, `set_treasury_budget`, `set_shielded_policy`, or `install_shielded_circuit` with `{\"version\": 3}`. The treasury actions require a `treasury` proposal, `set_shielded_policy` a `compliance_policy` proposal, and `install_shielded_circuit` a `suite_change` proposal; a mismatch fails the proposal at execution."
           },
           "params": {
             "type": "object",

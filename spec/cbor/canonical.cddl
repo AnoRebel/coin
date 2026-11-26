@@ -138,3 +138,107 @@ arne-file = {
   "size": uint,
   "name": tstr,
 }
+
+; --- Shielded pool -------------------------------------------------------
+; Points are 48-byte compressed BLS12-381 G1; scalars are 32-byte big-endian.
+
+g1 = bstr .size 48
+scalar = bstr .size 32            ; v3 requires canonical (< group order)
+
+; Transaction payloads. "compliance" is required only when the network's
+; shielded policy names an attestation requirement.
+arne-shield-payload = {
+  "asset": tstr,
+  "amount": uint,                 ; public amount moved into the pool
+  "outputs": [ 1*8 arne-shielded-output ],
+  "net_r": scalar,
+  ? "compliance": [ * arne-attestation ],
+}
+
+arne-shielded-transfer-payload = {
+  "asset": tstr,
+  "inputs": [ 1*8 arne-shielded-input ],
+  "outputs": [ 1*8 arne-shielded-output ],
+  "net_r": scalar,
+  ? "compliance": [ * arne-attestation ],
+}
+
+arne-unshield-payload = {
+  "asset": tstr,
+  "amount": uint,                 ; public amount leaving the pool
+  "to": tstr,
+  "inputs": [ 1*8 arne-shielded-input ],
+  ? "outputs": [ 1*8 arne-shielded-output ],   ; change
+  "net_r": scalar,
+  ? "compliance": [ * arne-attestation ],
+}
+
+arne-shielded-output = {
+  "cm": g1,                       ; note commitment
+  "cv": g1,                       ; value commitment
+  "owner": g1,                    ; recipient owner key
+  "d": scalar,                    ; rcm - r, binds cm to cv
+  "proof": bstr,                  ; arne-range-proof-v3 (or -v2), encoded
+  "enc": bstr,                    ; arne-note-envelope, encoded, <= 512 bytes
+}
+
+arne-shielded-input = {
+  "cm": g1,
+  "nf": g1,                       ; nullifier
+  "proof": bstr,                  ; arne-nullifier-proof, encoded
+}
+
+arne-attestation = {
+  "requirement": tstr,            ; attestation:<64 hex Ed25519 key>
+  "signature": bstr .size 64,
+}
+
+; Range proof, circuit 3: one Borromean ring signature over 64 two-member
+; rings that share the challenge e.
+arne-range-proof-v3 = {
+  "v": 3,
+  "bits": 64,
+  "cs": [ 64*64 g1 ],             ; bit commitments; they sum to cv
+  "e": scalar,
+  "s0": [ 64*64 scalar ],
+  "s1": [ 64*64 scalar ],
+}
+
+; Range proof, circuit 2: per-bit OR proofs. Verify only; new proofs use v3.
+arne-range-proof-v2 = {
+  "v": 2,
+  "bits": 64,
+  "cs": [ 64*64 g1 ],
+  "e0": [ 64*64 bstr .size 32 ],
+  "e1": [ 64*64 bstr .size 32 ],
+  "s0": [ 64*64 bstr .size 32 ],
+  "s1": [ 64*64 bstr .size 32 ],
+}
+
+arne-nullifier-proof = {          ; Chaum-Pedersen DLEQ, circuit 2
+  "v": 2,
+  "e": scalar,
+  "s": scalar,
+}
+
+arne-note-envelope = {
+  "v": 2,
+  "note": bstr,                   ; sealed arne-note-plaintext
+  "audit": bstr,                  ; sealed { asset, amount }; empty without auditor
+}
+
+arne-note-plaintext = {
+  "asset": tstr,
+  "amount": uint,
+  "rcm": scalar,
+}
+
+; Stored at shielded/circuit/<version>. Added at genesis or by a suite_change
+; proposal with { "type": "install_shielded_circuit",
+;                 "params": { "version": uint } }.
+arne-circuit = {
+  "version": uint,
+  "digest": tstr,                 ; 64 hex, CircuitDigest(version)
+  "activated_at": int,            ; block height
+  "deprecated_at": int,           ; 0 while current
+}
