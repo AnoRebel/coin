@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -55,7 +56,7 @@ func TestMigrateCLI(t *testing.T) {
 	if err := run(); err != nil {
 		t.Fatalf("second migrate: %v", err)
 	}
-	if err := run("--to", "2"); err == nil {
+	if err := run("--to", fmt.Sprint(storage.SchemaVersion+1)); err == nil {
 		t.Fatal("future target accepted")
 	}
 	if err := run("--to", "0"); err != nil {

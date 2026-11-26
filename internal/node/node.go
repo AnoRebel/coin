@@ -137,6 +137,7 @@ func New(cfg Config, genesis ledger.Genesis, store storage.Store) (*Node, error)
 	if err := store.SaveState(0, s.Snapshot()); err != nil {
 		return nil, err
 	}
+	s.ClearChanges()
 	if err := n.startWebhooks(); err != nil {
 		return nil, err
 	}
@@ -531,10 +532,11 @@ func (n *Node) CommitBlock() error {
 	if b == nil {
 		return nil
 	}
-	if err := n.store.SaveCommit(*b, n.state.Snapshot()); err != nil {
+	if err := n.store.SaveCommit(*b, n.state.Changes()); err != nil {
 		n.halted = "storage failure: " + err.Error()
 		return err
 	}
+	n.state.ClearChanges()
 	n.prune()
 	for i, h := range b.TxHashes {
 		if i < len(b.Receipts) {
@@ -599,10 +601,11 @@ func (n *Node) ProduceBlock(now uint64) (ledger.Block, error) {
 		}
 		n.mempool[h] = tx
 	}
-	if err := n.store.SaveCommit(block, n.state.Snapshot()); err != nil {
+	if err := n.store.SaveCommit(block, n.state.Changes()); err != nil {
 		n.halted = "storage failure: " + err.Error()
 		return ledger.Block{}, err
 	}
+	n.state.ClearChanges()
 	n.prune()
 	n.blocks[block.Height] = block
 	for i, h := range block.TxHashes {

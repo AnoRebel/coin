@@ -811,11 +811,21 @@ owns it.
 
 ## Storage
 
-Pebble keys: `b<height>` for blocks, `meta/last`, `state/current`, `meta/schema`.
-Each value is `SHA-256(payload) || JSON payload`; a checksum mismatch is
-`ErrCorrupt` and the node refuses to load. A block write and its state snapshot
-are committed in one atomic batch, so a crash leaves the last fully committed
-height.
+Pebble keys: `b<height>` for blocks, `meta/last`, `meta/schema`, and since
+schema 2 one `k/<state key>` entry per state key with `meta/state_height`.
+Block records are `SHA-256(payload) || JSON payload`; a checksum mismatch is
+`ErrCorrupt` and the node refuses to load. State entries carry no checksum of
+their own: a damaged one changes the state root, and the node compares the
+loaded root with the last block's on start and halts on divergence.
+
+`State` records every key written since the last commit. `SaveCommit` writes
+the block, `meta/last`, and only those keys (a missing key is deleted) in one
+synced batch, so a crash leaves the last fully committed height and the write
+cost follows the block, not the state. `SaveState` replaces the whole range for
+genesis and restore. Schema 1 stored the entire state as one `state/current`
+record rewritten every block; migration 2 splits it into per-key entries (and
+its `Down` folds them back). Producing a one-transfer block on Pebble takes
+about 16 ms at 50,000 accounts, down from 262 ms.
 
 `internal/storage.SchemaVersion` is the newest schema this binary understands;
 an unversioned store reports 0. Add a step to `schemaMigrations` with a unique
@@ -830,8 +840,12 @@ state snapshot and last-height marker are untouched. The node calls it after
 each commit when `Config.KeepBlocks` is non-zero, and evicts the matching
 in-memory blocks and receipts. Archive mode is `KeepBlocks == 0`.
 
-The Python node uses `FileStore` (one checksummed snapshot file plus one JSON
-file per block). Its schema version lives in `schema.json`, with
+The Python node uses `FileStore`: one JSON file per block, a checksummed
+`state.json` snapshot, and `state.log`, one checksummed line of changed keys
+per block. The block file is the commit point: on load, log lines newer than
+the last block are skipped and a torn final line is ignored, so a crash cannot
+leave state ahead of the chain. Every 256 blocks the log is folded into a new
+snapshot. `RocksStore` uses the Go key layout above. Its schema version lives in `schema.json`, with
 `SCHEMA_VERSION` and `_MIGRATIONS` mirroring the Go registry; opening a store
 auto-migrates. Each write goes to a temporary file, is fsynced, renamed, and the
 directory is fsynced, so a crash leaves either the old or the new file. The data

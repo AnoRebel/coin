@@ -9,7 +9,7 @@ import (
 )
 
 // SchemaVersion is the newest on-disk schema this binary understands.
-const SchemaVersion uint32 = 1
+const SchemaVersion uint32 = 2
 
 var (
 	ErrSchemaNewer  = errors.New("storage: on-disk schema is newer than this binary")
@@ -34,6 +34,75 @@ var schemaMigrations = []Migration{
 	// Version 1 adopts the version marker. Records written before it already
 	// use the v1 JSON layout, so no data changes.
 	{Version: 1, Name: "baseline-version-marker", Up: noopMigration, Down: noopMigration},
+	// Version 2 stores one entry per state key, so a commit writes only the
+	// keys a block changed instead of the whole state.
+	{Version: 2, Name: "per-key-state", Up: splitState, Down: joinState},
+}
+
+// splitState expands the schema 1 state record into per-key entries.
+func splitState(batch *pebble.Batch) error {
+	raw, closer, err := batch.Get(keyState)
+	if errors.Is(err, pebble.ErrNotFound) {
+		return nil // no state written yet
+	}
+	if err != nil {
+		return err
+	}
+	var snap struct {
+		Height uint64            `json:"height"`
+		State  map[string][]byte `json:"state"`
+	}
+	err = decodeRecord(raw, &snap)
+	closer.Close()
+	if err != nil {
+		return err
+	}
+	if err := writeChanges(batch, snap.Height, snap.State); err != nil {
+		return err
+	}
+	return batch.Delete(keyState, nil)
+}
+
+// joinState folds per-key entries back into a schema 1 state record.
+func joinState(batch *pebble.Batch) error {
+	raw, closer, err := batch.Get(keyStateHeight)
+	if errors.Is(err, pebble.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var height uint64
+	err = json.Unmarshal(raw, &height)
+	closer.Close()
+	if err != nil {
+		return err
+	}
+	iter, err := batch.NewIter(&pebble.IterOptions{LowerBound: statePrefix, UpperBound: stateEnd()})
+	if err != nil {
+		return err
+	}
+	state := map[string][]byte{}
+	for iter.First(); iter.Valid(); iter.Next() {
+		state[string(iter.Key()[len(statePrefix):])] = append([]byte(nil), iter.Value()...)
+	}
+	if err := iter.Close(); err != nil {
+		return err
+	}
+	rec, err := encodeRecord(struct {
+		Height uint64            `json:"height"`
+		State  map[string][]byte `json:"state"`
+	}{height, state})
+	if err != nil {
+		return err
+	}
+	if err := batch.DeleteRange(statePrefix, stateEnd(), nil); err != nil {
+		return err
+	}
+	if err := batch.Delete(keyStateHeight, nil); err != nil {
+		return err
+	}
+	return batch.Set(keyState, rec, nil)
 }
 
 // SchemaVersion reports the stored schema. An unversioned store is 0.
@@ -121,7 +190,8 @@ func applyMigration(db *pebble.DB, fn func(*pebble.Batch) error, version uint32)
 	if err != nil {
 		return err
 	}
-	batch := db.NewBatch()
+	// Indexed, so a migration can read what it rewrites.
+	batch := db.NewIndexedBatch()
 	defer batch.Close()
 	if err := fn(batch); err != nil {
 		return err

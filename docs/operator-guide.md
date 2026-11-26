@@ -210,16 +210,19 @@ Leave either ID empty to omit that integration. Umami events are proxied through
 
 ## Data and persistence
 
-- Go: Pebble at `--data-dir`. Blocks are keyed `b<height>`, plus `meta/last` and
-  `state/current`. Each record is SHA-256 checksummed. Block + state snapshot
-  are written in one atomic batch.
-- Python file store: `blocks/<height>.json` and a checksummed `state.json` under
-  `--data-dir`. Use one process per directory; there is no lock.
-- Python RocksDB: `--store rocksdb` uses the same keys as Go (`b<height>`,
-  `meta/last`, `state/current`, `meta/schema`) with the same checksummed record
-  format. A commit writes the block, height, and state in one synced batch, so a
-  crash cannot expose a block without its state. RocksDB itself takes the
-  directory lock.
+- Go: Pebble at `--data-dir`. Blocks are keyed `b<height>`, plus `meta/last`,
+  `meta/schema`, and one `k/<key>` entry per state key. Each block commits with
+  only the state keys it changed, in one atomic batch, so disk writes follow
+  block size rather than state size. Block records are SHA-256 checksummed; a
+  damaged state entry is caught as a state-root mismatch on start.
+- Python file store: `blocks/<height>.json`, a checksummed `state.json`, and
+  `state.log` (one checksummed line of changes per block, folded into
+  `state.json` every 256 blocks) under `--data-dir`. The directory is locked, so
+  a second process cannot open it.
+- Python RocksDB: `--store rocksdb` uses the same keys as Go. A commit writes
+  the block, height, and changed state keys in one synced batch, so a crash
+  cannot expose a block without its state. RocksDB itself takes the directory
+  lock.
 
 A node reopens at the last committed height. A corrupt record is a hard error;
 do not "fix" it by deleting a checksum. Restore from backup.
@@ -227,7 +230,9 @@ do not "fix" it by deleting a checksum. Restore from backup.
 ## Schema migrations
 
 Every store records an on-disk schema version. An unversioned store reports 0
-and the current binary supports 1. `arned start` and the devnet command migrate
+and the current binary supports 2. Schema 2 stores state per key instead of
+rewriting a whole-state record every block; upgrading a schema 1 store splits
+that record once, on the first start of the new binary. `arned start` and the devnet command migrate
 automatically after opening the store, and refuse to run if the store is newer
 than the binary.
 

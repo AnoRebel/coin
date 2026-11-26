@@ -2,6 +2,7 @@ package storage
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/anorebel/coin/internal/ledger"
@@ -96,7 +97,7 @@ func TestSchemaMigrationFailureLeavesVersionAndData(t *testing.T) {
 
 func TestSchemaRefusesNewerAndUnknown(t *testing.T) {
 	p := openTestPebble(t)
-	raw := []byte("2")
+	raw := []byte(fmt.Sprint(SchemaVersion + 1))
 	if err := p.db.Set(keySchema, raw, pebble.Sync); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +107,7 @@ func TestSchemaRefusesNewerAndUnknown(t *testing.T) {
 	if err := p.Migrate(SchemaVersion + 1); !errors.Is(err, ErrSchemaTarget) {
 		t.Fatalf("future target = %v", err)
 	}
-	if v, _ := p.SchemaVersion(); v != 2 {
+	if v, _ := p.SchemaVersion(); v != SchemaVersion+1 {
 		t.Fatalf("version changed: %d", v)
 	}
 }

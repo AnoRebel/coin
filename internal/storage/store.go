@@ -22,10 +22,13 @@ type Store interface {
 	SaveBlock(b ledger.Block) error
 	Block(height uint64) (ledger.Block, bool, error)
 	LastBlock() (ledger.Block, bool, error)
+	// SaveState replaces the whole stored state (genesis and restore).
 	SaveState(height uint64, snapshot map[string][]byte) error
-	// SaveCommit writes a block and its state snapshot in one atomic batch: a
-	// crash leaves both at the previous height, never a block without state.
-	SaveCommit(b ledger.Block, snapshot map[string][]byte) error
+	// SaveCommit writes a block and the state keys it changed in one atomic
+	// batch: a crash leaves both at the previous height, never a block without
+	// its state. changes holds every key written since the last commit, with
+	// nil for a deleted key.
+	SaveCommit(b ledger.Block, changes map[string][]byte) error
 	// Prune deletes blocks below before. State and the latest block remain.
 	Prune(before uint64) error
 	// Migrate moves the on-disk schema to target; it is a no-op at target.
@@ -69,9 +72,42 @@ func blockKey(h uint64) []byte {
 }
 
 var (
-	keyLast  = []byte("meta/last")
-	keyState = []byte("state/current")
+	keyLast = []byte("meta/last")
+	// keyState held the whole state as one record in schema 1; schema 2
+	// stores one entry per state key under statePrefix.
+	keyState       = []byte("state/current")
+	keyStateHeight = []byte("meta/state_height")
+	statePrefix    = []byte("k/")
 )
+
+func stateKey(key string) []byte { return append(append([]byte(nil), statePrefix...), key...) }
+
+// stateEnd is the first key after the state range.
+func stateEnd() []byte {
+	end := append([]byte(nil), statePrefix...)
+	end[len(end)-1]++
+	return end
+}
+
+// writeChanges stages state changes and the state height in batch.
+func writeChanges(batch *pebble.Batch, height uint64, changes map[string][]byte) error {
+	for k, v := range changes {
+		var err error
+		if v == nil {
+			err = batch.Delete(stateKey(k), nil)
+		} else {
+			err = batch.Set(stateKey(k), v, nil)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	h, err := json.Marshal(height)
+	if err != nil {
+		return err
+	}
+	return batch.Set(keyStateHeight, h, nil)
+}
 
 // Pebble is the production store. Every block write is a single atomic batch,
 // so a crash leaves the last fully committed height.
@@ -150,36 +186,26 @@ func (p *Pebble) LastBlock() (ledger.Block, bool, error) {
 	return p.Block(h)
 }
 
-func encodeState(height uint64, snapshot map[string][]byte) ([]byte, error) {
-	keys := make([]string, 0, len(snapshot))
-	for k := range snapshot {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	ordered := make(map[string][]byte, len(snapshot))
-	for _, k := range keys {
-		ordered[k] = snapshot[k]
-	}
-	return encodeRecord(struct {
-		Height uint64            `json:"height"`
-		State  map[string][]byte `json:"state"`
-	}{height, ordered})
-}
-
-// SaveState writes a state snapshot atomically.
+// SaveState replaces the whole stored state atomically.
 func (p *Pebble) SaveState(height uint64, snapshot map[string][]byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	rec, err := encodeState(height, snapshot)
-	if err != nil {
+	batch := p.db.NewBatch()
+	defer batch.Close()
+	if err := batch.DeleteRange(statePrefix, stateEnd(), nil); err != nil {
 		return err
 	}
-	return p.db.Set(keyState, rec, pebble.Sync)
+	if err := writeChanges(batch, height, snapshot); err != nil {
+		return err
+	}
+	return batch.Commit(pebble.Sync)
 }
 
-// SaveCommit writes the block, last-height marker, and state snapshot in one
-// batch, so a crash cannot expose a block without its state.
-func (p *Pebble) SaveCommit(b ledger.Block, snapshot map[string][]byte) error {
+// SaveCommit writes the block, last-height marker, and the state keys the
+// block changed in one batch, so a crash cannot expose a block without its
+// state. Only changed keys are written, so the cost follows the block, not the
+// size of the state.
+func (p *Pebble) SaveCommit(b ledger.Block, changes map[string][]byte) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	rec, err := encodeRecord(b)
@@ -190,45 +216,49 @@ func (p *Pebble) SaveCommit(b ledger.Block, snapshot map[string][]byte) error {
 	if err != nil {
 		return err
 	}
-	state, err := encodeState(b.Height, snapshot)
-	if err != nil {
-		return err
-	}
 	batch := p.db.NewBatch()
 	defer batch.Close()
-	for _, kv := range []struct {
-		key []byte
-		val []byte
-	}{
-		{blockKey(b.Height), rec},
-		{keyLast, h},
-		{keyState, state},
-	} {
-		if err := batch.Set(kv.key, kv.val, nil); err != nil {
-			return err
-		}
+	if err := batch.Set(blockKey(b.Height), rec, nil); err != nil {
+		return err
+	}
+	if err := batch.Set(keyLast, h, nil); err != nil {
+		return err
+	}
+	if err := writeChanges(batch, b.Height, changes); err != nil {
+		return err
 	}
 	return batch.Commit(pebble.Sync)
 }
 
-// LoadState reads the latest snapshot.
+// LoadState reads the stored state. Corruption shows up as a state root that
+// differs from the last block's, which the node checks on start.
 func (p *Pebble) LoadState() (map[string][]byte, uint64, bool, error) {
-	rec, closer, err := p.db.Get(keyState)
+	raw, closer, err := p.db.Get(keyStateHeight)
 	if errors.Is(err, pebble.ErrNotFound) {
 		return nil, 0, false, nil
 	}
 	if err != nil {
 		return nil, 0, false, err
 	}
-	defer closer.Close()
-	var snap struct {
-		Height uint64            `json:"height"`
-		State  map[string][]byte `json:"state"`
+	var height uint64
+	err = json.Unmarshal(raw, &height)
+	closer.Close()
+	if err != nil {
+		return nil, 0, false, fmt.Errorf("%w: state height: %v", ErrCorrupt, err)
 	}
-	if err := decodeRecord(rec, &snap); err != nil {
+	iter, err := p.db.NewIter(&pebble.IterOptions{LowerBound: statePrefix, UpperBound: stateEnd()})
+	if err != nil {
 		return nil, 0, false, err
 	}
-	return snap.State, snap.Height, true, nil
+	defer iter.Close()
+	state := map[string][]byte{}
+	for iter.First(); iter.Valid(); iter.Next() {
+		state[string(iter.Key()[len(statePrefix):])] = append([]byte(nil), iter.Value()...)
+	}
+	if err := iter.Error(); err != nil {
+		return nil, 0, false, err
+	}
+	return state, height, true, nil
 }
 
 // Close closes the database.
@@ -327,8 +357,8 @@ func (m *Memory) Prune(before uint64) error {
 	return nil
 }
 
-// SaveCommit stores a block and its snapshot together.
-func (m *Memory) SaveCommit(b ledger.Block, snapshot map[string][]byte) error {
+// SaveCommit stores a block and applies the state keys it changed.
+func (m *Memory) SaveCommit(b ledger.Block, changes map[string][]byte) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, exists := m.blocks[b.Height]; !exists {
@@ -336,7 +366,17 @@ func (m *Memory) SaveCommit(b ledger.Block, snapshot map[string][]byte) error {
 		sort.Slice(m.order, func(i, j int) bool { return m.order[i] < m.order[j] })
 	}
 	m.blocks[b.Height] = b
-	m.setSnapshot(b.Height, snapshot)
+	if m.state == nil {
+		m.state = map[string][]byte{}
+	}
+	for k, v := range changes {
+		if v == nil {
+			delete(m.state, k)
+		} else {
+			m.state[k] = append([]byte(nil), v...)
+		}
+	}
+	m.height = b.Height
 	return nil
 }
 

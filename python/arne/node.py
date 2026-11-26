@@ -25,12 +25,26 @@ from .keys import KeyPair
 
 PROTOCOL_VERSION = "arne/1"
 MEMPOOL_LIMIT = 10_000
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 # version -> (name, up, down). Step 1 only records the on-disk version; the
 # existing block and state files already use the v1 layout.
 _MIGRATIONS: dict[int, tuple[str, Callable[[], None], Callable[[], None]]] = {
     1: ("baseline-version-marker", lambda: None, lambda: None),
+    # Version 2 persists a block's changed keys instead of the whole state. A
+    # schema 1 snapshot is already a valid version 2 store with an empty log.
+    2: ("per-block-state-changes", lambda: None, lambda: None),
 }
+
+# FileStore folds state.log into a new snapshot after this many blocks.
+LOG_COMPACT_EVERY = 256
+
+
+def _apply_changes(state: dict[str, bytes], changes: dict[str, bytes | None]) -> None:
+    for key, value in changes.items():
+        if value is None:
+            state.pop(key, None)
+        else:
+            state[key] = bytes(value)
 
 
 def read_schema_version(directory: str | Path) -> int:
@@ -88,6 +102,7 @@ class Store(Protocol):
     def block(self, height: int) -> ledger.Block | None: ...
     def last_block(self) -> ledger.Block | None: ...
     def save_state(self, height: int, snapshot: dict[str, bytes]) -> None: ...
+    def save_commit(self, block: ledger.Block, changes: dict[str, bytes | None]) -> None: ...
     def load_state(self) -> tuple[dict[str, bytes], int] | None: ...
     def close(self) -> None: ...
 
@@ -115,6 +130,13 @@ class MemoryStore:
         self.state = {k: bytes(v) for k, v in snapshot.items()}
         self.height = height
 
+    def save_commit(self, block: ledger.Block, changes: dict[str, bytes | None]) -> None:
+        self.blocks[block.height] = block
+        if self.state is None:
+            self.state = {}
+        _apply_changes(self.state, changes)
+        self.height = block.height
+
     def load_state(self) -> tuple[dict[str, bytes], int] | None:
         if self.state is None:
             return None
@@ -130,9 +152,15 @@ class FileStore:
     The directory is locked exclusively for the life of the store, so two
     processes cannot interleave writes and silently fork the chain.
 
-    shortcut: one JSON file per block and one state snapshot file instead of an
-    embedded KV engine; upgrade to RocksDB or Postgres when block volume or
-    concurrent writers matter.
+    State is a snapshot (``state.json``) plus ``state.log``, one checksummed
+    line of changed keys per block. The block file is the commit point: log
+    lines newer than the last block are ignored, so a crash between the two
+    never leaves state ahead of the chain. Every LOG_COMPACT_EVERY blocks the
+    log is folded into a fresh snapshot.
+
+    shortcut: one JSON file per block instead of an embedded KV engine;
+    upgrade to RocksDB or Postgres when block volume or concurrent writers
+    matter.
     """
 
     def __init__(self, directory: str | Path, *, auto_migrate: bool = True) -> None:
@@ -184,6 +212,8 @@ class FileStore:
             if version not in _MIGRATIONS:
                 raise ValueError(f"missing schema migration {version}")
             _, up, down = _MIGRATIONS[version]
+            if version == 2 and current > target:
+                down = self._fold_log
             up() if current < target else down()
             self._write_schema(version if current < target else version - 1)
 
@@ -236,11 +266,52 @@ class FileStore:
         return self.block(int(files[-1].stem)) if files else None
 
     def save_state(self, height: int, snapshot: dict[str, bytes]) -> None:
+        """Replace the whole state: a fresh snapshot and an empty log."""
         body = json.dumps(
             {"height": height, "state": {k: v.hex() for k, v in snapshot.items()}},
             sort_keys=True, separators=(",", ":"),
         ).encode()
         self._write(self.root / "state.json", _checksum(body) + body)
+        self._write(self.root / "state.log", b"")
+        self._log_lines = 0
+
+    def save_commit(self, block: ledger.Block, changes: dict[str, bytes | None]) -> None:
+        """Append the block's changed keys, then write the block, which commits
+        both. Every LOG_COMPACT_EVERY blocks the log becomes a new snapshot."""
+        body = json.dumps(
+            {"height": block.height,
+             "changes": {k: (v.hex() if v is not None else None) for k, v in changes.items()}},
+            sort_keys=True, separators=(",", ":"),
+        ).encode()
+        line = (_checksum(body).hex() + " ").encode() + body + b"\n"
+        with open(self.root / "state.log", "ab") as handle:
+            handle.write(line)
+            handle.flush()
+            os.fsync(handle.fileno())
+        self.save_block(block)
+        self._log_lines = getattr(self, "_log_lines", 0) + 1
+        if self._log_lines >= LOG_COMPACT_EVERY:
+            loaded = self.load_state()
+            if loaded is not None:
+                self.save_state(loaded[1], loaded[0])
+
+    def _read_log(self) -> list[tuple[int, dict[str, bytes | None]]]:
+        path = self.root / "state.log"
+        if not path.exists():
+            return []
+        records = []
+        for raw in path.read_bytes().split(b"\n"):
+            if not raw:
+                continue
+            digest, _, body = raw.partition(b" ")
+            if _checksum(body).hex().encode() != digest:
+                break  # a torn final append from a crash
+            record = json.loads(body)
+            records.append((
+                record["height"],
+                {k: (bytes.fromhex(v) if v is not None else None) for k, v in record["changes"].items()},
+            ))
+        return records
 
     def load_state(self) -> tuple[dict[str, bytes], int] | None:
         path = self.root / "state.json"
@@ -250,7 +321,30 @@ class FileStore:
         if len(data) < 32 or _checksum(data[32:]) != data[:32]:
             raise ledger.InvariantError("storage: corrupt state record")
         record = json.loads(data[32:])
-        return {k: bytes.fromhex(v) for k, v in record["state"].items()}, record["height"]
+        state = {k: bytes.fromhex(v) for k, v in record["state"].items()}
+        height = record["height"]
+        last = self.last_block()
+        committed = last.height if last is not None else height
+        records = self._read_log()
+        self._log_lines = len(records)
+        for record_height, changes in records:
+            # Skip what the snapshot already holds and anything whose block
+            # was never written.
+            if height < record_height <= committed:
+                _apply_changes(state, changes)
+                height = record_height
+        return state, height
+
+    def _fold_log(self) -> None:
+        """Schema 2 -> 1: fold the log into the snapshot."""
+        loaded = self.load_state()
+        if loaded is not None:
+            body = json.dumps(
+                {"height": loaded[1], "state": {k: v.hex() for k, v in loaded[0].items()}},
+                sort_keys=True, separators=(",", ":"),
+            ).encode()
+            self._write(self.root / "state.json", _checksum(body) + body)
+        (self.root / "state.log").unlink(missing_ok=True)
 
     def close(self) -> None:
         if self._lock_fd is not None:
@@ -289,6 +383,7 @@ class Node:
             return cls(cfg, store, state)
         state = ledger.new_genesis(genesis)
         store.save_state(0, state.snapshot())
+        state.clear_changes()
         return cls(cfg, store, state)
 
     def _load_blocks(self) -> None:
@@ -460,13 +555,8 @@ class Node:
             if block is None:
                 return
             try:
-                snapshot = self.state.snapshot()
-                commit = getattr(self.store, "save_commit", None)
-                if commit is not None:
-                    commit(block, snapshot)
-                else:
-                    self.store.save_block(block)
-                    self.store.save_state(block.height, snapshot)
+                self.store.save_commit(block, self.state.changes())
+                self.state.clear_changes()
             except OSError as exc:
                 self.halted = f"storage failure: {exc}"
                 raise
@@ -499,13 +589,8 @@ class Node:
                 and tx.nonce >= self.state.nonce(tx.signer)
             }
             try:
-                snapshot = self.state.snapshot()
-                commit = getattr(self.store, "save_commit", None)
-                if commit is not None:
-                    commit(block, snapshot)
-                else:
-                    self.store.save_block(block)
-                    self.store.save_state(block.height, snapshot)
+                self.store.save_commit(block, self.state.changes())
+                self.state.clear_changes()
             except OSError as exc:
                 self.halted = f"storage failure: {exc}"
                 raise

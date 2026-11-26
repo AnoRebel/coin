@@ -9,7 +9,7 @@ informational; these three identifiers decide whether components interoperate.
 | Release | `0.1.0` |
 | Protocol | `arne/1` |
 | Transaction envelope | `1` |
-| Storage schema | `1` |
+| Storage schema | `2` |
 | REST API | `v1` |
 
 Check any installation:

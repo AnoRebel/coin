@@ -23,6 +23,9 @@ type State struct {
 	// derived data kept outside the tree, updated on every tree write, so
 	// CheckConservation is O(1) instead of a scan of the whole state.
 	held map[string]uint64
+	// changed lists keys written since the last ClearChanges, so storage can
+	// persist a block's changes instead of the whole state.
+	changed map[string]struct{}
 
 	Network string
 	Chain   string
@@ -47,7 +50,7 @@ func NewState(network, chain string, params Params) (*State, error) {
 	if err := params.Validate(); err != nil {
 		return nil, err
 	}
-	s := &State{tree: smt.New(), held: map[string]uint64{}, Network: network, Chain: chain, Params: params}
+	s := &State{tree: smt.New(), held: map[string]uint64{}, changed: map[string]struct{}{}, Network: network, Chain: chain, Params: params}
 	if err := s.persistParams(); err != nil {
 		return nil, err
 	}
@@ -74,6 +77,7 @@ func StateFromSnapshot(network, chain string, params Params, values map[string][
 	}
 	s.tree.Load(values)
 	s.held = s.recountHeld()
+	s.ClearChanges() // the loaded values are what storage already holds
 	// Only the base circuits: installing a newer one here would change the
 	// state root on restart and halt the node. Newer circuits come from
 	// install_shielded_circuit proposals.
@@ -162,6 +166,21 @@ func (s *State) Tree() *smt.Tree { return s.tree }
 // Root returns the current state root.
 func (s *State) Root() smt.Hash { return s.tree.Root() }
 
+// Changes returns every key written since the last ClearChanges with its
+// current value, or nil when it no longer exists. Keys that were written and
+// then rolled back are included with their unchanged value, which is harmless.
+func (s *State) Changes() map[string][]byte {
+	out := make(map[string][]byte, len(s.changed))
+	for k := range s.changed {
+		v, _ := s.tree.Get(k)
+		out[k] = v
+	}
+	return out
+}
+
+// ClearChanges forgets the tracked keys; call it after they are persisted.
+func (s *State) ClearChanges() { s.changed = map[string]struct{}{} }
+
 // Snapshot returns live state as a map.
 func (s *State) Snapshot() map[string][]byte { return s.tree.Snapshot() }
 
@@ -224,6 +243,7 @@ func (s *State) del(key string) {
 // write is the only path to the tree: it keeps the held totals in step.
 // A nil value deletes.
 func (s *State) write(key string, value []byte) {
+	s.changed[key] = struct{}{}
 	if asset, ok := heldAsset(key); ok {
 		prev, _ := s.tree.Get(key)
 		s.held[asset] = s.held[asset] - decodeUint(prev) + decodeUint(value)
@@ -569,11 +589,29 @@ func (s *State) CheckConservation(asset string) error {
 	return nil
 }
 
-// CheckAll verifies conservation for every registered asset. It also recounts
-// the running held totals that make per-transaction checks O(1), so a drift
-// in that bookkeeping cannot hide a supply bug past the end of a block.
+// CheckAll verifies conservation for every registered asset and that the
+// staking pools back every claim. It also recounts the running held totals
+// that make per-transaction checks O(1), so a drift in that bookkeeping cannot
+// hide a supply bug past the end of a block. It runs once per block, so all of
+// it shares one pass over the state.
 func (s *State) CheckAll() error {
-	recount := s.recountHeld()
+	recount := map[string]uint64{}
+	var assets, unbondingKeys []string
+	var stake uint64
+	s.tree.Range(func(k string, v []byte) {
+		if asset, ok := heldAsset(k); ok {
+			recount[asset] += decodeUint(v)
+			return
+		}
+		switch {
+		case strings.HasPrefix(k, "asset/"):
+			assets = append(assets, strings.TrimPrefix(k, "asset/"))
+		case strings.HasPrefix(k, "stake/"):
+			stake += decodeUint(v)
+		case strings.HasPrefix(k, "unbonding/"):
+			unbondingKeys = append(unbondingKeys, k)
+		}
+	})
 	for asset, sum := range recount {
 		if s.held[asset] != sum {
 			return fmt.Errorf("%w: held total for %s is %d, recount %d", ErrInvariant, asset, s.held[asset], sum)
@@ -584,10 +622,20 @@ func (s *State) CheckAll() error {
 			return fmt.Errorf("%w: held total for %s is %d, recount %d", ErrInvariant, asset, sum, recount[asset])
 		}
 	}
-	for _, id := range s.Assets() {
+	sort.Strings(assets)
+	for _, id := range assets {
 		if err := s.CheckConservation(id); err != nil {
 			return err
 		}
 	}
-	return s.CheckStake()
+	sort.Strings(unbondingKeys)
+	var unbonding uint64
+	for _, k := range unbondingKeys {
+		entry, err := s.unbondingAt(k)
+		if err != nil {
+			return err
+		}
+		unbonding += entry.Amount
+	}
+	return s.checkStakePools(stake, unbonding)
 }

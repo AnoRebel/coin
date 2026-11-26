@@ -213,28 +213,12 @@ func (s *State) execWithdrawUnbonded(tx protocol.Tx, now uint64, r *Receipt) err
 	return nil
 }
 
-// CheckStake verifies that the staked and unbonding pools back every claim.
-func (s *State) CheckStake() error {
+// checkStakePools verifies that the staked and unbonding pools back every
+// claim; CheckAll supplies the sums from its single pass over the state.
+func (s *State) checkStakePools(stake, unbonding uint64) error {
 	native := protocol.NativeAsset(s.Network)
-	var stake uint64
-	for _, k := range s.keysWithPrefix("stake/") {
-		if strings.HasPrefix(k, "stake/") {
-			stake += s.getUint(k)
-		}
-	}
 	if got := s.PoolBalance(PoolStaked, native); got != stake {
 		return fmt.Errorf("%w: staked pool %d != stake %d", ErrInvariant, got, stake)
-	}
-	var unbonding uint64
-	for _, k := range s.keysWithPrefix("unbonding/") {
-		if !strings.HasPrefix(k, "unbonding/") {
-			continue
-		}
-		entry, err := s.unbondingAt(k)
-		if err != nil {
-			return err
-		}
-		unbonding += entry.Amount
 	}
 	if got := s.PoolBalance(PoolUnbonding, native); got != unbonding {
 		return fmt.Errorf("%w: unbonding pool %d != claims %d", ErrInvariant, got, unbonding)

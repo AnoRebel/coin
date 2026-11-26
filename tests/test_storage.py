@@ -31,7 +31,7 @@ def test_status_read_does_not_migrate(tmp_path) -> None:
     assert node.read_schema_version(data) == 0
     store = node.FileStore(data, auto_migrate=False)
     assert store.schema_version() == 0
-    store.migrate(1)
+    store.migrate()
     assert node.read_schema_version(data) == node.SCHEMA_VERSION
 
 
@@ -89,3 +89,57 @@ def test_missing_step_is_refused(tmp_path, monkeypatch) -> None:
     with pytest.raises(ValueError):
         store.migrate(1)
     assert store.schema_version() == 0
+
+
+def _block(height: int) -> ledger.Block:
+    return ledger.Block(height=height, time=height, proposer="p", prev_root="",
+                        state_root="", tx_root="", tx_hashes=[], receipts=[])
+
+
+def test_state_log_replays_changes_and_deletes(tmp_path) -> None:
+    store = _store(tmp_path)
+    store.save_state(0, {"a": b"1", "b": b"2"})
+    store.save_commit(_block(1), {"b": b"9", "c": b"3"})
+    store.save_commit(_block(2), {"a": None})
+    store.close()
+    reopened = _store(tmp_path)
+    assert reopened.load_state() == ({"b": b"9", "c": b"3"}, 2)
+    reopened.close()
+
+
+def test_torn_log_tail_and_uncommitted_block_are_ignored(tmp_path) -> None:
+    store = _store(tmp_path)
+    store.save_state(0, {"a": b"1"})
+    store.save_commit(_block(1), {"a": b"2"})
+    # A change line whose block file was never written (crash before the
+    # commit point), then half a line.
+    store.save_commit(_block(2), {"a": b"3"})
+    (tmp_path / "data" / "blocks" / f"{2:020d}.json").unlink()
+    with open(tmp_path / "data" / "state.log", "ab") as handle:
+        handle.write(b"deadbeef {\"height\": 3")
+    store.close()
+    reopened = _store(tmp_path)
+    assert reopened.load_state() == ({"a": b"2"}, 1)
+    reopened.close()
+
+
+def test_state_log_compacts(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(node, "LOG_COMPACT_EVERY", 3)
+    store = _store(tmp_path)
+    store.save_state(0, {})
+    for height in range(1, 5):
+        store.save_commit(_block(height), {f"k{height}": b"x"})
+    lines = (tmp_path / "data" / "state.log").read_bytes().count(b"\n")
+    assert lines == 1  # compacted after block 3, then block 4 appended
+    assert store.load_state() == ({f"k{h}": b"x" for h in range(1, 5)}, 4)
+    store.close()
+
+
+def test_rollback_to_schema_1_folds_the_log(tmp_path) -> None:
+    store = _store(tmp_path)
+    store.save_state(0, {"a": b"1"})
+    store.save_commit(_block(1), {"a": b"2", "b": b"3"})
+    store.migrate(1)
+    assert not (tmp_path / "data" / "state.log").exists()
+    assert store.load_state() == ({"a": b"2", "b": b"3"}, 1)
+    store.close()

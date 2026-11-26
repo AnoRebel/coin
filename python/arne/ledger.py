@@ -269,6 +269,9 @@ class State:
         # Per asset, the sum of every balance/ and pool/ entry: derived data
         # kept outside the tree so check_conservation is O(1).
         self._held: dict[str, int] = {}
+        # Keys written since clear_changes, so storage persists a block's
+        # changes instead of the whole state.
+        self._changed: set[str] = set()
         self._journal: list[tuple[str, bytes | None, str]] = []
         self._depth = 0
         self._persist_params()
@@ -282,6 +285,7 @@ class State:
         state = cls(network, chain, params)
         state.tree.load(values)
         state._held = state._recount_held()
+        state.clear_changes()  # the loaded values are what storage holds
         # Only the base circuits: a newer one here would change the state root
         # on restart. Newer circuits come from install_shielded_circuit.
         state._install_circuits(shielded.base_circuits())
@@ -338,8 +342,18 @@ class State:
                 self._journal.append((key, prev, self._depth))
         self._write(key, None)
 
+    def changes(self) -> dict[str, bytes | None]:
+        """Every key written since clear_changes with its current value, or
+        None when it no longer exists."""
+        return {key: self.tree.get(key) for key in self._changed}
+
+    def clear_changes(self) -> None:
+        self._changed = set()
+
     def _write(self, key: str, value: bytes | None) -> None:
-        """The only path to the tree; keeps the held totals in step."""
+        """The only path to the tree; keeps the held totals and the change
+        set in step."""
+        self._changed.add(key)
         asset = _held_asset(key)
         if asset is not None:
             delta = _decode_uint(value) - _decode_uint(self.tree.get(key))
