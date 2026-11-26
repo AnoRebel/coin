@@ -627,12 +627,14 @@ arned channel group show --channel team
 
 A removed member keeps the epochs it already saw, so old messages stay readable;
 removal protects later epochs only. `update` replaces a member's key and rotates
-the epoch. The group is not RFC 9420 on the wire, and group state is in memory on
-the node, so a restart drops it. Use the workspace passphrase for the chat page.
+the epoch. The group is not RFC 9420 on the wire. `arned start` keeps group
+documents under its home, so they survive a restart; `arned devnet` keeps them in
+memory. Use the workspace passphrase for the chat page.
 
 `commit` actions are `add`, `remove`, and `update`; `update` rotates one
 member's keys. Messages sealed before a commit stay readable, so removal
-protects later messages only. Groups are in memory and a restart drops them.
+protects later messages only. Group documents hold no keys, so the node can
+store them.
 
 ## 15. Private payments (shielded pool)
 
