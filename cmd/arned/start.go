@@ -303,7 +303,11 @@ func startCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			messages, err := channel.New(channel.Config{Retention: channelRetention})
+			stateDir := filepath.Join(home, "state")
+			messages, err := channel.New(channel.Config{
+				Retention: channelRetention,
+				Dir:       filepath.Join(stateDir, "channels"),
+			})
 			if err != nil {
 				return err
 			}
@@ -318,6 +322,7 @@ func startCmd() *cobra.Command {
 				Devnet: devnet, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
 				PProf: pprof, Log: appLog, Messages: messages, Tracing: tracer, Shared: shared,
+				GroupDir: filepath.Join(stateDir, "groups"),
 				Validators: func(ctx context.Context) (api.ValidatorsPage, error) {
 					return fetchValidators(ctx, rpc)
 				},

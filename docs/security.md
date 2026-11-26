@@ -89,8 +89,8 @@ a component requires a threat-model update in the same change.
 | `internal/connector` | Bridge replay, asset mismatch, limit bypass, settlement divergence | Capability handshake, asset maps, per-asset limits, reconciliation, relayer never holds keys | No live ISO 20022, ILP, or EVM settlement |
 | `internal/memo` | Memo disclosure, recipient confusion | Opt-in X25519 sealed memos, 256-byte cap, `memo`/`memo_enc` exclusivity | Metadata stays public; recipients must protect their memo keys |
 | `internal/shielded` | Amount/asset disclosure, double spend, forged spend, viewing-key misuse | Algebraic Pedersen note commitments over BLS12-381 G1, a published binding scalar tying each note to its value commitment, per-bit range proofs, deterministic nullifiers with a Chaum-Pedersen DLEQ proof of the owner key, nullifier and spent-note sets in the SMT, separate incoming/full/auditor keys, version-bound range and nullifier challenges, on-chain circuit commitments that refuse uncommitted proof versions, and versioned per-asset policy predicates backed by issuer attestations bound to network, asset, policy, and signer | The range proof is linear in size (about 11 KiB per output); inputs are named by commitment, so the anonymity set is only the pool itself; policy predicates are signed attestations rather than zero-knowledge membership proofs, so an issuer sees who it attests for; no third-party audit |
-| `internal/mls` | Removed-member access, forged or replayed commits, epoch rollback | Per-epoch secret rotated with fresh randomness, Ed25519 commit over the whole transition, signer checked against the current member list, stale-epoch refusal, epoch-tagged AEAD, keys and epoch secrets kept on member machines | No TreeKEM/HPKE, so it is not RFC 9420 on the wire; group state is in memory on the node |
-| `internal/channel` | Message replay, ordering confusion, oversized payloads | Stable message IDs, per-channel sequence, conflict detection, 64 KiB ciphertext cap | In-memory; hints only; no end-to-end encryption |
+| `internal/mls` | Removed-member access, forged or replayed commits, epoch rollback | Per-epoch secret rotated with fresh randomness, Ed25519 commit over the whole transition, signer checked against the current member list, stale-epoch refusal, epoch-tagged AEAD, keys and epoch secrets kept on member machines | No TreeKEM/HPKE, so it is not RFC 9420 on the wire; group documents are one local file per channel, not replicated |
+| `internal/channel` | Message replay, ordering confusion, oversized payloads | Stable message IDs, per-channel sequence, conflict detection, 64 KiB ciphertext cap, one durable local file per channel | No replication and no end-to-end encryption; delivery hints are best effort |
 | `internal/paymenturi` | Phishing, lookalike links, overflow | Strict field parsing, markup rejected or rendered inert, preview before `--yes` | Wallet-layer conflict checks are the caller's job |
 | `internal/preview` | Silent amount or recipient changes | Human-readable preview, lookalike detection, explicit confirmation | Terminal output may be spoofed by a compromised host |
 | `internal/recovery` | Guardian collusion, premature recovery, replay | Two guardians minimum, threshold, delay, unique keys, domain-separated approvals, cancellable requests | In memory; not wired to account keys |
@@ -121,9 +121,10 @@ a component requires a threat-model update in the same change.
   completed.
 - No MLS (RFC 9420) messaging. Channel groups rotate an epoch secret and keep
   member keys and epoch secrets in member-owned files, so the node cannot read
-  group messages; the wire format is ARNE-specific, group state is in memory,
-  and the workspace chat page still uses a shared passphrase. Sealed memos hide
-  memo text only.
+  group messages; the wire format is ARNE-specific, group documents and the
+  channel log are local files on one node with no replication, and the
+  workspace chat page still uses a shared passphrase. Sealed memos hide memo
+  text only.
 - No confidential amounts on the public account path: only the shielded pool
   hides value, and WASM contracts are a library without ledger transactions.
 - No live ISO 20022, ILP/Open Payments, or EVM settlement; connectors are a

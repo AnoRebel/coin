@@ -1075,7 +1075,7 @@ document for a fresh joiner.
 - `Seal`/`Open` use ChaCha20-Poly1305 under a per-group HKDF key and tag the
   epoch, so a member decrypts history it witnessed without needing the current
   secret.
-- Epoch state is in memory. The HTTP API keeps one public document per channel:
+- The HTTP API keeps one public document per channel:
   `POST /v1/channels/{channel}/group` stores the document a client built,
   `GET` returns it, and `POST .../commits` applies a signed `add`, `remove`, or
   `update`. The node calls `mls.VerifyCommit`, which checks the signer against
@@ -1092,7 +1092,8 @@ document for a fresh joiner.
   external counterparty. When a workspace identity is present, the commit
   signer must match it.
 - `shortcut:` the wire format is ARNE-specific; adopting RFC 9420 would replace
-  it. Group state is in memory, so a restart drops it.
+  it. `arned start` stores documents under `<home>/state/groups`; a devnet
+  restart drops them.
 - Python exposes the same group core in `python/arne/mls.py` (`new`, `join`,
   `commit`, `apply`, `seal`, `open`, plus `document`, `state`, `restore`,
   `verify_commit`, and the base64 JSON converters), the same three HTTP routes,
@@ -1107,8 +1108,10 @@ document for a fresh joiner.
   joins from the Python welcome. Key derivation, the epoch AEAD, the signed
   commit body, and both envelope formats are checked in one round trip.
 
-`shortcut:` the log is in memory, subscriptions are hints, and group state is
-in memory. Do not describe channels as end-to-end encrypted or durable.
+`shortcut:` the log is one local file per channel under
+`<home>/state/channels` and is not replicated; subscriptions are hints. Do not
+describe channels as end-to-end encrypted or as surviving the loss of the
+node's home.
 
 ## Shielded pool
 

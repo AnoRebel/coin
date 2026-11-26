@@ -12,15 +12,22 @@ plaintext fields empty. This module does not encrypt anything itself.
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import json
+import os
 import queue
 import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any
 
 MAX_TEXT_BYTES = 4096
 MAX_CIPHERTEXT_BYTES = 64 << 10
+# One stored line is a 64 KiB ciphertext as base64 JSON, well under this cap.
+MAX_RECORD_BYTES = 256 << 10
 DEFAULT_LIMIT = 100
 MAX_LIMIT = 500
 
@@ -155,12 +162,17 @@ def _same_content(left: Message, right: Message) -> bool:
 
 
 class Store:
-    """A concurrency-safe in-memory channel log."""
+    """A concurrency-safe channel log, in memory or on disk.
+
+    With a directory, every message is appended to one JSON line file per
+    channel before it is acknowledged, and the log is reloaded on start.
+    """
 
     def __init__(
         self,
         retention: float,
         now: Callable[[], float] = time.time,
+        directory: str | Path | None = None,
     ) -> None:
         if retention <= 0:
             _fail("retention", "retention required")
@@ -172,6 +184,61 @@ class Store:
         self._seen: dict[str, Message] = {}
         self._subs: dict[str, set[queue.Queue[int]]] = {}
         self._lock = threading.Lock()
+        self._directory = Path(directory) if directory is not None else None
+        if self._directory is not None:
+            self._directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self._load()
+
+    def _path(self, channel: str) -> Path:
+        return self._directory / (channel.encode().hex() + ".jsonl")
+
+    def _load(self) -> None:
+        for path in sorted(self._directory.iterdir()):
+            if not path.is_file() or path.suffix != ".jsonl":
+                continue
+            try:
+                channel = bytes.fromhex(path.stem).decode()
+            except ValueError:
+                continue
+            with open(path, "rb") as handle:
+                while True:
+                    line = handle.readline(MAX_RECORD_BYTES)
+                    if not line or not line.endswith(b"\n"):
+                        break  # a partial write from a crash or an oversized line
+                    try:
+                        message = _message_from_json(json.loads(line))
+                    except (ValueError, KeyError, TypeError):
+                        break
+                    if not message.id or not message.seq or message.channel != channel:
+                        continue
+                    self._logs.setdefault(message.channel, []).append(message)
+                    self._seen[message.id] = message
+                    self._next[message.channel] = max(
+                        self._next.get(message.channel, 0), message.seq
+                    )
+
+    def _append(self, message: Message) -> None:
+        raw = json.dumps(_message_json(message), separators=(",", ":")).encode() + b"\n"
+        descriptor = os.open(
+            self._path(message.channel), os.O_CREAT | os.O_WRONLY | os.O_APPEND, 0o600
+        )
+        try:
+            os.write(descriptor, raw)
+        finally:
+            os.close(descriptor)
+
+    def _rewrite(self, channel: str, kept: list[Message]) -> None:
+        path = self._path(channel)
+        temp = path.with_name(path.name + ".tmp")
+        with open(temp, "wb") as handle:
+            for message in kept:
+                handle.write(
+                    json.dumps(_message_json(message), separators=(",", ":")).encode()
+                    + b"\n"
+                )
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
 
     def set_retention(self, channel: str, retention: float) -> None:
         if not _valid_label(channel) or retention <= 0:
@@ -194,7 +261,6 @@ class Store:
                     _fail("conflict", "client_id reused")
                 return existing, True
             seq = self._next.get(message.channel, 0) + 1
-            self._next[message.channel] = seq
             stored = replace(
                 message,
                 id=message_id_value,
@@ -203,6 +269,9 @@ class Store:
                 kind=kind,
                 system=bool(message.notice),
             )
+            if self._directory is not None:
+                self._append(stored)
+            self._next[message.channel] = seq
             self._logs.setdefault(message.channel, []).append(stored)
             self._seen[message_id_value] = stored
             for hint in self._subs.get(message.channel, ()):
@@ -248,13 +317,19 @@ class Store:
                 retention = self._overrides.get(channel, self._retention)
                 cutoff = now - int(retention)
                 kept: list[Message] = []
+                dropped = 0
                 for message in logs:
                     if message.time < cutoff:
                         self._seen.pop(message.id, None)
-                        removed += 1
+                        dropped += 1
                         continue
                     kept.append(message)
                 self._logs[channel] = kept
+                removed += dropped
+                if dropped and self._directory is not None:
+                    # Expired messages are filtered on read, so a failed
+                    # rewrite is safe.
+                    self._rewrite(channel, kept)
             return removed
 
     def subscribe(self, channel: str) -> tuple[queue.Queue[int], Callable[[], None]]:
@@ -276,3 +351,64 @@ class Store:
     def _cutoff(self, channel: str) -> int:
         retention = self._overrides.get(channel, self._retention)
         return int(self._now()) - int(retention)
+
+
+def _message_json(message: Message) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "id": message.id,
+        "channel": message.channel,
+        "sender": message.sender,
+        "client_id": message.client_id,
+        "seq": message.seq,
+        "time": message.time,
+    }
+    if message.kind:
+        data["kind"] = message.kind
+    if message.text:
+        data["text"] = message.text
+    if message.payment:
+        data["payment"] = message.payment
+    if message.notice:
+        data["notice"] = message.notice
+    if message.file is not None:
+        data["file"] = {
+            "hash": message.file.hash,
+            "pointer": message.file.pointer,
+            "size": message.file.size,
+            "name": message.file.name,
+        }
+    if message.system:
+        data["system"] = True
+    if message.ciphertext:
+        data["ciphertext"] = base64.b64encode(message.ciphertext).decode()
+    return data
+
+
+def _message_from_json(data: Any) -> Message:
+    if not isinstance(data, dict):
+        raise ValueError("message must be an object")
+    pointer = data.get("file")
+    file = None
+    if isinstance(pointer, dict):
+        file = FilePointer(
+            hash=str(pointer.get("hash", "")),
+            pointer=str(pointer.get("pointer", "")),
+            size=int(pointer.get("size") or 0),
+            name=str(pointer.get("name", "")),
+        )
+    ciphertext = data.get("ciphertext") or ""
+    return Message(
+        channel=str(data["channel"]),
+        sender=str(data["sender"]),
+        client_id=str(data["client_id"]),
+        text=str(data.get("text") or ""),
+        payment=str(data.get("payment") or ""),
+        notice=str(data.get("notice") or ""),
+        file=file,
+        ciphertext=base64.b64decode(ciphertext, validate=True) if ciphertext else b"",
+        kind=str(data.get("kind") or ""),
+        id=str(data.get("id") or ""),
+        seq=int(data.get("seq") or 0),
+        time=int(data.get("time") or 0),
+        system=bool(data.get("system")),
+    )

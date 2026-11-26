@@ -130,3 +130,54 @@ def test_text_limit_is_bytes_not_characters() -> None:
         channel.Message(
             channel="team", sender="alice", client_id="b", text=exact + "a"
         ).validate()
+
+
+def test_store_survives_restart(tmp_path: Path) -> None:
+    clock = 1_700_000_000.0
+    directory = tmp_path / "channels"
+    store = channel.Store(3600, now=lambda: clock, directory=directory)
+    first, duplicate = store.publish(
+        channel.Message(channel="general/ops", sender="alice", client_id="m1", text="hello")
+    )
+    assert duplicate is False
+    store.publish(
+        channel.Message(channel="general/ops", sender="bob", client_id="m1", text="hi")
+    )
+
+    reopened = channel.Store(3600, now=lambda: clock, directory=directory)
+    assert [(m.seq, m.text) for m in reopened.read("general/ops")] == [
+        (1, "hello"),
+        (2, "hi"),
+    ]
+    retry, duplicate = reopened.publish(
+        channel.Message(channel="general/ops", sender="alice", client_id="m1", text="hello")
+    )
+    assert duplicate is True and retry.id == first.id and retry.seq == 1
+    with pytest.raises(channel.ChannelError) as caught:
+        reopened.publish(
+            channel.Message(channel="general/ops", sender="alice", client_id="m1", text="changed")
+        )
+    assert caught.value.code == "conflict"
+
+    clock += 2 * 3600
+    assert reopened.prune() == 2
+    after = channel.Store(3600, now=lambda: clock, directory=directory)
+    assert after.read("general/ops") == []
+
+
+def test_store_ignores_truncated_tail(tmp_path: Path) -> None:
+    directory = tmp_path / "channels"
+    store = channel.Store(3600, directory=directory)
+    store.publish(
+        channel.Message(channel="team", sender="alice", client_id="m1", text="kept")
+    )
+    path = directory / (b"team".hex() + ".jsonl")
+    with open(path, "ab") as handle:
+        handle.write(b'{"channel":"team","sender":"bob"')
+
+    reopened = channel.Store(3600, directory=directory)
+    assert [message.text for message in reopened.read("team")] == ["kept"]
+    following, _ = reopened.publish(
+        channel.Message(channel="team", sender="bob", client_id="m2", text="next")
+    )
+    assert following.seq == 2

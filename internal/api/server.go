@@ -47,6 +47,7 @@ type Config struct {
 	AdminMTLS      bool        // a verified client certificate grants admin
 	Devnet         bool
 	Messages       *channel.Store      // channel message log; nil disables the message stream
+	GroupDir       string              // channel group documents; empty keeps them in memory
 	Metrics        *metrics.Registry   // Prometheus registry; nil disables /metrics
 	PProf          bool                // expose /debug/pprof behind the admin scope
 	Log            *logging.Logger     // structured request log; nil disables logging
@@ -75,7 +76,7 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	if cfg.Workspace != nil && cfg.AuditGrants == nil {
 		cfg.AuditGrants = access.New("")
 	}
-	s := &Server{node: n, cfg: cfg, auth: newAuthenticator(cfg), shared: cfg.Shared, groups: newGroupRegistry()}
+	s := &Server{node: n, cfg: cfg, auth: newAuthenticator(cfg), shared: cfg.Shared, groups: newGroupRegistry(cfg.GroupDir)}
 	if cfg.RateLimit > 0 {
 		s.lim = newLimiter(cfg.RateLimit, cfg.RateLimit*2)
 	}

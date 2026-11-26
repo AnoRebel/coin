@@ -6,48 +6,11 @@ import (
 	"errors"
 	"net/http"
 	"strings"
-	"sync"
 
 	"github.com/labstack/echo/v5"
 
 	"github.com/anorebel/coin/internal/mls"
 )
-
-// channelGroup is the node's view of one channel's group: public member keys
-// and the current epoch secret sealed to each member. The node never holds a
-// private key or a plaintext epoch secret, so it cannot read channel plaintext.
-type channelGroup struct {
-	mu  sync.Mutex
-	doc mls.Document
-}
-
-// groupRegistry maps a channel label to its group. State is in memory, like the
-// channel log: a restart drops every group.
-type groupRegistry struct {
-	mu     sync.Mutex
-	groups map[string]*channelGroup
-}
-
-func newGroupRegistry() *groupRegistry {
-	return &groupRegistry{groups: map[string]*channelGroup{}}
-}
-
-func (r *groupRegistry) get(channel string) (*channelGroup, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	g, ok := r.groups[channel]
-	return g, ok
-}
-
-func (r *groupRegistry) put(channel string, g *channelGroup) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if _, exists := r.groups[channel]; exists {
-		return false
-	}
-	r.groups[channel] = g
-	return true
-}
 
 // createChannelGroup stores a public group document built by a client. The
 // document carries member public keys and the epoch secret sealed to each
@@ -73,17 +36,23 @@ func (s *Server) createChannelGroup(c *echo.Context) error {
 	if err := mls.ValidateDocument(doc); err != nil {
 		return groupError(err)
 	}
-	if !s.groups.put(channel, &channelGroup{doc: doc}) {
-		return apiErr(http.StatusConflict, "GROUP_EXISTS", "channel already has a group")
+	if err := s.groups.put(channel, &channelGroup{doc: doc}); err != nil {
+		if errors.Is(err, errGroupExists) {
+			return apiErr(http.StatusConflict, "GROUP_EXISTS", "channel already has a group")
+		}
+		return apiErr(http.StatusInternalServerError, "STATE_UNAVAILABLE", "cannot store the channel group")
 	}
 	return c.JSON(http.StatusOK, doc)
 }
 
 // getChannelGroup returns the public group document.
 func (s *Server) getChannelGroup(c *echo.Context) error {
-	cg, ok := s.groups.get(c.Param("channel"))
-	if !ok {
+	cg, err := s.groups.get(c.Param("channel"))
+	if errors.Is(err, errGroupNotFound) {
 		return apiErr(http.StatusNotFound, "GROUP_NOT_FOUND", "channel has no group")
+	}
+	if err != nil {
+		return apiErr(http.StatusInternalServerError, "STATE_UNAVAILABLE", "cannot read the channel group")
 	}
 	cg.mu.Lock()
 	defer cg.mu.Unlock()
@@ -98,9 +67,12 @@ type groupCommitRequest struct {
 // replaces the stored document. The node never sees the new epoch secret.
 func (s *Server) commitChannelGroup(c *echo.Context) error {
 	channel := c.Param("channel")
-	cg, ok := s.groups.get(channel)
-	if !ok {
+	cg, err := s.groups.get(channel)
+	if errors.Is(err, errGroupNotFound) {
 		return apiErr(http.StatusNotFound, "GROUP_NOT_FOUND", "channel has no group")
+	}
+	if err != nil {
+		return apiErr(http.StatusInternalServerError, "STATE_UNAVAILABLE", "cannot read the channel group")
 	}
 	body, err := readBody(c)
 	if err != nil {
@@ -127,10 +99,14 @@ func (s *Server) commitChannelGroup(c *echo.Context) error {
 	if err := mls.VerifyCommit(cg.doc, in.Commit); err != nil {
 		return groupError(err)
 	}
-	cg.doc = mls.Document{
+	updated := mls.Document{
 		V: in.Commit.V, Group: in.Commit.Group, Epoch: in.Commit.Epoch,
 		Members: in.Commit.Members, Wrapped: in.Commit.Wrapped,
 	}
+	if err := s.groups.save(channel, updated); err != nil {
+		return apiErr(http.StatusInternalServerError, "STATE_UNAVAILABLE", "cannot store the channel group")
+	}
+	cg.doc = updated
 	return c.JSON(http.StatusOK, cg.doc)
 }
 

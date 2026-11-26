@@ -11,11 +11,13 @@ import base64
 import binascii
 import hashlib
 import json
+import os
 import re
 import threading
 import time
 from collections.abc import AsyncIterator
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from queue import Empty
 from typing import Any
 
@@ -86,6 +88,7 @@ class ApiConfig:
     workspace: ws.Workspace | None = None
     audit_grants: access.Registry | None = None
     channels: messaging.Store | None = None
+    groups_dir: str = ""
 
 
 def error_response(status: int, code: str, message: str) -> JSONResponse:
@@ -180,8 +183,25 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
     config = config or ApiConfig()
     limiter = RateLimiter(config.rate_limit) if config.rate_limit > 0 else None
     channels = config.channels or messaging.Store(retention=24 * 3600)
-    # Channel groups are in memory, like the channel log: a restart drops them.
+    # Channel groups hold no secrets, so the node can store them. A corrupt
+    # file fails closed: every group route answers 500 until it is fixed.
+    groups_dir = Path(config.groups_dir) if config.groups_dir else None
     groups: dict[str, mls.Document] = {}
+    groups_error: Exception | None = None
+    if groups_dir is not None:
+        try:
+            groups_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            for path in sorted(groups_dir.iterdir()):
+                if path.suffix != ".json":
+                    continue
+                channel = bytes.fromhex(path.stem).decode()
+                doc = mls.document_from_json(json.loads(path.read_text(encoding="utf-8")))
+                if doc.group != channel:
+                    raise ValueError(f"channel group {channel!r}: stored under the wrong name")
+                mls.validate_document(doc)
+                groups[channel] = doc
+        except (OSError, ValueError, mls.MlsError) as exc:
+            groups_error = exc
     groups_lock = threading.Lock()
     # shortcut: process-local cache; persist before multi-instance API deployment.
     submissions: dict[bytes, tuple[bytes, str, float]] = {}
@@ -893,7 +913,23 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
         }.get(exc.code, (400, "INVALID_GROUP"))
         return ApiError(status, code, str(exc))
 
+    def group_unavailable() -> None:
+        if groups_error is not None:
+            raise ApiError(500, "STATE_UNAVAILABLE", "cannot read the channel groups")
+
+    def save_group(channel: str, doc: mls.Document) -> None:
+        if groups_dir is None:
+            return
+        path = groups_dir / (channel.encode().hex() + ".json")
+        temp = path.with_name(path.name + ".tmp")
+        with open(temp, "w", encoding="utf-8") as handle:
+            json.dump(mls.document_json(doc), handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, path)
+
     def channel_group(channel: str) -> mls.Document:
+        group_unavailable()
         with groups_lock:
             doc = groups.get(channel)
         if doc is None:
@@ -932,9 +968,14 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             mls.validate_document(doc)
         except mls.MlsError as exc:
             raise group_error(exc) from exc
+        group_unavailable()
         with groups_lock:
             if channel in groups:
                 raise ApiError(409, "GROUP_EXISTS", "channel already has a group")
+            try:
+                save_group(channel, doc)
+            except OSError as exc:
+                raise ApiError(500, "STATE_UNAVAILABLE", "cannot store the channel group") from exc
             groups[channel] = doc
         return mls.document_json(doc)
 
@@ -952,6 +993,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             raise ApiError(400, "INVALID_ARGUMENT", "commit group must match the channel")
         if actor and actor != commit.signer:
             raise ApiError(403, "FORBIDDEN", "signer must match the authenticated principal")
+        group_unavailable()
         with groups_lock:
             doc = groups.get(channel)
             if doc is None:
@@ -969,6 +1011,10 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
                 members=commit.members,
                 wrapped=commit.wrapped,
             )
+            try:
+                save_group(channel, updated)
+            except OSError as exc:
+                raise ApiError(500, "STATE_UNAVAILABLE", "cannot store the channel group") from exc
             groups[channel] = updated
         return mls.document_json(updated)
 

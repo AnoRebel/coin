@@ -588,7 +588,8 @@ The workspace page is **not end-to-end encrypted**: the browser passphrase
 seals messages in the tab, but every member shares the same key and the node
 still sees sender, order, and size. The channel group mode below is different:
 keys and epoch secrets stay on each member's machine, so the node cannot read
-the messages. Neither the log nor the group survives a node restart.
+the messages. A node started with `arned start` keeps the channel log and group
+documents under its home; `arned devnet` keeps both in memory.
 
 ### Encrypted channel groups
 

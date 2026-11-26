@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -28,6 +29,7 @@ from . import (
     preview,
     types,
 )
+from . import channel as messaging
 from . import memo as memo_codec
 from .address import validate_address
 from .keys import keypair_from_mnemonic, new_keypair
@@ -183,12 +185,20 @@ def cmd_serve(args: argparse.Namespace) -> int:
             grants = Registry.load(args.audit_grants)
         except (OSError, ValueError) as exc:
             raise ValueError(f"audit grants: {exc}") from exc
+    # Ephemeral nodes keep chat state in memory; a data directory keeps the
+    # channel log and group documents across restarts.
+    state_dir = None if args.ephemeral else Path(args.data_dir) / "state"
     app = create_app(node, ApiConfig(
         devnet=True, rate_limit=args.rate_limit,
         api_keys=parse_api_keys(args.api_key),
         allowed_origins=args.allow_origin,
         workspace=workspace,
         audit_grants=grants,
+        channels=messaging.Store(
+            retention=24 * 3600,
+            directory=state_dir / "channels" if state_dir else None,
+        ),
+        groups_dir=str(state_dir / "groups") if state_dir else "",
     ))
 
     def producer() -> None:

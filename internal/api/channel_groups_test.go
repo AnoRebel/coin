@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/anorebel/coin/internal/memo"
@@ -237,5 +238,72 @@ func TestChannelGroupRejectsBadInput(t *testing.T) {
 	bad := groupRequest(t, e, http.MethodPost, "/v1/channels/team/group/commits", map[string]any{"commit": tampered})
 	if bad.Code != http.StatusForbidden {
 		t.Fatalf("tampered commit: %d %s", bad.Code, bad.Body)
+	}
+}
+
+func TestChannelGroupSurvivesRestart(t *testing.T) {
+	n, _ := newTestNode(t, 0)
+	cfg := Config{GroupDir: t.TempDir()}
+	e := New(n, cfg)
+
+	alice, bob := newGroupActor(t, "alice"), newGroupActor(t, "bob")
+	group, err := mls.New("team", []mls.Member{alice.member, bob.member}, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created := groupRequest(t, e, http.MethodPost, "/v1/channels/team/group", group.Document()); created.Code != http.StatusOK {
+		t.Fatalf("create: %d %s", created.Code, created.Body)
+	}
+
+	restarted := New(n, cfg)
+	fetched := groupRequest(t, restarted, http.MethodGet, "/v1/channels/team/group", nil)
+	if fetched.Code != http.StatusOK {
+		t.Fatalf("get after restart: %d %s", fetched.Code, fetched.Body)
+	}
+	var view groupBody
+	if err := json.Unmarshal(fetched.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Epoch != 0 || len(view.Wrapped) != 2 {
+		t.Fatalf("reloaded = %+v", view)
+	}
+
+	add, err := group.Commit(mls.Add, newGroupActor(t, "carol").member, alice.signer(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	committed := groupRequest(t, restarted, http.MethodPost, "/v1/channels/team/group/commits", map[string]any{"commit": add})
+	if committed.Code != http.StatusOK {
+		t.Fatalf("commit: %d %s", committed.Code, committed.Body)
+	}
+
+	again := New(n, cfg)
+	page := groupRequest(t, again, http.MethodGet, "/v1/channels/team/group", nil)
+	if page.Code != http.StatusOK {
+		t.Fatalf("get after second restart: %d %s", page.Code, page.Body)
+	}
+	if err := json.Unmarshal(page.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Epoch != 1 || len(view.Members) != 3 {
+		t.Fatalf("after restart = %+v", view)
+	}
+
+	// A group still starts from an empty registry.
+	missing := groupRequest(t, again, http.MethodGet, "/v1/channels/other/group", nil)
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("missing: %d %s", missing.Code, missing.Body)
+	}
+}
+
+func TestChannelGroupStoreRefusesCorruptState(t *testing.T) {
+	n, _ := newTestNode(t, 0)
+	dir := t.TempDir()
+	if err := os.WriteFile(groupFile(dir, "team"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := New(n, Config{GroupDir: dir})
+	if got := groupRequest(t, e, http.MethodGet, "/v1/channels/team/group", nil); got.Code != http.StatusInternalServerError {
+		t.Fatalf("corrupt state: %d %s", got.Code, got.Body)
 	}
 }

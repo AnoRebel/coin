@@ -167,3 +167,35 @@ def test_channel_group_document_lifecycle() -> None:
     view = mls.restore(mls.State(fetched), "bob", bob_seed)
     sealed = group.seal(b"hello after add")
     assert view.open(sealed) == b"hello after add"
+
+
+def test_channel_group_survives_restart(tmp_path) -> None:
+    node, _ = make_node()
+    config = ApiConfig(devnet=True, groups_dir=str(tmp_path / "groups"))
+    client = TestClient(create_app(node, config))
+    alice_private, alice_seed, alice = _group_actor("alice", 1)
+    _, _, bob = _group_actor("bob", 2)
+    group = mls.new("team", [alice, bob])
+    assert client.post(
+        "/v1/channels/team/group", json=mls.document_json(group.document())
+    ).status_code == 200
+
+    restarted = TestClient(create_app(node, config))
+    fetched = restarted.get("/v1/channels/team/group")
+    assert fetched.status_code == 200
+    assert fetched.json()["epoch"] == 0
+    assert len(fetched.json()["wrapped"]) == 2
+
+    commit = group.commit(
+        mls.ADD, _group_actor("carol", 3)[2], mls.Signer("alice", alice_private.private_bytes_raw())
+    )
+    assert restarted.post(
+        "/v1/channels/team/group/commits", json={"commit": mls.commit_json(commit)}
+    ).status_code == 200
+
+    again = TestClient(create_app(node, config))
+    document = again.get("/v1/channels/team/group").json()
+    assert document["epoch"] == 1
+    assert [member["id"] for member in document["members"]] == ["alice", "bob", "carol"]
+    assert again.get("/v1/channels/other/group").status_code == 404
+    group.apply(commit, "alice", alice_seed)

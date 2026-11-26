@@ -20,6 +20,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"reflect"
 	"sync"
 	"time"
@@ -216,13 +217,17 @@ type Config struct {
 	// Retention is the default window for channels without an override.
 	Retention time.Duration
 	Now       func() time.Time
+	// Dir keeps the log across restarts as one append-only JSON line file per
+	// channel. Empty keeps messages in memory only.
+	Dir string
 }
 
-// Store is a concurrency-safe in-memory channel log.
+// Store is a concurrency-safe channel log, in memory or on disk.
 type Store struct {
 	mu        sync.Mutex
 	now       func() time.Time
 	retention time.Duration
+	dir       string
 	overrides map[string]time.Duration
 	next      map[string]uint64
 	logs      map[string][]Message
@@ -230,7 +235,8 @@ type Store struct {
 	subs      map[string]map[chan uint64]struct{}
 }
 
-// New creates a store. Retention must be positive.
+// New creates a store. Retention must be positive. With Config.Dir, existing
+// messages are loaded and every append is written before it is acknowledged.
 func New(cfg Config) (*Store, error) {
 	if cfg.Retention <= 0 {
 		return nil, ErrRetention
@@ -239,15 +245,25 @@ func New(cfg Config) (*Store, error) {
 	if now == nil {
 		now = time.Now
 	}
-	return &Store{
+	store := &Store{
 		now:       now,
 		retention: cfg.Retention,
+		dir:       cfg.Dir,
 		overrides: map[string]time.Duration{},
 		next:      map[string]uint64{},
 		logs:      map[string][]Message{},
 		seen:      map[string]Message{},
 		subs:      map[string]map[chan uint64]struct{}{},
-	}, nil
+	}
+	if cfg.Dir != "" {
+		if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
+			return nil, err
+		}
+		if err := store.load(); err != nil {
+			return nil, err
+		}
+	}
+	return store, nil
 }
 
 // SetRetention overrides the retention window for one channel.
@@ -278,11 +294,17 @@ func (s *Store) Publish(m Message) (Message, bool, error) {
 		}
 		return existing, true, nil
 	}
-	s.next[m.Channel]++
-	m.Seq = s.next[m.Channel]
+	seq := s.next[m.Channel] + 1
+	m.Seq = seq
 	m.Time = uint64(s.now().Unix())
 	m.System = m.Notice != ""
 	m.Kind = m.PayloadKind()
+	if s.dir != "" {
+		if err := s.append(m); err != nil {
+			return Message{}, false, err
+		}
+	}
+	s.next[m.Channel] = seq
 	s.logs[m.Channel] = append(s.logs[m.Channel], m)
 	s.seen[m.ID] = m
 	for hint := range s.subs[m.Channel] {
@@ -365,6 +387,10 @@ func (s *Store) Prune() int {
 			kept = append(kept, m)
 		}
 		s.logs[channel] = kept
+		if s.dir != "" && len(kept) != len(logs) {
+			// Expired messages are filtered on read, so a failed rewrite is safe.
+			_ = s.rewrite(channel, kept)
+		}
 	}
 	return removed
 }
