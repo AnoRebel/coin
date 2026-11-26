@@ -8,7 +8,8 @@ metadata:
     app.kubernetes.io/component: connector
 spec:
   replicas: 1
-  # One connector owns the inbox and its in-memory exposure limits.
+  # One connector owns the inbox and its limits.json state; Recreate releases
+  # the lock before the replacement starts.
   strategy:
     type: Recreate
   selector:

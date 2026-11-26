@@ -9,15 +9,18 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/cockroachdb/pebble/v2/vfs"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/spf13/cobra"
 
 	"github.com/anorebel/coin/internal/connector"
+	"github.com/anorebel/coin/internal/connector/limits"
 	"github.com/anorebel/coin/internal/connector/settle"
 	"github.com/anorebel/coin/sdk/go/arne"
 )
@@ -74,7 +77,7 @@ func connectorCmd() *cobra.Command {
 	}
 	negotiate.Flags().StringVar(&file, "file", "", "handshake JSON file")
 	_ = negotiate.MarkFlagRequired("file")
-	cmd.AddCommand(negotiate, settleCmd(), runCmd())
+	cmd.AddCommand(negotiate, settleCmd(), runCmd(), releaseCmd())
 	return cmd
 }
 
@@ -154,11 +157,145 @@ func connectorMnemonic(flag string) (string, error) {
 	return "", errors.New("connector: --mnemonic or ARNE_MNEMONIC is required")
 }
 
+var reservationID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// applyReleases frees queued reservations and reports whether any changed. A
+// request for an unknown or already released ID is logged and dropped.
+func applyReleases(book *limits.Book, statePath string) bool {
+	dir := statePath + ".release"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	changed := false
+	for _, entry := range entries {
+		id := entry.Name()
+		if entry.IsDir() || !reservationID.MatchString(id) {
+			continue
+		}
+		if _, err := book.Release(id); err != nil {
+			fmt.Fprintln(os.Stderr, "connector: release:", err)
+		} else {
+			changed = true
+			fmt.Printf("connector: released %s\n", id)
+		}
+		if changed {
+			// Save before dropping the request, so a crash retries it.
+			if err := saveLimits(book, statePath); err != nil {
+				fmt.Fprintln(os.Stderr, "connector: save limits:", err)
+				return changed
+			}
+		}
+		_ = os.Remove(filepath.Join(dir, id))
+	}
+	return changed
+}
+
+// loadLimits restores reservations saved by an earlier run. A missing file is a
+// first start; a corrupt one stops the connector rather than reset exposure.
+func loadLimits(book *limits.Book, path string) error {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := book.LoadState(raw); err != nil {
+		return fmt.Errorf("connector: %s: %w", path, err)
+	}
+	return nil
+}
+
+// saveLimits writes the book atomically, so a crash leaves the previous state.
+func saveLimits(book *limits.Book, path string) error {
+	raw, err := book.MarshalState()
+	if err != nil {
+		return err
+	}
+	temp, err := os.CreateTemp(filepath.Dir(path), ".limits-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	if _, err := temp.Write(raw); err != nil {
+		temp.Close()
+		return err
+	}
+	if err := temp.Sync(); err != nil {
+		temp.Close()
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temp.Name(), path)
+}
+
+// releaseCmd frees reservations once their payments are reconciled. With the
+// connector stopped it edits the state file; with it running it queues the IDs
+// in <state>.release/ and the connector applies them on its next pass.
+func releaseCmd() *cobra.Command {
+	var statePath string
+	var ids []string
+	cmd := &cobra.Command{
+		Use:   "release",
+		Short: "Release reconciled reservations so their exposure can be reused",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			for _, id := range ids {
+				if !reservationID.MatchString(id) {
+					return fmt.Errorf("connector: %q is not a reservation ID", id)
+				}
+			}
+			lock, err := vfs.Default.Lock(statePath + ".lock")
+			if err != nil {
+				// A connector is running: queue the release for its next pass.
+				dir := statePath + ".release"
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					return err
+				}
+				for _, id := range ids {
+					if err := os.WriteFile(filepath.Join(dir, id), nil, 0o600); err != nil {
+						return err
+					}
+				}
+				return printJSON(map[string]any{"queued": ids})
+			}
+			defer lock.Close()
+			raw, err := os.ReadFile(statePath)
+			if err != nil {
+				return err
+			}
+			book := limits.New()
+			if err := book.LoadState(raw); err != nil {
+				return fmt.Errorf("connector: %s: %w", statePath, err)
+			}
+			released := make([]limits.Reservation, 0, len(ids))
+			for _, id := range ids {
+				r, err := book.Release(id)
+				if err != nil {
+					return err
+				}
+				released = append(released, r)
+			}
+			if err := saveLimits(book, statePath); err != nil {
+				return err
+			}
+			return printJSON(map[string]any{"released": released})
+		},
+	}
+	cmd.Flags().StringVar(&statePath, "state", "", "exposure reservations file (<inbox>/limits.json)")
+	cmd.Flags().StringArrayVar(&ids, "id", nil, "reservation ID to release (repeatable)")
+	_ = cmd.MarkFlagRequired("state")
+	_ = cmd.MarkFlagRequired("id")
+	return cmd
+}
+
 // runCmd settles every pacs.008 file dropped into an inbox directory. A file
 // drop is the transport most ISO 20022 deployments already have, and a
 // long-running process is what makes the connector's metrics scrapeable.
 func runCmd() *cobra.Command {
-	var inbox, configPath, network, mnemonic, metricsAddr string
+	var inbox, configPath, network, mnemonic, metricsAddr, statePath string
 	var index uint32
 	var maxFee uint64
 	var interval time.Duration
@@ -188,6 +325,20 @@ func runCmd() *cobra.Command {
 				return err
 			}
 			pipeline.MaxFee = maxFee
+			if statePath == "" {
+				statePath = filepath.Join(inbox, "limits.json")
+			}
+			// One process owns the state file; a second connector on the same
+			// account would otherwise spend the same budget twice.
+			lock, err := vfs.Default.Lock(statePath + ".lock")
+			if err != nil {
+				return fmt.Errorf("connector: another connector holds %s: %w", statePath, err)
+			}
+			defer lock.Close()
+			if err := loadLimits(pipeline.Limits, statePath); err != nil {
+				return err
+			}
+			pipeline.Save = func(book *limits.Book) error { return saveLimits(book, statePath) }
 
 			settled := prometheus.NewCounterVec(prometheus.CounterOpts{
 				Name: "arne_connector_settlements_total",
@@ -200,10 +351,10 @@ func runCmd() *cobra.Command {
 			})
 			exposure := prometheus.NewGaugeVec(prometheus.GaugeOpts{
 				Name: "arne_connector_exposure_base_units",
-				Help: "Exposure held by in-flight settlements per asset, in base units.",
+				Help: "Exposure held by settled payments per asset, in base units.",
 			}, []string{"asset"})
 			for _, policy := range cfg.Limits {
-				exposure.WithLabelValues(policy.Asset).Set(0)
+				exposure.WithLabelValues(policy.Asset).Set(float64(pipeline.Limits.Exposure(policy.Asset)))
 			}
 			reg := prometheus.NewRegistry()
 			reg.MustRegister(settled, latency, exposure)
@@ -224,7 +375,17 @@ func runCmd() *cobra.Command {
 
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
-			return watchInbox(ctx, inbox, interval, pipeline.Settle, func(name string, elapsed time.Duration, err error) {
+			updateExposure := func() {
+				for _, policy := range cfg.Limits {
+					exposure.WithLabelValues(policy.Asset).Set(float64(pipeline.Limits.Exposure(policy.Asset)))
+				}
+			}
+			pass := func() {
+				if applyReleases(pipeline.Limits, statePath) {
+					updateExposure()
+				}
+			}
+			return watchInbox(ctx, inbox, interval, pass, pipeline.Settle, func(name string, elapsed time.Duration, err error) {
 				latency.Observe(elapsed.Seconds())
 				result := "settled"
 				if err != nil {
@@ -232,9 +393,7 @@ func runCmd() *cobra.Command {
 					fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 				}
 				settled.WithLabelValues(result).Inc()
-				for _, policy := range cfg.Limits {
-					exposure.WithLabelValues(policy.Asset).Set(float64(pipeline.Limits.Exposure(policy.Asset)))
-				}
+				updateExposure()
 			})
 		},
 	}
@@ -246,6 +405,7 @@ func runCmd() *cobra.Command {
 	cmd.Flags().Uint64Var(&maxFee, "max-fee", 0, "maximum fee in ARCE base units")
 	cmd.Flags().StringVar(&metricsAddr, "metrics-listen", "127.0.0.1:9464", "Prometheus listen address (empty disables)")
 	cmd.Flags().DurationVar(&interval, "interval", 2*time.Second, "how often to look for new files")
+	cmd.Flags().StringVar(&statePath, "state", "", "exposure reservations file (default <inbox>/limits.json)")
 	for _, flag := range []string{"inbox", "config"} {
 		_ = cmd.MarkFlagRequired(flag)
 	}
@@ -254,13 +414,16 @@ func runCmd() *cobra.Command {
 
 // watchInbox settles each *.xml file once and moves it to done/ or failed/ so a
 // restart cannot pay the same file twice. Files are processed in name order.
-func watchInbox(ctx context.Context, dir string, interval time.Duration, settle func(context.Context, []byte) (settle.Result, error), report func(string, time.Duration, error)) error {
+func watchInbox(ctx context.Context, dir string, interval time.Duration, pass func(), settle func(context.Context, []byte) (settle.Result, error), report func(string, time.Duration, error)) error {
 	for _, sub := range []string{"done", "failed"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
 			return err
 		}
 	}
 	for {
+		if pass != nil {
+			pass()
+		}
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return err

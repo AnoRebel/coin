@@ -215,3 +215,71 @@ func TestLoweredCapStopsNewReservationsOnly(t *testing.T) {
 		t.Fatalf("exposure = %d after release, want 0", got)
 	}
 }
+
+func TestStateSurvivesRestart(t *testing.T) {
+	policy := Policy{
+		Asset: "arce:testnet/arce", MaxExposure: 1000, MaxCounterpartyExposure: 500,
+		MaxTransfer: 300, RateCount: 2, RateWindow: 60,
+	}
+	fresh := func() *Book {
+		book := New()
+		if _, err := book.Govern(policy, "ops", "initial", 0); err != nil {
+			t.Fatal(err)
+		}
+		return book
+	}
+	book := fresh()
+	kept, err := book.Submit(policy.Asset, "peer", 300, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropped, err := book.Submit(policy.Asset, "peer", 100, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := book.Release(dropped.ID); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := book.MarshalState()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	restored := fresh()
+	if err := restored.LoadState(raw); err != nil {
+		t.Fatal(err)
+	}
+	if got := restored.Exposure(policy.Asset); got != 300 {
+		t.Fatalf("exposure = %d, want 300", got)
+	}
+	if got := restored.CounterpartyExposure(policy.Asset, "peer"); got != 300 {
+		t.Fatalf("counterparty exposure = %d, want 300", got)
+	}
+	// The rate window still holds both earlier submissions.
+	if _, err := restored.Submit(policy.Asset, "peer", 10, 20); err == nil {
+		t.Fatal("rate window was forgotten")
+	}
+	// The counterparty cap still counts the kept reservation.
+	if _, err := restored.Submit(policy.Asset, "peer", 300, 100); err == nil {
+		t.Fatal("counterparty exposure was forgotten")
+	}
+	next, err := restored.Submit(policy.Asset, "other", 10, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.ID == kept.ID || next.ID == dropped.ID {
+		t.Fatal("reservation ID reused after restart")
+	}
+	if _, err := restored.Release(kept.ID); err != nil {
+		t.Fatalf("release a restored reservation: %v", err)
+	}
+
+	if err := restored.LoadState(raw); err == nil {
+		t.Fatal("loaded state into a non-empty book")
+	}
+	for _, bad := range []string{`{`, `{"v":2,"seq":0,"reservations":[],"rates":{}}`, `{"v":1,"extra":1}`} {
+		if err := fresh().LoadState([]byte(bad)); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+}

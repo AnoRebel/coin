@@ -8,8 +8,10 @@
 package limits
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -61,7 +63,7 @@ type Change struct {
 }
 
 // Book is the limit state for every configured asset. It is not safe for
-// concurrent use.
+// concurrent use. MarshalState and LoadState carry it across restarts.
 type Book struct {
 	policies map[string]Policy
 	exposure map[string]uint64
@@ -251,4 +253,71 @@ func reservationID(asset, counterparty string, seq uint64) string {
 	h.Write([]byte{0})
 	h.Write([]byte(strconv.FormatUint(seq, 10)))
 	return hex.EncodeToString(h.Sum(nil)[:16])
+}
+
+// state is the part of a book that must survive a restart: outstanding
+// reservations, recent rate-window timestamps, and the ID sequence. Policies
+// and history come from configuration, so they are not stored.
+type state struct {
+	V            int                `json:"v"`
+	Seq          uint64             `json:"seq"`
+	Reservations []Reservation      `json:"reservations"`
+	Rates        map[string][]int64 `json:"rates"`
+}
+
+// MarshalState encodes outstanding reservations and rate windows. Released
+// reservations are dropped: they no longer hold exposure.
+func (b *Book) MarshalState() ([]byte, error) {
+	out := state{V: 1, Seq: b.seq, Reservations: []Reservation{}, Rates: map[string][]int64{}}
+	for _, r := range b.order {
+		if !r.Released {
+			out.Reservations = append(out.Reservations, *r)
+		}
+	}
+	for key, window := range b.rates {
+		if len(window) > 0 {
+			out.Rates[key] = window
+		}
+	}
+	return json.Marshal(out)
+}
+
+// LoadState restores reservations and rate windows into an empty book with
+// policies already installed. Reservations for an asset that is no longer
+// configured still count, so a config change cannot erase exposure.
+func (b *Book) LoadState(raw []byte) error {
+	if len(b.held) != 0 || b.seq != 0 {
+		return fmt.Errorf("%w: state must be loaded into an empty book", ErrInvalid)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var in state
+	if err := dec.Decode(&in); err != nil {
+		return fmt.Errorf("%w: state: %v", ErrInvalid, err)
+	}
+	if in.V != 1 {
+		return fmt.Errorf("%w: state version %d", ErrInvalid, in.V)
+	}
+	for i := range in.Reservations {
+		r := in.Reservations[i]
+		if r.ID == "" || r.Amount == 0 || r.Released {
+			return fmt.Errorf("%w: state reservation %d", ErrInvalid, i)
+		}
+		if _, dup := b.held[r.ID]; dup {
+			return fmt.Errorf("%w: duplicate reservation %s", ErrInvalid, r.ID)
+		}
+		key := counterKey(r.Asset, r.Counterparty)
+		if b.exposure[r.Asset]+r.Amount < b.exposure[r.Asset] {
+			return fmt.Errorf("%w: exposure overflow", ErrInvalid)
+		}
+		b.held[r.ID] = &r
+		b.order = append(b.order, &r)
+		b.exposure[r.Asset] += r.Amount
+		b.counter[key] += r.Amount
+	}
+	for key, window := range in.Rates {
+		b.rates[key] = append([]int64(nil), window...)
+	}
+	b.seq = in.Seq
+	return nil
 }

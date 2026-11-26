@@ -1686,9 +1686,11 @@ result, err := pipeline.Settle(ctx, pacs008XML)
   the reservation and returns the original error, so a retry is safe.
 - The reservation is held after a successful submit; release it when the
   external leg reconciles.
-- `shortcut:` reservations are in memory and the pipeline is one message per
-  call. Persist the reservation ID and add a durable queue before running a
-  connector as a service.
+- With `Pipeline.Save` set, the book is saved after `Submit` and before
+  signing; a failed save releases the reservation and refuses the payment, so
+  a crash can over-count exposure but never under-count it.
+- `shortcut:` the pipeline is one message per call and the inbox is a polled
+  directory. Add a durable queue for a transport other than file drops.
 
 ```sh
 arned connector settle --file pacs008.xml --config connector.json \
@@ -2010,10 +2012,15 @@ rejection, a rate rejection, an asset cap rejection, a window that prunes, a
 release and its double-release error, exposure after release, a lowered cap that
 stops new reservations, and the governed change history with prior values.
 
-`shortcut:` the book lives in memory only, has no persistence, and is not wired
-into payment submission or the EVM bridge. Durable state is required before a
-restart can trust these caps; expose the book through the connector host and
-persist reservations and history with the settlement record.
+`MarshalState` encodes outstanding reservations, rate windows, and the ID
+sequence as `{"v":1,"seq":…,"reservations":[…],"rates":{…}}`; `LoadState`
+restores them into a book that already has its policies and rejects unknown
+fields, other versions, and duplicate IDs. Reservations for an asset no longer
+in the config still count, so a config change cannot erase exposure. Go and
+Python read each other's files.
+
+`shortcut:` the change history is not stored (policies come from config each
+start), and the book is not wired into the EVM bridge.
 
 ## Data retention and legal holds
 

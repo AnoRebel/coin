@@ -121,3 +121,37 @@ def test_lowered_cap_only_stops_new_reservations() -> None:
         book.submit(policy.asset, "other", 100, 2)
     assert book.release(reservation.id).released
     assert book.exposure(policy.asset) == 0
+
+
+def test_state_survives_restart() -> None:
+    policy = limits.Policy(
+        asset="arce:testnet/arce", max_exposure=1000, max_counterparty_exposure=500,
+        max_transfer=300, rate_count=2, rate_window=60,
+    )
+
+    def fresh() -> limits.Book:
+        book = limits.Book()
+        book.govern(policy, "ops", "initial", 0)
+        return book
+
+    book = fresh()
+    kept = book.submit(policy.asset, "peer", 300, 10)
+    dropped = book.submit(policy.asset, "peer", 100, 11)
+    book.release(dropped.id)
+    raw = book.marshal_state()
+
+    restored = fresh()
+    restored.load_state(raw)
+    assert restored.exposure(policy.asset) == 300
+    assert restored.held_for(policy.asset, "peer") == 300
+    with pytest.raises(limits.LimitsError):
+        restored.submit(policy.asset, "peer", 10, 20)
+    following = restored.submit(policy.asset, "other", 10, 100)
+    assert following.id not in (kept.id, dropped.id)
+    restored.release(kept.id)
+
+    with pytest.raises(limits.LimitsError):
+        restored.load_state(raw)
+    for bad in (b"{", b'{"v":2}', b'{"v":1,"extra":1}'):
+        with pytest.raises(limits.LimitsError):
+            fresh().load_state(bad)

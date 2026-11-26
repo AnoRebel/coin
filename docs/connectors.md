@@ -9,11 +9,11 @@ limits. Everything else still expects an embedding service to carry state.
 | Package | Purpose | Not implemented |
 | --- | --- | --- |
 | `internal/connector/iso20022` | build and parse `pain.001`, `pacs.008`, `camt.053` | message transport, bank connectivity |
-| `internal/connector/settle` | settle a `pacs.008` into a signed ledger transfer | inbound message transport, durable reservations |
+| `internal/connector/settle` | settle a `pacs.008` into a signed ledger transfer | inbound message transport beyond a polled directory |
 | `internal/connector/ilp` | addresses, prepare/fulfill, quotes, grants, escrow, STREAM | a connector daemon and routing |
 | `internal/connector/evm` | bridge message guard, finality, limits, pause, replay | an EVM client or relayer |
 | `internal/connector/reconcile` | match operations to external confirmations | durable storage |
-| `internal/connector/limits` | rolling exposure limits with governed changes | persistence |
+| `internal/connector/limits` | rolling exposure limits with governed changes; state file for restarts | durable change history |
 | `internal/compliance/*` | policy, sanctions, monitoring, travel rule, VC/KYB | provider credentials and a runtime hook |
 
 Python parity lives in `python/arne/iso20022.py`, `settle.py`, `ilp.py`,
@@ -191,9 +191,25 @@ own state and is not part of the node:
 | `arne_connector_exposure_base_units{asset}` | Exposure held by settled payments, in base units |
 
 A payment is only "settled" in the metric once the node accepted the
-transaction. Reservations are not released after a successful submit — that is
-what bounds the connector's cumulative exposure — so the exposure gauge is
-monotonic until the process restarts.
+transaction. Reservations are not released after a successful submit; that is
+what bounds the connector's cumulative exposure.
+
+Reservations and rate windows are saved to `<inbox>/limits.json` (`--state`
+overrides it) before each transaction is signed, so a restart keeps exposure. If
+the file cannot be written, the payment is refused. A lock file next to it stops
+a second connector from using the same state, and a corrupt file stops the
+connector instead of resetting its exposure.
+
+Release a reservation once the external leg reconciles, so its exposure can be
+reused. With the connector running, the request is queued and applied on its
+next pass; with it stopped, the file is edited directly:
+
+```sh
+arned connector release --state /srv/connector/inbox/limits.json \
+  --id e1d9b51aea223475ffac7423beb9c977
+```
+
+The reservation ID is in each settlement result and in `limits.json`.
 
 The mnemonic can also come from `ARNE_MNEMONIC`, so a container injects it from
 a secret instead of its command line:
@@ -234,8 +250,16 @@ helm install arne deploy/helm/arne \
   --set connector.existingSecret=arne-connector
 ```
 
-Run one connector replica. It owns the inbox and keeps exposure limits in
-memory, so two replicas would each keep their own budget.
+Run one connector replica. It owns the inbox and its state file; a second
+replica on the same volume fails to take the lock and exits. Release a
+reconciled reservation from inside the running pod or container:
+
+```sh
+kubectl exec deploy/arne-arne-connector -- \
+  arned connector release --state /inbox/limits.json --id <reservation>
+docker compose -f deploy/docker-compose.yml exec connector \
+  arned connector release --state /inbox/limits.json --id <reservation>
+```
 
 Go:
 
@@ -245,9 +269,10 @@ pipeline, err := cfg.Pipeline(wallet, client)   // wallet holds the connector ke
 result, err := pipeline.Settle(ctx, pacs008XML) // parses, limits, signs, submits
 ```
 
-The pipeline is stateless: reservations live in `limits.Book` in memory, so a
-restart forgets them. Persist the reservation ID with the message before you
-submit, and reconcile both legs as described below.
+The pipeline holds no files itself. Set `pipeline.Save` to store the book after
+each reservation, as `connector run` does; a save failure refuses the payment.
+`Book.MarshalState`/`LoadState` (Python `marshal_state`/`load_state`) read and
+write the same JSON. Reconcile both legs as described below.
 
 ## ILPv4 and Open Payments
 

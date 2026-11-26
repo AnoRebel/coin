@@ -187,3 +187,34 @@ func TestSettleReleasesOnSubmitFailure(t *testing.T) {
 		t.Fatalf("exposure = %d after failed submit", book.Exposure("tzs:devnet"))
 	}
 }
+
+func TestSettleSavesBeforeSubmitting(t *testing.T) {
+	node := &fakeNode{}
+	p, book := pipeline(t, node)
+	var saved []uint64
+	p.Save = func(b *limits.Book) error {
+		saved = append(saved, b.Exposure("tzs:devnet"))
+		if len(node.submitted) != 0 {
+			t.Fatal("saved after the transaction went out")
+		}
+		return nil
+	}
+	if _, err := p.Settle(context.Background(), pacs008(t)); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved) != 1 || saved[0] != book.Exposure("tzs:devnet") || saved[0] == 0 {
+		t.Fatalf("saved = %v", saved)
+	}
+}
+
+func TestSettleRefusesWhenSaveFails(t *testing.T) {
+	node := &fakeNode{}
+	p, book := pipeline(t, node)
+	p.Save = func(*limits.Book) error { return errors.New("disk full") }
+	if _, err := p.Settle(context.Background(), pacs008(t)); err == nil {
+		t.Fatal("paid without a durable reservation")
+	}
+	if len(node.submitted) != 0 || book.Exposure("tzs:devnet") != 0 {
+		t.Fatalf("submitted %d, exposure %d", len(node.submitted), book.Exposure("tzs:devnet"))
+	}
+}

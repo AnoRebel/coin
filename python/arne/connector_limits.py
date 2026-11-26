@@ -10,6 +10,7 @@ back.
 from __future__ import annotations
 
 import hashlib
+import json
 from dataclasses import dataclass, field, replace
 
 
@@ -165,6 +166,68 @@ class Book:
 
     def reservation(self, reservation_id: str) -> Reservation | None:
         return self.held.get(reservation_id)
+
+    def marshal_state(self) -> bytes:
+        """Outstanding reservations and rate windows, in the Go state format."""
+        return json.dumps(
+            {
+                "v": 1,
+                "seq": self.seq,
+                "reservations": [
+                    {
+                        "id": r.id, "asset": r.asset, "counterparty": r.counterparty,
+                        "amount": r.amount, "at": r.at, "released": False,
+                    }
+                    for r in self.held.values()
+                    if not r.released
+                ],
+                "rates": {key: window for key, window in self.rates.items() if window},
+            },
+            separators=(",", ":"),
+        ).encode()
+
+    def load_state(self, raw: bytes) -> None:
+        """Restore saved state into a book that has policies but no reservations."""
+        if self.held or self.seq:
+            _fail("invalid", "state must be loaded into an empty book")
+        try:
+            data = json.loads(raw)
+        except ValueError as exc:
+            raise LimitsError("invalid", f"state: {exc}") from exc
+        if not isinstance(data, dict) or set(data) - {"v", "seq", "reservations", "rates"}:
+            _fail("invalid", "state has unknown fields")
+        if data.get("v") != 1:
+            _fail("invalid", f"state version {data.get('v')}")
+        seq = data.get("seq", 0)
+        if not isinstance(seq, int) or isinstance(seq, bool) or seq < 0:
+            _fail("invalid", "state seq")
+        for index, item in enumerate(data.get("reservations") or []):
+            if not isinstance(item, dict):
+                _fail("invalid", f"state reservation {index}")
+            amount = item.get("amount")
+            if (
+                not item.get("id")
+                or item.get("released")
+                or not isinstance(amount, int)
+                or isinstance(amount, bool)
+                or amount <= 0
+                or item["id"] in self.held
+            ):
+                _fail("invalid", f"state reservation {index}")
+            reservation = Reservation(
+                id=str(item["id"]), asset=str(item.get("asset", "")),
+                counterparty=str(item.get("counterparty", "")),
+                amount=amount, at=int(item.get("at", 0)),
+            )
+            key = _key(reservation.asset, reservation.counterparty)
+            self.held[reservation.id] = reservation
+            self.exposure_by_asset[reservation.asset] = (
+                self.exposure_by_asset.get(reservation.asset, 0) + amount
+            )
+            self.counterparty_exposure[key] = self.counterparty_exposure.get(key, 0) + amount
+        for key, window in (data.get("rates") or {}).items():
+            self.rates[str(key)] = [int(at) for at in window]
+        self.seq = seq
 
 
 def _key(asset: str, counterparty: str) -> str:

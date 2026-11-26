@@ -20,8 +20,8 @@ helm install arne deploy/helm/arne \
 
 ## Connector
 
-The connector pays from one account and keeps its exposure limits in memory, so
-run exactly one replica. Provide the account mnemonic from a Secret:
+The connector pays from one account and owns its inbox volume, so run exactly
+one replica; a second one cannot take the state lock and exits. Provide the account mnemonic from a Secret:
 
 ```sh
 kubectl create secret generic arne-connector --from-literal=mnemonic='...'
@@ -42,9 +42,15 @@ ISO currency to ledger asset table for a deployment. See
 [`docs/connectors.md`](../../../docs/connectors.md) for the fields.
 
 The metrics Service is annotated from `connector.service.annotations`; set your
-Prometheus scrape annotations there. The connector has no durable queue:
-reservations and the exposure gauge reset when the pod restarts, and files in
-the inbox are moved to `done/` or `failed/` after one attempt.
+Prometheus scrape annotations there. Reservations live in `limits.json` on the
+inbox volume, so a pod restart keeps exposure. Files in the inbox are moved to
+`done/` or `failed/` after one attempt. After reconciling a payment, release
+its reservation; the running connector applies it on its next pass:
+
+```sh
+kubectl exec deploy/arne-arne-connector -- \
+  arned connector release --state /inbox/limits.json --id <reservation>
+```
 
 ## Values
 
@@ -62,4 +68,6 @@ the inbox are moved to `done/` or `failed/` after one attempt.
 | `connector.index` | `1` | Account index; the devnet faucet is `1` |
 | `connector.config` | USD demo mapping | Settlement config, mounted as JSON |
 | `connector.inbox.size` | `5Gi` | Inbox volume size |
+| `node.resources` | 500m/1Gi requests, 2/4Gi limits | Node CPU and memory |
+| `connector.resources` | 50m/64Mi requests, 500m/256Mi limits | Connector CPU and memory |
 | `connector.service.annotations` | `{}` | Scrape annotations for metrics |

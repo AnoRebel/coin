@@ -593,8 +593,11 @@ CONNECTOR_MNEMONIC='...' docker compose -f deploy/docker-compose.yml \
 The mnemonic must belong to a funded devnet account; `arned devnet` prints one
 on first start. The sample config maps TZS to the native asset, so
 `spec/vectors/iso20022/pacs008.xml` works as a first payment. The connector runs as nonroot, hence the `chown`, and serves
-`arne_connector_*` metrics on port 9464. See `docs/connectors.md` for the config
-fields and the exposure limits.
+`arne_connector_*` metrics on port 9464. Exposure reservations are saved in
+`deploy/connector/inbox/limits.json`, so a restart keeps them; release one after
+reconciliation with
+`docker compose -f deploy/docker-compose.yml exec connector arned connector release --state /inbox/limits.json --id <reservation>`.
+See `docs/connectors.md` for the config fields and the exposure limits.
 
 ## Helm
 
@@ -611,7 +614,10 @@ helm upgrade --install arne deploy/helm/arne \
 
 Set `node.command` and `node.args` to run `start` with a mounted genesis file
 for a real network. The chart does not install Postgres, Valkey, or an ingress;
-the defaults use a `10Gi` node volume and a `5Gi` inbox volume. Values and the
+the defaults use a `10Gi` node volume, a `5Gi` inbox volume, and CPU/memory
+requests and limits for both containers (node 500m/1Gi up to 2 CPU/4Gi;
+connector 50m/64Mi up to 500m/256Mi). Raise node CPU first if shielded
+transfers are common. Values and the
 connector config are documented in `deploy/helm/arne/README.md`.
 
 ## Infrastructure plan (OpenTofu)

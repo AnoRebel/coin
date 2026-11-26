@@ -20,7 +20,15 @@ node:
     enabled: true
     size: 10Gi
     storageClass: ""
-  resources: {}
+  # Sized for a devnet or a small consortium validator. Shielded transfers
+  # verify per-output range proofs, so raise CPU before memory under load.
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 4Gi
 
 connector:
   enabled: false
@@ -63,4 +71,11 @@ connector:
     type: ClusterIP
     port: 9464
     annotations: {}
-  resources: {}
+  # One file at a time; most of its time is waiting on the node.
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi

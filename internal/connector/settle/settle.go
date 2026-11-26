@@ -74,6 +74,10 @@ type Pipeline struct {
 	// MaxFee and TTL override the wallet defaults when non-zero.
 	MaxFee uint64
 	TTL    time.Duration
+	// Save, when set, stores the limit book after every reservation change.
+	// A reservation that cannot be saved is released and the payment refused,
+	// so a restart never forgets exposure for a payment that went out.
+	Save func(*limits.Book) error
 }
 
 // Settle parses one pacs.008 document and pays its creditor on the ledger.
@@ -111,6 +115,11 @@ func (p *Pipeline) Settle(ctx context.Context, raw []byte) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if p.Save != nil {
+		if err := p.Save(p.Limits); err != nil {
+			return Result{}, p.release(reservation.ID, fmt.Errorf("settle: save limits: %w", err))
+		}
+	}
 	wallet := *p.Wallet
 	if p.MaxFee > 0 {
 		wallet.MaxFee = p.MaxFee
@@ -126,15 +135,15 @@ func (p *Pipeline) Settle(ctx context.Context, raw []byte) (Result, error) {
 	}
 	account, err := p.Node.Account(ctx, wallet.Address)
 	if err != nil {
-		return Result{}, release(p.Limits, reservation.ID, err)
+		return Result{}, p.release(reservation.ID, err)
 	}
 	tx, err := wallet.BuildNonce(arne.TxTransfer, payload, account.Nonce, now())
 	if err != nil {
-		return Result{}, release(p.Limits, reservation.ID, err)
+		return Result{}, p.release(reservation.ID, err)
 	}
 	hash, err := p.Node.SubmitTx(ctx, tx)
 	if err != nil {
-		return Result{}, release(p.Limits, reservation.ID, err)
+		return Result{}, p.release(reservation.ID, err)
 	}
 	return Result{
 		Hash: hash, EndToEndID: transfer.EndToEndID, Asset: mapping.Canonical,
@@ -195,10 +204,14 @@ func (c *Config) Pipeline(wallet *arne.Wallet, node Node) (*Pipeline, error) {
 	}, nil
 }
 
-// release frees the reservation and keeps the original error visible.
-func release(book *limits.Book, id string, cause error) error {
-	if _, err := book.Release(id); err != nil {
+// release frees the reservation and keeps the original error visible. A failed
+// save after a release only over-counts exposure until the next save.
+func (p *Pipeline) release(id string, cause error) error {
+	if _, err := p.Limits.Release(id); err != nil {
 		return fmt.Errorf("%w (releasing reservation: %v)", cause, err)
+	}
+	if p.Save != nil {
+		_ = p.Save(p.Limits)
 	}
 	return cause
 }
