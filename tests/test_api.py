@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import base64
+import threading
 import time
 
 import pytest
+from arne import api as api_module
 from arne import cbor, ledger, types
 from arne.api import ApiConfig, create_app
 from arne.keys import keypair_from_mnemonic
@@ -434,6 +436,27 @@ def test_event_stream_delivers_live_blocks(client: TestClient, setup) -> None:
             if line == "" and "id: 2" in lines:
                 break
     assert "id: 2" in "\n".join(lines)
+
+
+def test_quiet_transaction_stream_heartbeats(client: TestClient, setup, monkeypatch) -> None:
+    node, _ = setup
+    monkeypatch.setattr(api_module, "HEARTBEAT_EVERY", 0.0)
+    timer = threading.Timer(0.5, lambda: node.produce_block(int(time.time()) + 1))
+    timer.start()
+    try:
+        with client.stream("GET", "/v1/events?stream=transactions") as response:
+            lines: list[str] = []
+            for line in response.iter_lines():
+                if line:
+                    lines.append(line)
+                elif lines:
+                    break
+    finally:
+        timer.cancel()
+    assert lines[0] == "event: heartbeat"
+    assert lines[1].startswith('data: {"height": ')
+    # No id: a heartbeat must never move the client's cursor.
+    assert not any(line.startswith("id:") for line in lines)
 
 
 def test_idempotent_writes(setup) -> None:

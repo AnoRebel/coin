@@ -1912,7 +1912,7 @@
           "Events"
         ],
         "summary": "Server-sent events for finalized blocks, transactions, and channel messages",
-        "description": "Streams `text/event-stream`. `stream=blocks` (default) emits one `block` event per finalized block; `stream=transactions` emits a `transaction` event with the receipt for each transaction in a block; `stream=messages` emits channel messages and requires `channel`. Block event ids are the block height, transaction ids are `<height>-<index>`, and message ids are sequence numbers. Resume with `Last-Event-ID` (exclusive) or `from` (inclusive). A cursor older than the retained window gets a `cursor_expired` event carrying the earliest usable cursor.",
+        "description": "Streams `text/event-stream`. `stream=blocks` (default) emits one `block` event per finalized block; `stream=transactions` emits a `transaction` event with the receipt for each transaction in a block; `stream=messages` emits channel messages and requires `channel`. Block event ids are the block height, transaction ids are `<height>-<index>`, and message ids are sequence numbers. Resume with `Last-Event-ID` (exclusive) or `from` (inclusive). A cursor older than the retained window gets a `cursor_expired` event carrying the earliest usable cursor. A quiet `transactions` stream also sends an id-less `heartbeat` event with `{\"height\":N}` as blocks finalize, at most every 10 seconds.",
         "parameters": [
           {
             "name": "stream",

@@ -102,3 +102,24 @@ test("a malformed payload is ignored instead of throwing", async () => {
   assert.deepEqual(events, []);
   control.close();
 });
+
+test("heartbeats keep a quiet stream live and never reach the page", async () => {
+  const states = [];
+  const events = [];
+  const control = follow(
+    "/v1/events?stream=transactions",
+    { onState: (state) => states.push(state), onEvent: (name) => events.push(name) },
+    { EventSource: FakeEventSource, staleAfter: 40, interval: 5 },
+  );
+  FakeEventSource.last.fire("onopen");
+  for (let i = 0; i < 6; i++) {
+    await wait(15);
+    FakeEventSource.last.emit("heartbeat", JSON.stringify({ height: i }));
+  }
+  assert.deepEqual(states, ["live"]);
+  assert.deepEqual(events, []);
+  // Once heartbeats stop, the stream goes stale as before.
+  await wait(80);
+  assert.deepEqual(states, ["live", "stale"]);
+  control.close();
+});

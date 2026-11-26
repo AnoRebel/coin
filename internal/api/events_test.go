@@ -332,3 +332,45 @@ func TestMessageStreamRequiresChannelRead(t *testing.T) {
 		t.Fatalf("member stream = %s", body)
 	}
 }
+
+// TestQuietTransactionStreamHeartbeats checks a client following transactions
+// hears that the chain still moves, without the heartbeat touching its cursor.
+func TestQuietTransactionStreamHeartbeats(t *testing.T) {
+	previous := heartbeatEvery
+	heartbeatEvery = 0
+	defer func() { heartbeatEvery = previous }()
+
+	n, _ := newTestNode(t, 0)
+	server := httptest.NewServer(New(n, Config{}))
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/events?stream=transactions", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+
+	time.Sleep(200 * time.Millisecond)
+	if _, err := n.ProduceBlock(uint64(time.Now().Unix())); err != nil {
+		t.Fatal(err)
+	}
+	scanner := bufio.NewScanner(response.Body)
+	var lines []string
+	for scanner.Scan() {
+		line := scanner.Text()
+		if line == "" && len(lines) > 0 {
+			break
+		}
+		if line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 2 || lines[0] != "event: heartbeat" || !strings.HasPrefix(lines[1], `data: {"height":`) {
+		t.Fatalf("heartbeat = %q", lines)
+	}
+}

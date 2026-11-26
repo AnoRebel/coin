@@ -522,6 +522,11 @@ data: {"type":"transaction","height":7,"time":…,"hash":"…","index":0,
   retention policy are also reported this way.
 - The stream starts live after any replay. Slow subscribers drop events instead
   of blocking consensus; reconcile from the chain after a long disconnect.
+- A quiet `transactions` stream also sends `event: heartbeat` with
+  `{"height":N}` when blocks finalize, at most every 10 seconds. It has no `id`,
+  so it never moves your cursor. Treat it as proof the chain is moving: if
+  neither events nor heartbeats arrive for 30 seconds, the node is halted or
+  unreachable.
 
 ```sh
 curl -N "http://127.0.0.1:8080/v1/events?from=120"

@@ -117,6 +117,7 @@ func (s *Server) events(c *echo.Context) error {
 
 	ch, cancel := s.node.Subscribe()
 	defer cancel()
+	lastWrite := time.Now()
 	for {
 		select {
 		case <-c.Request().Context().Done():
@@ -126,13 +127,27 @@ func (s *Server) events(c *echo.Context) error {
 				return nil
 			}
 			if event.Stream() != stream {
+				// The transaction stream is quiet while nobody transacts, so a
+				// client could not tell a healthy chain from a halted one. A
+				// finalized block proves the chain is moving; pass that on as
+				// a heartbeat without an id, so it never moves the cursor.
+				if stream == "transactions" && event.Stream() == "blocks" && time.Since(lastWrite) >= heartbeatEvery {
+					fmt.Fprintf(w, "event: heartbeat\ndata: {\"height\":%d}\n\n", event.Height)
+					flusher.Flush()
+					lastWrite = time.Now()
+				}
 				continue
 			}
 			writeEvent(w, eventID(stream, event), eventName(stream), event)
 			flusher.Flush()
+			lastWrite = time.Now()
 		}
 	}
 }
+
+// heartbeatEvery spaces heartbeats well inside the 30 s a client waits before
+// calling a stream stale.
+var heartbeatEvery = 10 * time.Second
 
 // replayEvents sends retained events after the cursor. If the cursor is older
 // than what is retained, the client is told the earliest cursor it can use.

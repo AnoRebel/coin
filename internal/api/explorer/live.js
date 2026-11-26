@@ -9,10 +9,13 @@
 //   reconnecting  the connection dropped; the browser is retrying
 //   stale         nothing arrived for longer than staleAfter, connected or not
 //
+// The transaction stream also carries a heartbeat when blocks finalize, so a
+// quiet but healthy chain stays live.
+//
 // A halted chain and a broken proxy both look stale, which is the honest
 // reading: the page is no longer current.
 const DEFAULT_STALE_MS = 30000;
-const NAMES = ["block", "transaction", "message", "cursor_expired"];
+const NAMES = ["block", "transaction", "message", "cursor_expired", "heartbeat"];
 
 export function follow(path, handlers = {}, options = {}) {
   const Source = options.EventSource ?? globalThis.EventSource;
@@ -42,6 +45,9 @@ export function follow(path, handlers = {}, options = {}) {
     source.addEventListener(name, (event) => {
       last = now();
       set("live");
+      // A heartbeat only proves the chain still moves; it carries no data
+      // a page acts on.
+      if (name === "heartbeat") return;
       let data;
       try {
         data = JSON.parse(event.data);

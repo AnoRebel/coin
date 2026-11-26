@@ -32,6 +32,9 @@ from .node import Node
 MAX_BODY = 2 << 20
 API_VERSION = "v1"
 IDEMPOTENCY_TTL = 24 * 3600
+# Heartbeats on the transaction stream, well inside the 30 s a client waits
+# before calling a stream stale.
+HEARTBEAT_EVERY = 10.0
 IDEMPOTENCY_LIMIT = 10_000
 _IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _PROPOSAL_ID = re.compile(r"[0-9a-f]{32}")
@@ -776,6 +779,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
                         )
 
             queue = node.subscribe()
+            last_write = time.monotonic()
             try:
                 while True:
                     if await request.is_disconnected():
@@ -785,7 +789,17 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
                     except Empty:
                         continue
                     if event.stream != name:
+                        # A quiet transaction stream still reports that the
+                        # chain moves, without an id so the cursor stays put.
+                        if (
+                            name == "transactions"
+                            and event.stream == "blocks"
+                            and time.monotonic() - last_write >= HEARTBEAT_EVERY
+                        ):
+                            last_write = time.monotonic()
+                            yield f"event: heartbeat\ndata: {json.dumps({'height': event.height})}\n\n"
                         continue
+                    last_write = time.monotonic()
                     yield (
                         f"id: {event_id(event.height, event.index)}\n"
                         f"event: {'transaction' if name == 'transactions' else 'block'}\n"
