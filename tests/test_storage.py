@@ -143,3 +143,19 @@ def test_rollback_to_schema_1_folds_the_log(tmp_path) -> None:
     assert not (tmp_path / "data" / "state.log").exists()
     assert store.load_state() == ({"a": b"2", "b": b"3"}, 1)
     store.close()
+
+
+def test_block_keeps_raw_transactions_in_the_go_record_shape(tmp_path) -> None:
+    store = _store(tmp_path)
+    block = _block(1)
+    block.tx_hashes = ["aa"]
+    block.txs = [b"\x01\x02\xff"]
+    store.save_state(0, {})
+    store.save_commit(block, {})
+    record = json.loads((tmp_path / "data" / "blocks" / f"{1:020d}.json").read_text())
+    # Go encodes []byte as standard base64.
+    assert record["txs"] == ["AQL/"]
+    assert set(record) == {"height", "time", "proposer", "prev_root", "state_root",
+                           "tx_root", "tx_hashes", "txs", "receipts"}
+    assert store.block(1).txs == [b"\x01\x02\xff"]
+    store.close()

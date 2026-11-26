@@ -416,8 +416,10 @@ same shell and crystal-neuo appearance controls:
 - receive: the address and an `arce:` payment URI scoped to the node's network
 - send: asset, recipient, amount, and an optional public memo, reviewed before
   signing, then signed and submitted as one canonical-CBOR envelope
-- history: transfers in the newest blocks, read from the same receipts the
-  explorer shows
+- history: everything the account signed or received, in plain words
+  ("Received 5 ARCE", "Moved 1 ARCE into the private pool", "Failed: …"),
+  newest first with older pages on demand, from
+  `/v1/accounts/{address}/transactions`
 - staking: bonded stake, delegation, pending unbonds, and bond/unbond forms
 
 Keys never leave the browser. The page generates the key with WebCrypto,

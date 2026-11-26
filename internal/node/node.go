@@ -78,6 +78,9 @@ type Node struct {
 	mempool  map[string]protocol.Tx
 	receipts map[string]ledger.Receipt
 	blocks   map[uint64]ledger.Block
+	// accounts lists, per address, the retained transactions that involve
+	// it, oldest first. Like receipts it is rebuilt from blocks on start.
+	accounts map[string][]TxRef
 	subs     map[chan Event]struct{}
 	webhooks *webhook.Dispatcher
 	halted   string
@@ -108,6 +111,7 @@ func New(cfg Config, genesis ledger.Genesis, store storage.Store) (*Node, error)
 		mempool:  map[string]protocol.Tx{},
 		receipts: map[string]ledger.Receipt{},
 		blocks:   map[uint64]ledger.Block{},
+		accounts: map[string][]TxRef{},
 		subs:     map[chan Event]struct{}{},
 	}
 	snap, height, ok, err := store.LoadState()
@@ -192,6 +196,7 @@ func (n *Node) loadBlocks() error {
 				n.receipts[hash] = b.Receipts[i]
 			}
 		}
+		n.indexBlock(b)
 	}
 	return nil
 }
@@ -538,11 +543,13 @@ func (n *Node) CommitBlock() error {
 	}
 	n.state.ClearChanges()
 	n.prune()
+	n.blocks[b.Height] = *b
 	for i, h := range b.TxHashes {
 		if i < len(b.Receipts) {
 			n.receipts[h] = b.Receipts[i]
 		}
 	}
+	n.indexBlock(*b)
 	n.pending = nil
 	n.submitBlock(*b)
 	n.broadcast(Event{
@@ -613,6 +620,7 @@ func (n *Node) ProduceBlock(now uint64) (ledger.Block, error) {
 			n.receipts[h] = receipts[i]
 		}
 	}
+	n.indexBlock(block)
 	n.submitBlock(block)
 	n.broadcast(Event{
 		Type: "block", Height: block.Height, Time: block.Time,
@@ -711,6 +719,7 @@ func (n *Node) prune() {
 		}
 		delete(n.blocks, h)
 	}
+	n.unindexBefore(before)
 }
 
 // Block returns a block by height.

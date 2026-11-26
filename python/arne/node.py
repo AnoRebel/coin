@@ -7,6 +7,7 @@ transactions (verified by tests/test_vectors.py).
 
 from __future__ import annotations
 
+import bisect
 import fcntl
 import hashlib
 import json
@@ -21,6 +22,7 @@ from typing import Any, Protocol
 
 from . import cbor, ledger, types
 from . import webhook as webhook_codec
+from .address import decode_address
 from .keys import KeyPair
 
 PROTOCOL_VERSION = "arne/1"
@@ -232,34 +234,14 @@ class FileStore:
             os.close(dir_fd)
 
     def save_block(self, block: ledger.Block) -> None:
-        record = {
-            "height": block.height, "time": block.time, "proposer": block.proposer,
-            "prev_root": block.prev_root, "state_root": block.state_root,
-            "tx_root": block.tx_root, "tx_hashes": block.tx_hashes,
-            "receipts": [r.to_dict() for r in block.receipts],
-        }
-        payload = json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
+        payload = json.dumps(block.to_record(), sort_keys=True, separators=(",", ":")).encode()
         self._write(self.root / "blocks" / f"{block.height:020d}.json", payload)
 
     def block(self, height: int) -> ledger.Block | None:
         path = self.root / "blocks" / f"{height:020d}.json"
         if not path.exists():
             return None
-        record = json.loads(path.read_text())
-        return ledger.Block(
-            height=record["height"], time=record["time"], proposer=record["proposer"],
-            prev_root=record["prev_root"], state_root=record["state_root"],
-            tx_root=record["tx_root"], tx_hashes=record["tx_hashes"],
-            receipts=[
-                ledger.Receipt(
-                    hash=r["hash"], height=r["height"], success=r["success"],
-                    fee=r.get("fee", 0), fee_asset=r.get("fee_asset", ""),
-                    code=r.get("code", ""), error=r.get("error", ""),
-                    events=r.get("events", []),
-                )
-                for r in record["receipts"]
-            ],
-        )
+        return ledger.Block.from_record(json.loads(path.read_text()))
 
     def last_block(self) -> ledger.Block | None:
         files = sorted((self.root / "blocks").glob("*.json"))
@@ -361,6 +343,9 @@ class Node:
         self.mempool: dict[str, types.Tx] = {}
         self.receipts: dict[str, ledger.Receipt] = {}
         self.blocks: dict[int, ledger.Block] = {}
+        # Per address, the (height, index) of every retained transaction that
+        # involves it, oldest first. Rebuilt from blocks on start.
+        self.accounts: dict[str, list[tuple[int, int]]] = {}
         self._subscribers: list[Queue[Event]] = []
         self.halted = ""
         self._pending: ledger.Block | None = None
@@ -395,6 +380,7 @@ class Node:
             for index, tx_hash in enumerate(block.tx_hashes):
                 if index < len(block.receipts):
                     self.receipts[tx_hash] = block.receipts[index]
+            self._index_block(block)
 
     # --- queries ---
 
@@ -424,6 +410,50 @@ class Node:
     def receipt(self, tx_hash: str) -> ledger.Receipt | None:
         with self._lock:
             return self.receipts.get(tx_hash)
+
+    def _index_block(self, block: ledger.Block) -> None:
+        """Add a block to the per-account history. An account is involved when
+        it signed the transaction (failed ones emit no events but pay a fee) or
+        when an event attribute names it."""
+        for index, _ in enumerate(block.tx_hashes):
+            involved = [_signer_of(block, index)]
+            if index < len(block.receipts):
+                for event in block.receipts[index].events or []:
+                    attrs = event.get("attrs") or {}
+                    involved.extend(attrs[key] for key in sorted(attrs))
+            seen: set[str] = set()
+            for addr in involved:
+                if not addr or addr in seen or not _is_address(addr):
+                    continue
+                seen.add(addr)
+                self.accounts.setdefault(addr, []).append((block.height, index))
+
+    def account_txs(
+        self, address: str, limit: int = 50, cursor: tuple[int, int] | None = None
+    ) -> tuple[list[dict], tuple[int, int] | None]:
+        """An account's transactions newest first, as receipt dicts with index,
+        time, and signer. cursor is the (height, index) of the last entry
+        already returned; the second value is the next cursor, or None."""
+        with self._lock:
+            refs = self.accounts.get(address, [])
+            end = len(refs) if cursor is None else bisect.bisect_left(refs, cursor)
+            out: list[dict] = []
+            i = end - 1
+            while i >= 0 and len(out) < limit:
+                height, index = refs[i]
+                i -= 1
+                block = self.blocks.get(height)
+                if block is None or index >= len(block.receipts):
+                    continue
+                entry = block.receipts[index].to_dict()
+                entry.update(index=index, time=block.time)
+                signer = _signer_of(block, index)
+                if signer:
+                    entry["signer"] = signer
+                out.append(entry)
+            if i < 0 or not out:
+                return out, None
+            return out, refs[i + 1]
 
     def proof(self, key: str):
         with self._lock:
@@ -564,6 +594,7 @@ class Node:
             for index, tx_hash in enumerate(block.tx_hashes):
                 if index < len(block.receipts):
                     self.receipts[tx_hash] = block.receipts[index]
+            self._index_block(block)
             self._pending = None
 
     def produce_block(self, now: int | None = None) -> ledger.Block:
@@ -598,6 +629,7 @@ class Node:
             for index, tx_hash in enumerate(block.tx_hashes):
                 if index < len(receipts):
                     self.receipts[tx_hash] = receipts[index]
+            self._index_block(block)
             self._broadcast(Event(
                 type="block", height=block.height, time=block.time,
                 hash=block.hash(), tx_hashes=list(block.tx_hashes),
@@ -726,3 +758,22 @@ def devnet_genesis(network: str, now: int, funder: KeyPair, faucet: KeyPair) -> 
         ],
         pools={ledger.POOL_FEE_SWAP: {native: 1_000_000 * arce}},
     )
+
+
+def _signer_of(block: ledger.Block, index: int) -> str:
+    if index >= len(block.txs):
+        return ""
+    try:
+        return types.Tx.from_cbor(cbor.decode_map(block.txs[index])).signer
+    except (ValueError, TypeError, KeyError):
+        return ""
+
+
+def _is_address(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        decode_address(value)
+    except ValueError:
+        return False
+    return True

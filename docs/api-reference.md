@@ -241,12 +241,35 @@ optional `compliance` array. Missing or invalid signatures fail with
 | --- | --- | --- | --- |
 | GET | `/v1/accounts/{address}` | — | Balances, nonce, auth |
 | GET | `/v1/accounts/{address}/proof` | `asset` | State proof for a balance, or the nonce if `asset` is omitted |
+| GET | `/v1/accounts/{address}/transactions` | `limit` (1–200, default 50), `cursor` | The account's transactions, newest first |
 | GET | `/v1/proofs/{key}` | — | Proof for any namespaced state key (the key may contain `/`) |
 
 ```json
 {
   "address": "arce-devnet1…", "exists": true, "nonce": 3,
   "auth": "ed25519-v1", "balances": {"arce:devnet": 123456789}
+}
+```
+
+`/transactions` lists every retained transaction the account signed, failed
+ones included because they still pay a fee, and every transaction whose events
+name it, such as an incoming transfer or a subscription charge. Each item is a
+receipt plus the block `time`, its `index` in the block, and the `signer`.
+Pass `next_cursor` back as `cursor` for older entries; it is absent on the last
+page. A node started with `--keep-blocks` only answers for the blocks it keeps.
+
+```json
+{
+  "items": [
+    {
+      "hash": "1240de86…", "height": 42, "index": 0, "time": 1795724236,
+      "signer": "arce-devnet1qx8e…", "success": true,
+      "fee": 1000, "fee_asset": "arce:devnet",
+      "events": [{"type": "transfer", "attrs": {"from": "arce-devnet1qx8e…",
+        "to": "arce-devnet1qygq…", "asset": "arce:devnet", "amount": "10000000000"}}]
+    }
+  ],
+  "next_cursor": "41-0"
 }
 ```
 
@@ -527,6 +550,9 @@ data: {"type":"transaction","height":7,"time":…,"hash":"…","index":0,
   so it never moves your cursor. Treat it as proof the chain is moving: if
   neither events nor heartbeats arrive for 30 seconds, the node is halted or
   unreachable.
+- Every stream opens with `retry: 3000`, sent as soon as the headers are, so
+  a browser reports the connection open at once instead of after the first
+  event, and reconnects three seconds after a drop.
 
 ```sh
 curl -N "http://127.0.0.1:8080/v1/events?from=120"

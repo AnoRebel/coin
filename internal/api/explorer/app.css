@@ -680,3 +680,35 @@ textarea.mono { font-family: var(--font-family-mono); }
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Wallet history: one line per transaction, words first, money on the right. */
+.activity {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.activity-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-3) 0;
+  border-bottom: var(--border-width-hairline) solid var(--border-subtle);
+}
+.activity-item:last-child { border-bottom: 0; }
+.activity-main { display: grid; gap: var(--space-1); min-inline-size: 0; }
+.activity-title { color: var(--content-primary); font-weight: var(--weight-medium); }
+.activity-meta {
+  color: var(--content-secondary);
+  font-size: var(--type-caption);
+  overflow-wrap: anywhere;
+}
+.activity-change { white-space: nowrap; color: var(--content-secondary); }
+.activity-item.in .activity-change { color: var(--state-success-content); }
+.activity-item.failed .activity-title { color: var(--state-danger-content); }
+.activity-link { font-size: var(--type-caption); white-space: nowrap; }
+@media (max-width: 34rem) {
+  .activity-item { grid-template-columns: minmax(0, 1fr) auto; }
+  .activity-link { grid-column: 1 / -1; }
+}

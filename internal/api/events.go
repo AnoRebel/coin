@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -110,7 +111,7 @@ func (s *Server) events(c *echo.Context) error {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
+	openStream(w, flusher)
 
 	if replay {
 		s.replayEvents(w, flusher, stream, cursor, transactionCursor)
@@ -151,6 +152,15 @@ func (s *Server) events(c *echo.Context) error {
 // every event and make a healthy stream look stale.
 func sseHeaders(h http.Header) {
 	h.Set("X-Accel-Buffering", "no")
+}
+
+// openStream sends the first bytes of an event stream. Browsers report an
+// EventSource as open only once body bytes arrive, so headers alone would leave
+// a page saying "connecting" until the first event. The retry field also sets
+// how soon the browser reconnects after a drop.
+func openStream(w io.Writer, flusher http.Flusher) {
+	fmt.Fprint(w, "retry: 3000\n\n")
+	flusher.Flush()
 }
 
 // heartbeatEvery spaces heartbeats well inside the 30 s a client waits before
@@ -270,7 +280,7 @@ func (s *Server) messageEvents(c *echo.Context) error {
 	// loop still leaves a hint.
 	hints, cancel := s.cfg.Messages.Subscribe(channelName)
 	defer cancel()
-	flusher.Flush()
+	openStream(w, flusher)
 	if err := s.replayMessages(w, flusher, channelName, &last); err != nil {
 		return err
 	}

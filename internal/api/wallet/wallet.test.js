@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import {
-  buildTransfer, deriveKey, formatUnits, newMnemonic, parseUnits,
+  buildTransfer, deriveKey, describeTx, formatUnits, formatWhen, historyFor, newMnemonic, parseUnits, shortAddress,
   submitTx, toHex, validateAddress, validateMnemonic, waitForTx, walletFromMnemonic,
 } from "./wallet.js";
 
@@ -136,4 +136,65 @@ test("no key material leaves the client", async () => {
     assert.equal(haystack.includes(secret), false, "request carries no key material");
   }
   assert.equal(built.bytes[0], 0xad, "body is raw CBOR: a 13-entry envelope map");
+});
+
+const ME = "arce-devnet1qygqgunl203y7tqeh9lc98ms0358y943fs8qn3v9";
+const THEM = "arce-devnet1qx8ehqz4azl2h9fh635ejpg09r4gmsqwysyjk7ac";
+const fmt = (asset, value) => formatUnits(value, 8) + " ARCE";
+const entry = (events, extra = {}) => ({ success: true, signer: THEM, events, ...extra });
+
+test("describeTx words a transfer from either side", () => {
+  const transfer = { type: "transfer", attrs: { from: THEM, to: ME, asset: "arce:devnet", amount: "500000000" } };
+  const received = describeTx(entry([transfer]), ME, fmt);
+  assert.equal(received.title, "Received 5 ARCE");
+  assert.equal(received.detail, "from " + shortAddress(THEM));
+  assert.equal(received.change, "+5 ARCE");
+  assert.equal(received.paidFee, false, "the sender pays the fee, not the recipient");
+  const sent = describeTx(entry([transfer], { signer: THEM }), THEM, fmt);
+  assert.equal(sent.title, "Sent 5 ARCE");
+  assert.equal(sent.change, "−5 ARCE");
+  assert.equal(sent.paidFee, true);
+});
+
+test("describeTx covers the private pool, staking, and failures", () => {
+  const shield = { type: "shield", attrs: { from: ME, asset: "arce:devnet", amount: "100000000", outputs: "1" } };
+  assert.equal(describeTx(entry([shield], { signer: ME }), ME, fmt).title, "Moved 1 ARCE into the private pool");
+  const unshield = { type: "unshield", attrs: { to: ME, asset: "arce:devnet", amount: "200000000" } };
+  assert.equal(describeTx(entry([unshield], { signer: ME }), ME, fmt).change, "+2 ARCE");
+  assert.equal(describeTx(entry([{ type: "shielded_transfer", attrs: { asset: "arce:devnet" } }], { signer: ME }), ME, fmt).title,
+    "Sent a private payment");
+  const bond = { type: "bond", attrs: { asset: "arce:devnet", amount: "1000000000" } };
+  assert.equal(describeTx(entry([bond], { signer: ME }), ME, fmt).title, "Staked 10 ARCE");
+  const failed = describeTx({ success: false, signer: ME, error: "insufficient funds", events: [] }, ME, fmt);
+  assert.equal(failed.title, "Failed");
+  assert.equal(failed.detail, "insufficient funds");
+  assert.equal(failed.paidFee, true, "a failed transaction still pays its fee");
+});
+
+test("formatWhen reads like a person would say it", () => {
+  const now = 1_800_000_000;
+  assert.equal(formatWhen(now - 10, now), "just now");
+  assert.equal(formatWhen(now - 300, now), "5 min ago");
+  assert.equal(formatWhen(now - 7200, now), "2 h ago");
+  assert.equal(formatWhen(now - 86400, now), "1 day ago");
+  assert.equal(formatWhen(now + 3 * 86400, now), "in 3 days");
+});
+
+test("historyFor pages with the node cursor", async () => {
+  const seen = [];
+  const previous = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    seen.push(String(url));
+    const body = seen.length === 1 ? { items: [{ hash: "a" }], next_cursor: "4-0" } : { items: [{ hash: "b" }] };
+    return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+  };
+  try {
+    const first = await historyFor("", ME, { limit: 1 });
+    assert.equal(first.cursor, "4-0");
+    const second = await historyFor("", ME, { limit: 1, cursor: first.cursor });
+    assert.deepEqual(second, { items: [{ hash: "b" }], cursor: "" });
+    assert.equal(seen[1], "/v1/accounts/" + ME + "/transactions?limit=1&cursor=4-0");
+  } finally {
+    globalThis.fetch = previous;
+  }
 });

@@ -166,12 +166,9 @@
 
 <section class="panel" id="history-card" hidden>
 <div class="panel-head"><h2>History</h2><button id="history-refresh" class="btn ghost" type="button">Refresh</button></div>
-<div class="table-wrap" tabindex="0">
-<table class="data" id="history-table">
-<thead><tr><th scope="col">Height</th><th scope="col">Direction</th><th scope="col">Counterparty</th><th scope="col" class="right">Amount</th><th scope="col" class="right">Fee</th><th scope="col">Transaction</th></tr></thead>
-<tbody id="history"></tbody>
-</table>
-</div>
+<ol id="history" class="activity" aria-live="polite"></ol>
+<p id="history-empty" class="empty" hidden><strong>Nothing here yet</strong><span>Payments you send or receive, and anything else this key signs, will show up here.</span></p>
+<div class="btn-row"><button id="history-more" class="btn ghost" type="button" hidden>Show older</button></div>
 <p id="history-note" class="muted"></p>
 </section>
 
@@ -271,7 +268,7 @@ import { follow } from "/explorer/live.js";
 
 const DB = "arne-wallet";
 const STORE = "keys";
-const state = { status: null, wallet: null, mnemonic: "", assets: [], account: null, words: [], pending: null };
+const state = { status: null, wallet: null, mnemonic: "", assets: [], account: null, words: [], pending: null, historyCursor: "" };
 const live = { state: "connecting" };
 
 const $ = (id) => document.getElementById(id);
@@ -304,7 +301,7 @@ function paintStatus() {
 // kind of event the wallet needs to repaint for.
 function touches(address, receipt) {
   return (receipt.events || []).some((event) =>
-    event.attrs && (event.attrs.to === address || event.attrs.from === address));
+    event.attrs && Object.values(event.attrs).includes(address));
 }
 
 // --- local key storage ----------------------------------------------------
@@ -412,32 +409,50 @@ async function loadStake() {
   }
 }
 
-async function loadHistory() {
+// loadHistory shows the newest page; more=true appends the next older page.
+async function loadHistory(more = false) {
   const note = $("history-note");
-  note.textContent = "scanning the newest blocks…";
-  const history = await arne.historyFor("", state.wallet.address, 25);
-  const body = $("history");
-  body.replaceChildren();
-  for (const row of history.rows) {
-    const line = el("tr");
-    line.append(
-      el("td", row.height),
-      el("td", row.direction),
-      el("td", row.counterparty, { class: "mono" }),
-      el("td", formatAmount(row.asset, row.amount) + " " + assetInfo(row.asset).symbol, { class: "right num" }),
-      el("td", row.success ? formatAmount(row.fee_asset, row.fee) : "failed", { class: "right num" }),
-    );
-    const link = el("a", row.hash.slice(0, 12) + "…", { href: "/explorer#/tx/" + row.hash });
-    const cell = el("td");
-    cell.append(link);
-    line.append(cell);
-    body.append(line);
+  const list = $("history");
+  const button = $("history-more");
+  if (!more) state.historyCursor = "";
+  button.disabled = true;
+  note.textContent = more ? "loading older activity…" : "";
+  let page;
+  try {
+    page = await arne.historyFor("", state.wallet.address, { limit: 20, cursor: more ? state.historyCursor : "" });
+  } catch (error) {
+    note.textContent = "Could not load history: " + error.message;
+    button.disabled = false;
+    return;
   }
-  $("history-table").hidden = history.rows.length === 0;
-  const blocks = history.scanned === 1 ? "block" : `${history.scanned} blocks`;
-  note.textContent = history.rows.length
-    ? `From the last ${blocks}` + (history.truncated ? "; older transfers are not shown." : ".")
-    : `No transfers in the last ${blocks}.`;
+  const amount = (asset, value) => formatAmount(asset, value) + " " + assetInfo(asset).symbol;
+  const rows = page.items.map((entry) => historyRow(entry, arne.describeTx(entry, state.wallet.address, amount)));
+  if (more) list.append(...rows);
+  else list.replaceChildren(...rows);
+  state.historyCursor = page.cursor;
+  $("history-empty").hidden = list.children.length > 0;
+  button.hidden = !page.cursor;
+  button.disabled = false;
+  note.textContent = "";
+}
+
+function historyRow(entry, words) {
+  const item = el("li", null, { class: "activity-item" + (words.failed ? " failed" : words.direction ? " " + words.direction : "") });
+  const main = el("div", null, { class: "activity-main" });
+  main.append(el("span", words.title, { class: "activity-title" }));
+  const meta = [];
+  if (words.detail) meta.push(words.detail);
+  meta.push(arne.formatWhen(entry.time));
+  if (words.paidFee && entry.fee) meta.push("fee " + formatAmount(entry.fee_asset, entry.fee) + " " + assetInfo(entry.fee_asset).symbol);
+  main.append(el("span", meta.join(" · "), { class: "activity-meta" }));
+  const when = new Date(entry.time * 1000);
+  main.lastChild.title = "Block " + entry.height + ", " + when.toLocaleString();
+  item.append(main);
+  item.append(el("span", words.change, { class: "activity-change num" }));
+  const link = el("a", "Details", { href: "/explorer#/tx/" + entry.hash, class: "activity-link" });
+  link.setAttribute("aria-label", "Details of " + words.title);
+  item.append(link);
+  return item;
 }
 
 // --- wallet lifecycle -----------------------------------------------------
@@ -550,11 +565,17 @@ async function stakeTx(type) {
       feeAsset: arne.nativeAsset(state.status.network),
     });
     await arne.submitTx("", built.bytes);
-    statusNode.textContent = type + " accepted: " + built.hash;
+    statusNode.textContent = "waiting for the next block…";
+    statusNode.className = "muted";
+    // Stake events do not name the account, so the live feed would not
+    // repaint for them; wait for the receipt instead.
+    const receipt = await arne.waitForTx("", built.hash);
+    if (receipt && !receipt.success) throw new Error(receipt.error || "transaction failed");
+    statusNode.textContent = (type === "bond" ? "Staked. " : "Unstaking started. ") + built.hash.slice(0, 12) + "…";
     statusNode.className = "ok";
     $("stake-form").reset();
     await refresh();
-    await loadStake();
+    await Promise.all([loadStake(), loadHistory()]);
   } catch (error) {
     statusNode.textContent = error.message;
     statusNode.className = "bad";
@@ -739,6 +760,7 @@ async function sendShielded(type, payload, statusId, okText) {
   if (receipt && !receipt.success) throw new Error(receipt.error || "transaction failed");
   poolStatus(statusId, okText + " " + built.hash.slice(0, 12) + "…", "ok");
   await refresh();
+  loadHistory().catch(() => {});
   // A landed transaction must not be reported as a failure just because the
   // notes list did not reload; the Refresh button retries it.
   await refreshPool().catch((error) => poolStatus(statusId, okText + " Reload the notes with Refresh: " + error.message, "bad"));
@@ -881,7 +903,8 @@ $("faucet").addEventListener("click", async () => {
 $("send-form").addEventListener("submit", review);
 $("cancel").addEventListener("click", () => { state.pending = null; show("confirm", false); });
 $("sign-send").addEventListener("click", signAndSend);
-$("history-refresh").addEventListener("click", loadHistory);
+$("history-refresh").addEventListener("click", () => loadHistory());
+$("history-more").addEventListener("click", () => loadHistory(true));
 $("stake-form").addEventListener("submit", (event) => { event.preventDefault(); stakeTx("bond"); });
 $("unbond").addEventListener("click", () => stakeTx("unbond"));
 $("shield-form").addEventListener("submit", shieldSubmit);
@@ -905,7 +928,7 @@ function followLedger() {
       paintStatus();
       // A reconnect can land on a restarted node; repaint the account once.
       if (next === "live" && (was === "stale" || was === "reconnecting") && state.wallet) {
-        refresh().then(loadHistory).then(loadStake).catch(() => {});
+        refresh().then(() => loadHistory()).then(loadStake).catch(() => {});
       }
     },
     onEvent: (name, event) => {

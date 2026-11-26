@@ -468,40 +468,123 @@ export function faucet(api, address) {
   });
 }
 
-// historyFor scans the newest blocks and keeps receipts that move the address.
-// The node has no per-account index, so depth is a UI choice; the page says
-// how far back it looked.
-export async function historyFor(api, address, depth = 25) {
-  const page = await readJSON(api, "/v1/blocks?limit=" + depth);
-  const hashes = [];
-  for (const block of page.items ?? []) for (const hash of block.tx_hashes ?? []) hashes.push(hash);
-  const receipts = await Promise.all(
-    hashes.slice(0, 200).map((hash) =>
-      readJSON(api, "/v1/transactions/" + hash).catch(() => null),
-    ),
-  );
-  const rows = [];
-  for (const receipt of receipts) {
-    if (!receipt) continue;
-    for (const event of receipt.events ?? []) {
-      if (event.type !== "transfer") continue;
-      const from = event.attrs.from;
-      const to = event.attrs.to;
-      if (from !== address && to !== address) continue;
-      rows.push({
-        hash: receipt.hash,
-        height: receipt.height,
-        success: receipt.success,
-        fee: receipt.fee,
-        fee_asset: receipt.fee_asset,
-        direction: from === address ? "out" : "in",
-        counterparty: from === address ? to : from,
-        asset: event.attrs.asset,
-        amount: event.attrs.amount,
-      });
+// historyFor reads one page of the account's history from the node, newest
+// first. It covers every retained transaction the account signed, failed ones
+// included, and every one that names it. Pass the returned cursor for older
+// entries; it is empty on the last page.
+export async function historyFor(api, address, { limit = 25, cursor = "" } = {}) {
+  let path = "/v1/accounts/" + encodeURIComponent(address) + "/transactions?limit=" + limit;
+  if (cursor) path += "&cursor=" + encodeURIComponent(cursor);
+  const page = await readJSON(api, path);
+  return { items: page.items ?? [], cursor: page.next_cursor ?? "" };
+}
+
+// shortAddress keeps the network prefix and the last characters, which is
+// what people compare when they check an address by eye.
+export function shortAddress(address) {
+  if (!address || address.length <= 24) return address ?? "";
+  const separator = address.lastIndexOf("1");
+  return address.slice(0, separator + 5) + "…" + address.slice(-6);
+}
+
+// describeTx turns a history entry into words. amount(asset, value) formats a
+// base-unit amount with its symbol. The result has a title ("Received 5
+// ARCE"), an optional counterparty line, a signed amount for the money
+// column, and whether this account paid the fee.
+export function describeTx(entry, address, amount) {
+  const mine = entry.signer === address;
+  const out = { title: "", detail: "", change: "", direction: "", failed: !entry.success, paidFee: mine };
+  if (!entry.success) {
+    out.title = "Failed";
+    out.detail = entry.error || "The network refused this transaction.";
+    return out;
+  }
+  const events = entry.events ?? [];
+  const transfers = events.filter((e) => e.type === "transfer" && (e.attrs.from === address || e.attrs.to === address));
+  if (transfers.length > 1) {
+    const outgoing = transfers.filter((e) => e.attrs.from === address && e.attrs.to !== address);
+    if (outgoing.length === transfers.length) {
+      out.title = `Sent ${outgoing.length} payments`;
+      out.direction = "out";
+      return out;
     }
   }
-  return { rows, scanned: (page.items ?? []).length, truncated: hashes.length > 200 };
+  for (const event of events) {
+    const a = event.attrs ?? {};
+    const value = a.amount !== undefined && a.asset ? amount(a.asset, a.amount) : "";
+    switch (event.type) {
+      case "transfer":
+        if (a.to === address && a.from === address) return { ...out, title: `Moved ${value} to yourself` };
+        if (a.to === address) return { ...out, title: `Received ${value}`, detail: "from " + shortAddress(a.from), change: "+" + value, direction: "in" };
+        if (a.from === address) return { ...out, title: `Sent ${value}`, detail: "to " + shortAddress(a.to), change: "−" + value, direction: "out" };
+        break;
+      case "mint":
+        if (a.to === address) return { ...out, title: `Received ${value}, newly issued`, change: "+" + value, direction: "in" };
+        return { ...out, title: `Issued ${value}`, detail: "to " + shortAddress(a.to) };
+      case "burn":
+        return { ...out, title: `Burned ${value}`, change: "−" + value, direction: "out" };
+      case "shield":
+        return { ...out, title: `Moved ${value} into the private pool`, change: "−" + value, direction: "out" };
+      case "unshield":
+        if (a.to === address) return { ...out, title: `Took ${value} out of the private pool`, change: "+" + value, direction: "in" };
+        return { ...out, title: `Paid ${value} from the private pool`, detail: "to " + shortAddress(a.to) };
+      case "shielded_transfer":
+        return { ...out, title: "Sent a private payment", detail: "The amount is hidden on chain." };
+      case "bond":
+        return { ...out, title: `Staked ${value}`, change: "−" + value, direction: "out" };
+      case "unbond":
+        return { ...out, title: `Started unstaking ${value}`, detail: a.release ? "available " + formatWhen(Number(a.release)) : "" };
+      case "withdraw_unbonded":
+        return { ...out, title: `Unstaked ${value}`, change: "+" + value, direction: "in" };
+      case "delegate":
+        return { ...out, title: "Chose a validator", detail: shortAddress(a.delegate) };
+      case "refund":
+        if (a.to === address) return { ...out, title: `Refund of ${value}`, detail: "from " + shortAddress(a.from), change: "+" + value, direction: "in" };
+        return { ...out, title: `Refunded ${value}`, detail: "to " + shortAddress(a.to), change: "−" + value, direction: "out" };
+      case "intent_paid":
+        return { ...out, title: a.reference ? `Paid invoice ${a.reference}` : "Paid an invoice" };
+      case "subscription_charged":
+        if (a.payee === address) return { ...out, title: `Subscription payment of ${value}`, detail: "from " + shortAddress(a.payer), change: "+" + value, direction: "in" };
+        return { ...out, title: `Subscription charge of ${value}`, detail: "to " + shortAddress(a.payee), change: "−" + value, direction: "out" };
+      case "escrow_created":
+        return { ...out, title: `Put ${value} in escrow`, change: "−" + value, direction: "out" };
+      case "allowance_set":
+        return { ...out, title: `Let ${shortAddress(a.spender)} spend up to ${value}` };
+      case "asset_registered":
+        return { ...out, title: `Registered ${a.asset}` };
+      case "proposal_submitted":
+        return { ...out, title: "Submitted a governance proposal" };
+      case "proposal_vote":
+        return { ...out, title: `Voted ${a.option} on a proposal` };
+      default:
+        if (event.type?.startsWith("escrow_")) return { ...out, title: "Escrow " + event.type.slice(7).replace(/_/g, " ") };
+    }
+  }
+  out.title = events.length ? humanize(events[0].type) : "Transaction";
+  return out;
+}
+
+function humanize(type) {
+  const words = String(type).replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+// formatWhen describes a Unix time relative to now: "just now", "5 min ago",
+// "3 h ago", then a date. Future times read "in 2 days" or a date.
+export function formatWhen(seconds, now = Date.now() / 1000) {
+  const delta = Math.round(now - seconds);
+  const ahead = delta < 0;
+  const span = Math.abs(delta);
+  if (span < 45) return ahead ? "in a moment" : "just now";
+  const units = [[3600, 60, "min"], [86400, 3600, "h"], [7 * 86400, 86400, "day"]];
+  for (const [limit, size, name] of units) {
+    if (span < limit) {
+      const count = Math.round(span / size);
+      const label = name === "day" && count !== 1 ? "days" : name;
+      return ahead ? `in ${count} ${label}` : `${count} ${label} ago`;
+    }
+  }
+  return new Date(seconds * 1000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
 // --- mnemonics ------------------------------------------------------------

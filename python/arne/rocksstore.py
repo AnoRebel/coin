@@ -90,14 +90,6 @@ class RocksStore:
         raw = self.db.get(KEY_SCHEMA)
         return int(raw) if raw is not None else 0
 
-    def _block_record(self, block: ledger.Block) -> dict:
-        return {
-            "height": block.height, "time": block.time, "proposer": block.proposer,
-            "prev_root": block.prev_root, "state_root": block.state_root,
-            "tx_root": block.tx_root, "tx_hashes": block.tx_hashes,
-            "receipts": [r.to_dict() for r in block.receipts],
-        }
-
     @staticmethod
     def _put_changes(batch: WriteBatch, height: int, changes: dict[str, bytes | None]) -> None:
         for key, value in changes.items():
@@ -108,7 +100,7 @@ class RocksStore:
         batch.put(KEY_STATE_HEIGHT, json.dumps(height).encode())
 
     def _put_block(self, batch: WriteBatch, block: ledger.Block) -> None:
-        batch.put(block_key(block.height), _encode(self._block_record(block)))
+        batch.put(block_key(block.height), _encode(block.to_record()))
 
     def save_block(self, block: ledger.Block) -> None:
         batch = WriteBatch()
@@ -136,21 +128,7 @@ class RocksStore:
         raw = self.db.get(block_key(height))
         if raw is None:
             return None
-        record = _decode(raw)
-        return ledger.Block(
-            height=record["height"], time=record["time"], proposer=record["proposer"],
-            prev_root=record["prev_root"], state_root=record["state_root"],
-            tx_root=record["tx_root"], tx_hashes=record["tx_hashes"],
-            receipts=[
-                ledger.Receipt(
-                    hash=r["hash"], height=r["height"], success=r["success"],
-                    fee=r.get("fee", 0), fee_asset=r.get("fee_asset", ""),
-                    code=r.get("code", ""), error=r.get("error", ""),
-                    events=r.get("events", []),
-                )
-                for r in record["receipts"]
-            ],
-        )
+        return ledger.Block.from_record(_decode(raw))
 
     def last_block(self) -> ledger.Block | None:
         raw = self.db.get(KEY_LAST)

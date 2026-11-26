@@ -45,8 +45,8 @@ arned wallet address --mnemonic "..." --index 1
 ### The browser wallet
 
 Every node serves a self-custody wallet at `/wallet` with the same features as
-the CLI: create or restore a wallet, check balances, receive, send, review
-history, and bond or unbond. The recovery phrase is generated in the browser
+the CLI: create or restore a wallet, check balances, receive, send, read your
+history in plain words, and bond or unbond. The recovery phrase is generated in the browser
 and stays there, so it is the easiest way to try a devnet without copying a
 mnemonic around. See the operator guide for the trust model.
 
@@ -84,6 +84,22 @@ arned balance --mnemonic "..."            # all assets, JSON with --json
 
 Amounts are stored as integer base units (8 decimals for ARCE, per-asset
 otherwise). The CLI converts to human units. The API always returns base units.
+
+To see what an account has done, newest first:
+
+```sh
+arned history --address arce-devnet1...
+```
+
+```text
+2026-11-26 23:21  moved 1.00000000 ARCE into the private pool
+2026-11-26 23:20  received 100.00000000 ARCE from arce-devnet1qx8e...
+```
+
+History lists everything the account signed and everything sent to it. A
+transaction that failed still shows, because it still paid its fee. Pass the
+printed `--cursor` to see older entries. The browser wallet shows the same list
+under **History**.
 
 ## 4. Send a payment
 

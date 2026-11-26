@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -2097,6 +2098,36 @@ class Block:
             "tx_root": self.tx_root, "tx_hashes": list(self.tx_hashes),
         })
         return types.hash_hex(payload)
+
+    def to_record(self) -> dict[str, Any]:
+        """The stored form, field for field the Go node's JSON: raw
+        transactions are standard base64, as Go encodes []byte."""
+        return {
+            "height": self.height, "time": self.time, "proposer": self.proposer,
+            "prev_root": self.prev_root, "state_root": self.state_root,
+            "tx_root": self.tx_root, "tx_hashes": list(self.tx_hashes),
+            "txs": [base64.b64encode(raw).decode() for raw in self.txs],
+            "receipts": [r.to_dict() for r in self.receipts],
+        }
+
+    @classmethod
+    def from_record(cls, record: dict[str, Any]) -> Block:
+        return cls(
+            height=record["height"], time=record["time"], proposer=record["proposer"],
+            prev_root=record["prev_root"], state_root=record["state_root"],
+            tx_root=record["tx_root"], tx_hashes=list(record.get("tx_hashes") or []),
+            # Blocks written before raw transactions were stored have none.
+            txs=[base64.b64decode(raw) for raw in record.get("txs") or []],
+            receipts=[
+                Receipt(
+                    hash=r["hash"], height=r["height"], success=r["success"],
+                    fee=r.get("fee", 0), fee_asset=r.get("fee_asset", ""),
+                    code=r.get("code", ""), error=r.get("error", ""),
+                    events=r.get("events") or [],
+                )
+                for r in record.get("receipts") or []
+            ],
+        )
 
     def to_dict(self) -> dict[str, Any]:
         return {

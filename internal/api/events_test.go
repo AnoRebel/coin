@@ -363,16 +363,25 @@ func TestQuietTransactionStreamHeartbeats(t *testing.T) {
 		t.Fatal(err)
 	}
 	scanner := bufio.NewScanner(response.Body)
-	var lines []string
-	for scanner.Scan() {
-		line := scanner.Text()
-		if line == "" && len(lines) > 0 {
-			break
+	frame := func() []string {
+		var lines []string
+		for scanner.Scan() {
+			line := scanner.Text()
+			if line == "" && len(lines) > 0 {
+				break
+			}
+			if line != "" {
+				lines = append(lines, line)
+			}
 		}
-		if line != "" {
-			lines = append(lines, line)
-		}
+		return lines
 	}
+	// The stream opens with a retry frame so browsers report it open before
+	// the first event.
+	if opening := frame(); len(opening) != 1 || opening[0] != "retry: 3000" {
+		t.Fatalf("opening frame = %q", opening)
+	}
+	lines := frame()
 	if len(lines) != 2 || lines[0] != "event: heartbeat" || !strings.HasPrefix(lines[1], `data: {"height":`) {
 		t.Fatalf("heartbeat = %q", lines)
 	}

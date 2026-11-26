@@ -290,8 +290,16 @@ ABCI path:
 4. `FinalizeBlock` calls `ApplyOrderedBlock` with the decided order, returns one
    `ExecTxResult` per transaction, and reports the post-block state root as the
    app hash. The height must be exactly `state height + 1`.
-5. `Commit` writes the staged block and state snapshot, indexes receipts, and
-   broadcasts the block event.
+5. `Commit` writes the staged block and the state keys it changed, indexes
+   receipts and account history, and broadcasts the block event.
+
+The node keeps three in-memory indexes over retained blocks, all rebuilt from
+the store on start and trimmed when blocks are pruned: blocks by height,
+receipts by hash, and per-account history. An account's history holds every
+transaction it signed (read from the raw transaction in the block, so failed
+ones appear) and every transaction with an event attribute that decodes as an
+address. `Node.AccountTxs` pages it newest first for
+`/v1/accounts/{address}/transactions`.
 
 `Query` serves `/status` and `/balance` (JSON `{address,asset}`) for
 `/abci_query`; the REST API remains the primary read surface. Note that the

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -139,6 +140,7 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.GET("/v1/assets/:id", s.getAsset)
 	e.GET("/v1/accounts/:address", s.getAccount)
 	e.GET("/v1/accounts/:address/proof", s.accountProof)
+	e.GET("/v1/accounts/:address/transactions", s.accountTxs)
 	e.GET("/v1/supply/:asset", s.supply)
 	e.GET("/v1/shielded/reserves", s.shieldedReserves)
 	e.GET("/v1/shielded/notes", s.shieldedNotes)
@@ -796,6 +798,44 @@ func (s *Server) getAccount(c *echo.Context) error {
 		"address": info.Address, "exists": true, "nonce": info.Nonce,
 		"auth": info.Auth, "balances": info.Balances,
 	})
+}
+
+var txCursorPattern = regexp.MustCompile(`^(0|[1-9][0-9]*)-(0|[1-9][0-9]*)$`)
+
+// accountTxs lists the retained transactions an account signed or that name
+// it, newest first. The cursor is the <height>-<index> of the last entry
+// already returned.
+func (s *Server) accountTxs(c *echo.Context) error {
+	if err := checkQuery(c, "limit", "cursor"); err != nil {
+		return err
+	}
+	addr := c.Param("address")
+	if _, _, err := protocol.DecodeAddress(addr); err != nil {
+		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "address is not a valid account address")
+	}
+	limit, err := pageLimit(c, 50, 200)
+	if err != nil {
+		return err
+	}
+	var cursor *node.TxRef
+	if raw := c.QueryParam("cursor"); raw != "" {
+		m := txCursorPattern.FindStringSubmatch(raw)
+		if m == nil {
+			return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "cursor must be <height>-<index>")
+		}
+		height, err1 := strconv.ParseUint(m[1], 10, 64)
+		index, err2 := strconv.Atoi(m[2])
+		if err1 != nil || err2 != nil {
+			return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "cursor must be <height>-<index>")
+		}
+		cursor = &node.TxRef{Height: height, Index: index}
+	}
+	items, next := s.node.AccountTxs(addr, limit, cursor)
+	body := map[string]any{"items": items}
+	if next != nil {
+		body["next_cursor"] = fmt.Sprintf("%d-%d", next.Height, next.Index)
+	}
+	return c.JSON(http.StatusOK, body)
 }
 
 func (s *Server) accountProof(c *echo.Context) error {

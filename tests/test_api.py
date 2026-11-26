@@ -446,14 +446,19 @@ def test_quiet_transaction_stream_heartbeats(client: TestClient, setup, monkeypa
     try:
         with client.stream("GET", "/v1/events?stream=transactions") as response:
             assert response.headers["x-accel-buffering"] == "no"
-            lines: list[str] = []
+            frames: list[list[str]] = [[]]
             for line in response.iter_lines():
                 if line:
-                    lines.append(line)
-                elif lines:
-                    break
+                    frames[-1].append(line)
+                elif frames[-1]:
+                    if len(frames) == 2:
+                        break
+                    frames.append([])
     finally:
         timer.cancel()
+    # The stream opens with a retry frame so browsers report it open at once.
+    assert frames[0] == ["retry: 3000"]
+    lines = frames[1]
     assert lines[0] == "event: heartbeat"
     assert lines[1].startswith('data: {"height": ')
     # No id: a heartbeat must never move the client's cursor.

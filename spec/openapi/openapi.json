@@ -3558,6 +3558,69 @@
           }
         }
       }
+    },
+    "/v1/accounts/{address}/transactions": {
+      "get": {
+        "tags": [
+          "Accounts"
+        ],
+        "summary": "Transactions an account signed or took part in",
+        "description": "Newest first. Lists every retained transaction the account signed, failed ones included (they pay the fee), and every transaction whose events name it, such as an incoming transfer. Only blocks the node still retains are covered; a node that prunes blocks returns a shorter history.",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "path",
+            "required": true,
+            "description": "Bech32m account address.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size, 1 to 200. Default 50.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "`next_cursor` from the previous page: the `<height>-<index>` of the last entry already returned.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]+-[0-9]+$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountTxPage"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4593,6 +4656,53 @@
           "identity",
           "sig"
         ]
+      },
+      "AccountTx": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Receipt"
+          },
+          {
+            "type": "object",
+            "required": [
+              "index",
+              "time"
+            ],
+            "properties": {
+              "index": {
+                "type": "integer",
+                "description": "Position of the transaction in its block."
+              },
+              "time": {
+                "type": "integer",
+                "format": "uint64",
+                "description": "Block time, Unix seconds."
+              },
+              "signer": {
+                "type": "string",
+                "description": "Address that signed the transaction."
+              }
+            }
+          }
+        ]
+      },
+      "AccountTxPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccountTx"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "description": "Pass as `cursor` for older entries; absent on the last page."
+          }
+        }
       }
     },
     "securitySchemes": {

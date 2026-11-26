@@ -27,6 +27,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from . import access, cbor, ledger, mls, types
 from . import channel as messaging
 from . import workspace as ws
+from .address import decode_address
 from .node import Node
 
 MAX_BODY = 2 << 20
@@ -37,6 +38,9 @@ IDEMPOTENCY_TTL = 24 * 3600
 HEARTBEAT_EVERY = 10.0
 # Stops nginx-style proxies from buffering event streams.
 _SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+# Browsers report an EventSource open only once body bytes arrive, so every
+# stream starts with this frame; it also sets the reconnect delay.
+_SSE_OPEN = "retry: 3000\n\n"
 IDEMPOTENCY_LIMIT = 10_000
 _IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _PROPOSAL_ID = re.compile(r"[0-9a-f]{32}")
@@ -476,6 +480,26 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
         key = f"account/{address}/nonce" if not asset else f"balance/{address}/{asset}"
         return proof_view(node.proof(key))
 
+    @app.get("/v1/accounts/{address}/transactions")
+    def account_transactions(address: str, limit: int = 50, cursor: str = "") -> dict[str, Any]:
+        try:
+            decode_address(address)
+        except ValueError as exc:
+            raise ApiError(400, "INVALID_ARGUMENT", "address is not a valid account address") from exc
+        if not 1 <= limit <= 200:
+            raise ApiError(400, "INVALID_ARGUMENT", "limit must be between 1 and 200")
+        position = None
+        if cursor:
+            match = re.fullmatch(r"(0|[1-9][0-9]*)-(0|[1-9][0-9]*)", cursor)
+            if match is None:
+                raise ApiError(400, "INVALID_ARGUMENT", "cursor must be <height>-<index>")
+            position = (int(match.group(1)), int(match.group(2)))
+        items, following = node.account_txs(address, limit, position)
+        body: dict[str, Any] = {"items": items}
+        if following is not None:
+            body["next_cursor"] = f"{following[0]}-{following[1]}"
+        return body
+
     @app.get("/v1/supply/{asset_id}")
     def supply(asset_id: str) -> dict[str, Any]:
         if node.state.asset(asset_id) is None:
@@ -651,6 +675,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             last = max(seq - 1, 0) if from_query else seq
 
         async def stream_events() -> AsyncIterator[str]:
+            yield _SSE_OPEN
             cursor = last
             hints, cancel = channels.subscribe(channel)
             try:
@@ -739,6 +764,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             return str(event_height)
 
         async def generate() -> AsyncIterator[str]:
+            yield _SSE_OPEN
             from_height, from_index = height, index
             if replay:
                 blocks = node.blocks_page(1000, 0)
