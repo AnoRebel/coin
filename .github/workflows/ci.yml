@@ -88,6 +88,12 @@ jobs:
       - run: go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
       - run: make check-helm
 
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: make check-compose
+
   compatibility:
     runs-on: ubuntu-latest
     steps:

@@ -107,6 +107,13 @@ func startCmd() *cobra.Command {
 			}
 			cfg := cmtcfg.DefaultConfig()
 			cfg.SetRoot(home)
+			// EnsureRoot panics on an unwritable home; check first so the
+			// operator gets an error that names the directory.
+			for _, dir := range []string{home, filepath.Join(home, "config"), filepath.Join(home, "data")} {
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					return fmt.Errorf("node home %s is not writable: %w", home, err)
+				}
+			}
 			cmtcfg.EnsureRoot(home)
 			cfg.RPC.ListenAddress = rpcAddr
 			cfg.P2P.ListenAddress = p2pAddr
@@ -118,6 +125,10 @@ func startCmd() *cobra.Command {
 			cfg.Instrumentation.Prometheus = true
 			cfg.Instrumentation.PrometheusListenAddr = ""
 
+			if mnemonic == "" {
+				// Keeps the phrase out of process listings and compose files.
+				mnemonic = os.Getenv("ARNE_MNEMONIC")
+			}
 			genDoc, created, mnemonic, err := loadOrCreateGenesis(cfg, network, mnemonic)
 			if err != nil {
 				return err
@@ -380,7 +391,7 @@ func startCmd() *cobra.Command {
 	cmd.Flags().StringVar(&home, "home", ".arne", "node home (config, data, keys)")
 	cmd.Flags().StringVar(&network, "network", "arne:devnet", "network id used when creating genesis")
 	cmd.Flags().StringVar(&profilePath, "profile", "", "network profile JSON (identity, genesis pin, seeds, release channel)")
-	cmd.Flags().StringVar(&mnemonic, "mnemonic", "", "devnet mnemonic for genesis allocations and faucet")
+	cmd.Flags().StringVar(&mnemonic, "mnemonic", "", "devnet mnemonic for genesis allocations and faucet (or ARNE_MNEMONIC)")
 	cmd.Flags().StringVar(&apiAddr, "listen", "127.0.0.1:8080", "API listen address")
 	cmd.Flags().StringVar(&rpcAddr, "rpc", "tcp://127.0.0.1:26657", "CometBFT RPC listen address")
 	cmd.Flags().StringVar(&p2pAddr, "p2p", "tcp://0.0.0.0:26656", "CometBFT P2P listen address")

@@ -107,8 +107,9 @@ Layout under `--home`: `config/genesis.json`, `config/priv_validator_key.json`,
 `config/node_key.json`, `data/` (CometBFT blockstore/state), and `app/` (Pebble).
 
 Genesis is created automatically **only for `arne:devnet`**; it funds the funder
-and faucet accounts derived from `--mnemonic`, so pass the same mnemonic on
-restart if the faucet must keep working. For every other network, place the
+and faucet accounts derived from `--mnemonic` (or `ARNE_MNEMONIC`, which keeps
+the phrase out of process listings), so pass the same mnemonic on restart if the
+faucet must keep working. For every other network, place the
 network's `genesis.json` in `<home>/config/` before first start. Genesis
 `app_state` must be the canonical ledger genesis with a matching `chain` field.
 
@@ -575,6 +576,7 @@ rather than a blank page.
 ```sh
 docker compose -f deploy/docker-compose.yml up --build
 docker compose -f deploy/docker-compose.yml --profile python up --build
+VALIDATOR_MNEMONIC='...' docker compose -f deploy/docker-compose.yml --profile validator up --build
 ```
 
 The stack is the Go node plus a `postgres:18-alpine` service. The node waits for
@@ -585,7 +587,23 @@ the indexer catches up when it returns. Override the dev password with
 `POSTGRES_PASSWORD=... docker compose ... up`.
 
 Named volumes hold the ledger, chat state, and the database. The healthcheck
-calls `arned status`. Back up the volumes while the stack is stopped.
+calls `arned status`, probing every 2 seconds while the node starts. Back up the
+volumes while the stack is stopped. Both images run unprivileged (the Go image
+as distroless `nonroot`, the Python image as uid 10001) and own their `/data`,
+so a fresh named volume is writable.
+
+The `validator` profile runs `arned start`: a single validator with CometBFT
+consensus on API port 8082, P2P on 26656, and CometBFT RPC on 127.0.0.1:26657.
+It indexes into its own `arne_validator` database and shares idempotency keys
+through a `valkey/valkey:9.2-alpine` service, so several API replicas would
+agree on retries. `VALIDATOR_MNEMONIC` funds the devnet genesis and keeps the
+faucet working across restarts; without it the first start generates a
+mnemonic and prints it in the logs. Postgres creates `arne_validator` from
+`deploy/postgres/init` only when it initializes an empty volume; on an existing
+volume run `CREATE DATABASE arne_validator OWNER arne;` once.
+
+`make check-compose` builds the images and brings the node, the validator, and
+the Python node up on fresh volumes, then checks that each one makes blocks.
 
 The `connector` profile adds the ISO 20022 settlement connector, which polls
 `deploy/connector/inbox` for `pacs.008` XML files and pays each creditor from

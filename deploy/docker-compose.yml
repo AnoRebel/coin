@@ -27,6 +27,8 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 30s
+      start_interval: 2s
 
   # Optional Postgres read model for the indexer. The node keeps working when
   # it is down: the async worker retries and the ledger stays authoritative.
@@ -38,6 +40,7 @@ services:
       POSTGRES_DB: arne
     volumes:
       - arne-postgres:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U arne -d arne"]
       interval: 5s
@@ -84,6 +87,65 @@ services:
       - "9464:9464"
     restart: unless-stopped
 
+  # A single-validator chain with CometBFT consensus, instead of the devnet
+  # block producer above. Shares Postgres for the indexer and uses Valkey so
+  # idempotency keys hold across API replicas. Enable with:
+  #   VALIDATOR_MNEMONIC='<mnemonic>' docker compose --profile validator up
+  # Without a mnemonic the first start creates one and prints it in the logs.
+  validator:
+    profiles: ["validator"]
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    command:
+      - start
+      - --home
+      - /data
+      - --listen
+      - 0.0.0.0:8080
+      - --rpc
+      - tcp://0.0.0.0:26657
+      - --p2p
+      - tcp://0.0.0.0:26656
+      - --indexer-url
+      - postgres://arne:${POSTGRES_PASSWORD:-arne}@postgres:5432/arne_validator?sslmode=disable
+      - --valkey-url
+      - redis://valkey:6379/0
+    environment:
+      ARNE_API: http://127.0.0.1:8080
+      ARNE_MNEMONIC: ${VALIDATOR_MNEMONIC:-}
+    ports:
+      - "8082:8080"
+      - "26656:26656"
+      - "127.0.0.1:26657:26657"
+    volumes:
+      - arne-validator:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    stop_grace_period: 30s
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/arned", "status"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+      start_interval: 2s
+
+  valkey:
+    profiles: ["validator"]
+    image: valkey/valkey:9.2-alpine
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   # Reference Python node (parity implementation). Enable with:
   #   docker compose --profile python up
   python:
@@ -104,5 +166,6 @@ services:
 
 volumes:
   arne-data:
+  arne-validator:
   arne-python-data:
   arne-postgres:

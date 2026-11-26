@@ -3,7 +3,7 @@ UV ?= uv
 BIN := bin/arned
 PKG := ./...
 
-.PHONY: all build install dev devnet test test-go test-py test-js test-cddl check-helm test-wasm test-crypto crypto conformance lint fmt generate clean
+.PHONY: all build install dev devnet test test-go test-py test-js test-cddl check-helm check-compose test-wasm test-crypto crypto conformance lint fmt generate clean
 
 all: lint test
 
@@ -42,6 +42,10 @@ test-cddl:
 # (needs helm and kubeconform).
 check-helm:
 	scripts/check_helm.sh
+
+# Builds the images and brings the compose stack up on fresh volumes.
+check-compose:
+	scripts/compose_smoke.sh
 
 # Deterministic wasm runtime and Go/Python fuel parity; CI runs this.
 test-wasm:
