@@ -3,7 +3,7 @@ UV ?= uv
 BIN := bin/arned
 PKG := ./...
 
-.PHONY: all build install dev devnet test test-go test-py test-js test-cddl test-wasm test-crypto crypto conformance lint fmt generate clean
+.PHONY: all build install dev devnet test test-go test-py test-js test-cddl check-helm test-wasm test-crypto crypto conformance lint fmt generate clean
 
 all: lint test
 
@@ -37,6 +37,11 @@ test-js:
 # Shielded encodings in the vectors must match spec/cbor/canonical.cddl.
 test-cddl:
 	uvx --python 3.13 --with pycddl==0.6.4 --with cbor2==6.3.0 python scripts/check_cddl.py
+
+# Lint the Helm chart and validate it against the Kubernetes schemas
+# (needs helm and kubeconform).
+check-helm:
+	scripts/check_helm.sh
 
 # Deterministic wasm runtime and Go/Python fuel parity; CI runs this.
 test-wasm:

@@ -77,6 +77,17 @@ jobs:
           node-version: 26
       - run: make test-js
 
+  helm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
+      - run: make check-helm
+
   compatibility:
     runs-on: ubuntu-latest
     steps:
