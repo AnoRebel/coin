@@ -46,6 +46,32 @@ export default defineNuxtConfig({
     nitroAutoImports: true,
   },
 
+  hooks: {
+    // Docus renders the page title and description in its header, and the
+    // guides open with the same `# Title` and intro paragraph so they read well
+    // on GitHub. Drop those from the rendered body when they match exactly, so
+    // each page has one h1 and the intro is not shown twice.
+    "content:file:afterParse"(ctx) {
+      const content = ctx.content as {
+        title?: string;
+        description?: string;
+        body?: { value?: unknown[] };
+      };
+      const nodes = content.body?.value;
+      if (!nodes) return;
+      const text = (node: unknown): string =>
+        typeof node === "string" ? node : Array.isArray(node) ? node.slice(2).map(text).join("") : "";
+      const leading = (tag: string, expected?: string) => {
+        const first = nodes[0];
+        if (!Array.isArray(first) || first[0] !== tag || !expected) return false;
+        return text(first).trim() === expected.trim();
+      };
+      if (!leading("h1", content.title)) return;
+      nodes.shift();
+      if (leading("p", content.description)) nodes.shift();
+    },
+  },
+
   // Node's built-in SQLite (Node 22.13+), so the image needs no native build.
   content: {
     experimental: { sqliteConnector: "native" },
