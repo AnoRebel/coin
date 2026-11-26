@@ -58,6 +58,9 @@ class Fixture:
         )
 
     def tx(self, kp, tx_type: str, payload: dict, nonce: int) -> types.Tx:
+        # A refused transaction still uses its nonce; raise a stale one to the
+        # account's next, as in tests/test_ledger.py.
+        nonce = max(nonce, self.state._get_uint(ledger.K_NONCE % kp.address))
         tx = types.Tx(
             version=1, network=NETWORK, chain=CHAIN, tx_type=tx_type, signer=kp.address,
             nonce=nonce, created_at=1_700_000_000, expires_at=1_700_003_600,
@@ -158,7 +161,8 @@ def test_shielded_rejects_forged_output(f: Fixture) -> None:
     }, 0))
     assert not receipt.success
     assert receipt.code == ledger.INVALID_PAYLOAD
-    assert f.state.balance(f.alice.address, NATIVE) == before
+    # Only the fee is charged; the 500 never leaves the account.
+    assert f.state.balance(f.alice.address, NATIVE) == before - receipt.fee
     assert f.state.pool_balance(ledger.POOL_SHIELDED, NATIVE) == 0
 
 

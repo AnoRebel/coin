@@ -150,8 +150,9 @@ func TestShieldedRejectsForgedOutput(t *testing.T) {
 	if r.Success || r.Code != CodeInvalidPayload {
 		t.Fatalf("forged output = %s %s", r.Code, r.Error)
 	}
-	if got := f.state.Balance(f.alice.Address, native); got != before {
-		t.Fatal("balance changed on failure")
+	// Only the fee is charged; the 500 never leaves the account.
+	if got := f.state.Balance(f.alice.Address, native); got != before-r.Fee {
+		t.Fatalf("balance = %d, want %d", got, before-r.Fee)
 	}
 	if got := f.state.ShieldedReserve(native); got != 0 {
 		t.Fatal("reserve changed on failure")

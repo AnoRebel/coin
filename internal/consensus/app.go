@@ -126,8 +126,8 @@ func (a *App) PrepareProposal(ctx context.Context, req *abci.PrepareProposalRequ
 }
 
 // ProcessProposal accepts a block whose transactions all decode for this
-// network. Invalid transactions are allowed to fail during execution (they are
-// free and roll back), so this only rejects malformed data.
+// network. Invalid transactions are allowed to fail during execution (they pay
+// their fee and roll back the rest), so this only rejects malformed data.
 func (a *App) ProcessProposal(ctx context.Context, req *abci.ProcessProposalRequest) (*abci.ProcessProposalResponse, error) {
 	_, span := a.start(ctx, "abci.process_proposal",
 		attribute.Int("abci.tx_count", len(req.Txs)))

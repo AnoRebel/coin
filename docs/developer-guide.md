@@ -205,9 +205,20 @@ use `depth` + `terminal` to handle a different leaf occupying the path.
 7. Execute the type-specific payload.
 8. Check conservation for the fee asset and the native asset.
 
-Any error rolls back the whole journal and returns a receipt with `success:
-false` and a stable code. Failed transactions are free
-(`shortcut: failed txs are free, add fee-on-failure when mempool spam matters.`).
+Steps 1–6 are admission. A transaction that fails admission rolls back
+entirely and pays nothing. Steps 7–8 run in a nested journal section: if they
+fail, only that section rolls back, so the fee stays charged and the nonce stays
+used, and the receipt has `success: false`, a stable code, the fee, and no
+events. That makes failing transactions pay for their block space and stops the
+same failing transaction from being included again. A conservation or
+invariant failure is the ledger's fault, so it rolls back everything and
+charges nothing. `SimulateTx` runs the same path and always rolls back, so a
+preview shows the fee a failing transaction would cost; `CheckTx` still
+refuses transactions that would fail against current state, so only a state
+change between submission and inclusion makes a sender pay for a failure.
+
+Journal sections nest: committing an inner section hands its undo records to
+the enclosing one, so rolling the outer section back still undoes them.
 
 Fee:
 
@@ -237,8 +248,11 @@ Standalone ordering (`ApplyBlock`):
 
 1. Order mempool transactions by `(signer priority_fee desc, signer address)`,
    then by `(nonce, tx hash)` within a signer.
-2. Simulate each transaction; keep only those whose nonce is exactly next for
-   that signer and whose simulation succeeds.
+2. Plan the block: apply each candidate on top of the ones already chosen, in
+   a journal section that is rolled back at the end. Keep a transaction only if
+   its nonce is exactly next for that signer and it succeeds there, so a
+   signer's consecutive transactions share a block and one that would fail
+   because of an earlier one is left out rather than charged.
 3. Apply in order, collecting receipts.
 4. Commit state and write the block + state snapshot atomically.
 5. Broadcast a block event.
@@ -248,10 +262,12 @@ ABCI path:
 1. `CheckTx` calls `node.CheckRaw`: decode, network/chain match, signature,
    expiration, fee, nonce window, simulation. Rejections return code 1.
 2. `PrepareProposal` decodes and filters, orders by the same fee/nonce rule,
-   keeps only the next nonce per signer, simulates against the pending height,
+   keeps only the next nonce per signer, plans the block cumulatively as above,
    and respects both the app transaction cap and `MaxTxBytes`.
 3. `ProcessProposal` rejects only undecodable data. A well-formed transaction that
-   fails execution is allowed in the block, is charged nothing, and rolls back.
+   fails execution is allowed in the block; it pays its fee, uses its nonce, and
+   rolls back everything else, so a proposer cannot fill blocks with failing
+   transactions for free.
 4. `FinalizeBlock` calls `ApplyOrderedBlock` with the decided order, returns one
    `ExecTxResult` per transaction, and reports the post-block state root as the
    app hash. The height must be exactly `state height + 1`.
@@ -3060,7 +3076,6 @@ builders, and a transparency log are deployment work, not library code.
 
 Search the tree for `shortcut:`:
 
-- failed transactions are free;
 - SMT leaf padding is O(256-depth) per leaf rather than a cached subtree hash;
 - Python persistence is file-based unless RocksDB is selected;
 - the consensus app has no validator set, staking, or slashing logic (CometBFT

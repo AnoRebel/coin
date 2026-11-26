@@ -291,10 +291,18 @@ class State:
         self._depth += 1
 
     def commit(self) -> None:
+        """Close the innermost section, keeping its writes. Inside an enclosing
+        section they join it, so rolling that section back still undoes them."""
         if self._depth == 0:
             return
-        while self._journal and int(self._journal[-1][2]) >= self._depth:
-            self._journal.pop()
+        if self._depth == 1:
+            self._journal.clear()
+        else:
+            i = len(self._journal) - 1
+            while i >= 0 and int(self._journal[i][2]) >= self._depth:
+                key, prev, _ = self._journal[i]
+                self._journal[i] = (key, prev, self._depth - 1)
+                i -= 1
         self._depth -= 1
 
     def rollback(self) -> None:
@@ -358,6 +366,10 @@ class State:
 
     def root(self) -> bytes:
         return self.tree.state_root()
+
+    def nonce(self, address: str) -> int:
+        """The next nonce an address must sign with."""
+        return self._get_uint(K_NONCE % address)
 
     def snapshot(self) -> dict[str, bytes]:
         return self.tree.snapshot()
@@ -578,38 +590,59 @@ class State:
     # --- transactions ---
 
     def apply_tx(self, tx: Tx, now: int, height: int) -> Receipt:
+        """Apply a transaction. One that fails admission changes nothing; one
+        that is admitted pays its fee and uses its nonce even when execution
+        fails, and only the execution is rolled back."""
         receipt = Receipt(hash=tx.hash(), height=height, success=False, fee_asset=tx.fee_asset)
         self.begin()
         try:
-            fee = self._apply(tx, now, receipt)
-        except (types.ValidationError, types.SignatureError, LedgerError, ValueError) as exc:
+            fee = self._admit(tx, now)
+        except _TX_ERRORS as exc:
             self.rollback()
-            receipt.success = False
-            receipt.code = _code_of(exc)
-            receipt.error = str(exc)
-            receipt.events = []
+            return _failed(receipt, exc)
+        self.begin()
+        try:
+            self._run(tx, now, receipt)
+        except _TX_ERRORS as exc:
+            self.rollback()
+            if isinstance(exc, (ConservationError, InvariantError)):
+                # A broken invariant is the ledger's fault: undo everything
+                # and charge nothing.
+                self.rollback()
+                return _failed(receipt, exc)
+            try:
+                # The fee alone must still conserve supply.
+                self._check_fee_conservation(tx)
+            except _TX_ERRORS as conservation:
+                self.rollback()
+                return _failed(receipt, conservation)
+            self.commit()
+            _failed(receipt, exc)
+            receipt.fee = fee
             return receipt
+        self.commit()
         self.commit()
         receipt.success = True
         receipt.fee = fee
         return receipt
 
+    def try_tx(self, tx: Tx, now: int, height: int) -> bool:
+        """Apply inside the caller's open section and keep it only on success.
+        Block planning builds each candidate on the ones already chosen."""
+        self.begin()
+        if not self.apply_tx(tx, now, height).success:
+            self.rollback()
+            return False
+        self.commit()
+        return True
+
     def simulate_tx(self, tx: Tx, now: int, height: int) -> Receipt:
-        receipt = Receipt(hash=tx.hash(), height=height, success=False, fee_asset=tx.fee_asset)
+        """Apply exactly as apply_tx would, fee on failure included, then undo."""
         self.begin()
         try:
-            fee = self._apply(tx, now, receipt)
-        except (types.ValidationError, types.SignatureError, LedgerError, ValueError) as exc:
-            receipt.success = False
-            receipt.code = _code_of(exc)
-            receipt.error = str(exc)
-            receipt.events = []
-        else:
-            receipt.success = True
-            receipt.fee = fee
+            return self.apply_tx(tx, now, height)
         finally:
             self.rollback()
-        return receipt
 
     def check_tx(self, tx: Tx, now: int) -> None:
         self.begin()
@@ -626,6 +659,13 @@ class State:
             self.rollback()
 
     def _apply(self, tx: Tx, now: int, receipt: Receipt) -> int:
+        fee = self._admit(tx, now)
+        self._run(tx, now, receipt)
+        return fee
+
+    def _admit(self, tx: Tx, now: int) -> int:
+        """Checks a transaction must pass before it may pay; charges the fee
+        and advances the nonce."""
         try:
             tx.validate()
         except types.ValidationError as exc:
@@ -646,10 +686,15 @@ class State:
         fee = self._charge_fee(tx)
         self._ensure_account(tx.signer)
         self._set_uint(K_NONCE % tx.signer, tx.nonce + 1)
+        return fee
+
+    def _run(self, tx: Tx, now: int, receipt: Receipt) -> None:
         self._execute(tx, now, receipt)
+        self._check_fee_conservation(tx)
+
+    def _check_fee_conservation(self, tx: Tx) -> None:
         self.check_conservation(tx.fee_asset)
         self.check_conservation(types.native_asset(self.network))
-        return fee
 
     def _charge_fee(self, tx: Tx) -> int:
         if tx.priority_fee > self.params.max_priority_fee:
@@ -1891,6 +1936,17 @@ def _escrow_id(signer: str, asset: str, amount: int, timeout: int, nonce: int,
         "asset": asset, "amount": amount, "timeout": timeout, "beneficiary": beneficiary,
     })
     return "esc_" + types.hash_hex(body)[:32]
+
+
+_TX_ERRORS = (types.ValidationError, types.SignatureError, LedgerError, ValueError)
+
+
+def _failed(receipt: Receipt, exc: Exception) -> Receipt:
+    receipt.success = False
+    receipt.code = _code_of(exc)
+    receipt.error = str(exc)
+    receipt.events = []
+    return receipt
 
 
 def _code_of(exc: Exception) -> str:

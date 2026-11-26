@@ -721,7 +721,7 @@ def cmd_preview(args: argparse.Namespace) -> int:
     tx = _signed_tx(args, types.TX_TRANSFER, payload, expires)
     receipt = _simulate(args.url, tx)
     kp = keypair_from_mnemonic(args.mnemonic, "", 0, 0, args.index, args.network)
-    fee = receipt.get("fee", 0)  # failed transactions are free in v1
+    fee = receipt.get("fee", 0)  # charged even when the transfer fails
     result = preview.build(preview.Input(
         network=args.network, signer=kp.address, to=args.to, asset=args.asset,
         symbol=asset["symbol"] if asset else "", decimals=decimals,

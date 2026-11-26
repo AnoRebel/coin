@@ -65,8 +65,13 @@ Receipts are not available until the transaction is included in a block:
 }
 ```
 
-Failures include `"success": false`, `"code"`, and `"error"`. A failed
-transaction is not charged and changes no state.
+Failures include `"success": false`, `"code"`, and `"error"`. A transaction
+refused at admission (bad signature, nonce, expiry, or an unpayable fee) pays
+nothing and changes nothing. One that is admitted and then fails in execution
+pays its fee (`"fee"` in the receipt) and uses its nonce, and nothing else
+changes; send the next transaction with the next nonce. Simulate first
+(`POST /v1/transactions/simulate`) to see the failure and its fee before
+paying.
 
 ## 3. Idempotency and retries
 

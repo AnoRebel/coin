@@ -35,6 +35,11 @@ class Fixture:
         )
 
     def tx(self, kp, tx_type: str, payload: dict, nonce: int) -> types.Tx:
+        # Admitted transactions use their nonce even when execution fails, but
+        # most tests number nonces by successful transactions, so a stale
+        # nonce is raised to the account's next one. Pass a future nonce to
+        # test BAD_NONCE, and apply one built transaction twice to test replay.
+        nonce = max(nonce, self.state._get_uint(ledger.K_NONCE % kp.address))
         tx = types.Tx(
             version=1, network=NETWORK, chain=CHAIN, tx_type=tx_type, signer=kp.address,
             nonce=nonce, created_at=1_700_000_000, expires_at=1_700_003_600,
@@ -66,11 +71,60 @@ def test_transfer_and_fee_split(f: Fixture) -> None:
     f.state.check_all()
 
 
-def test_failed_tx_rolls_back(f: Fixture) -> None:
-    root = f.state.root()
+def require_only_fee_charged(state, before: dict, receipt, signer: str) -> None:
+    """A failed transaction changed nothing but its fee and nonce."""
+    assert not receipt.success and receipt.fee > 0, receipt
+    after = state.snapshot()
+    allowed = {
+        ledger.K_NONCE % signer,
+        ledger.K_AUTH % signer,
+        ledger.K_BALANCE % (signer, receipt.fee_asset),
+    }
+    for key in set(before) | set(after):
+        if before.get(key) != after.get(key):
+            assert key in allowed or key.startswith(("pool/", "burned/")), key
+
+    def uint(raw):
+        return int.from_bytes(raw, "big") if raw else 0
+
+    balance = ledger.K_BALANCE % (signer, receipt.fee_asset)
+    assert uint(after.get(balance)) == uint(before.get(balance)) - receipt.fee
+    nonce = ledger.K_NONCE % signer
+    assert uint(after.get(nonce)) == uint(before.get(nonce)) + 1
+
+
+def test_failed_tx_charges_only_the_fee(f: Fixture) -> None:
+    before = f.state.snapshot()
     receipt = f.apply(f.tx(f.alice, types.TX_TRANSFER, {"asset": NATIVE, "to": f.bob.address, "amount": 999_999_999_999}, 0))
     assert not receipt.success
     assert receipt.code == ledger.INSUFFICIENT_FUNDS
+    require_only_fee_charged(f.state, before, receipt, f.alice.address)
+
+
+def test_failed_tx_pays_fee_and_cannot_replay(f: Fixture) -> None:
+    overdraw = f.tx(f.bob, types.TX_TRANSFER, {"asset": NATIVE, "to": f.alice.address, "amount": 999_999_999}, 0)
+    simulated = f.state.simulate_tx(overdraw, NOW, 1)
+    assert not simulated.success and simulated.fee > 0
+    receipt = f.apply(overdraw)
+    assert receipt.fee == simulated.fee and receipt.events == []
+    again = f.apply(overdraw)
+    assert again.code == ledger.BAD_NONCE and again.fee == 0
+
+
+def test_check_tx_leaves_state_untouched(f: Fixture) -> None:
+    root = f.state.root()
+    f.state.check_tx(f.tx(f.alice, types.TX_TRANSFER, {"asset": NATIVE, "to": f.bob.address, "amount": 5}, 0), NOW)
+    assert f.state.root() == root
+
+
+def test_nested_commit_joins_enclosing_section(f: Fixture) -> None:
+    root = f.state.root()
+    f.state.begin()
+    f.state._set("test/outer", b"o")
+    f.state.begin()
+    f.state._set("test/inner", b"i")
+    f.state.commit()
+    f.state.rollback()
     assert f.state.root() == root
 
 
@@ -90,10 +144,10 @@ def test_intent_payable_once(f: Fixture) -> None:
     assert intent.status == "paid"
     assert intent.tx_hash == payment.hash()
     assert intent.payer == f.alice.address and intent.paid_at == NOW
-    root = f.state.root()
+    before = f.state.snapshot()
     again = f.apply(f.tx(f.carol, types.TX_TRANSFER, dict(payment.payload), 0))
     assert again.code == "INTENT_PAID"
-    assert f.state.root() == root
+    require_only_fee_charged(f.state, before, again, f.carol.address)
     restored = ledger.State.from_snapshot(NETWORK, CHAIN, f.state.params, f.state.snapshot())
     assert restored.intent(intent_id) == intent
     f.state.check_all()
@@ -115,10 +169,10 @@ def test_intent_rejection_rolls_back(f: Fixture, mutation: dict, now: int, code:
     payload.update(mutation)
     if payload["to"] == "carol":
         payload["to"] = f.carol.address
-    root = f.state.root()
+    before = f.state.snapshot()
     result = f.apply_at(f.tx(f.alice, types.TX_TRANSFER, payload, 0), now)
     assert result.code == code
-    assert f.state.root() == root
+    require_only_fee_charged(f.state, before, result, f.alice.address)
     assert f.state.intent(intent_id).status == "open"
 
 
@@ -130,10 +184,10 @@ def test_intent_rejection_rolls_back(f: Fixture, mutation: dict, now: int, code:
 def test_invalid_intent_rejected(f: Fixture, extra: dict) -> None:
     payload = {"asset": NATIVE, "amount": 1, "reference": "invoice"}
     payload.update(extra)
-    root = f.state.root()
+    before = f.state.snapshot()
     result = f.apply(f.tx(f.bob, "create_intent", payload, 0))
     assert result.code == "INVALID_PAYLOAD"
-    assert f.state.root() == root
+    require_only_fee_charged(f.state, before, result, f.bob.address)
 
 
 def test_intent_simulation_and_failed_payment_leave_it_open(f: Fixture) -> None:
@@ -142,18 +196,20 @@ def test_intent_simulation_and_failed_payment_leave_it_open(f: Fixture) -> None:
     }, 0))
     assert created.success, created.error
     intent_id = created.events[0]["attrs"]["id"]
-    root = f.state.root()
+    before = f.state.snapshot()
     payment = f.tx(f.alice, types.TX_TRANSFER, {
         "asset": NATIVE, "amount": 2_000_000_000, "to": f.bob.address, "intent": intent_id,
     }, 0)
-    assert f.apply(payment).code == "INSUFFICIENT_FUNDS"
-    assert f.state.root() == root
+    failed = f.apply(payment)
+    assert failed.code == "INSUFFICIENT_FUNDS"
+    require_only_fee_charged(f.state, before, failed, f.alice.address)
     assert f.state.intent(intent_id).status == "open"
+    before = f.state.snapshot()
     duplicate = f.apply(f.tx(f.bob, "create_intent", {
         "asset": NATIVE, "amount": 1, "reference": "large_invoice",
     }, 1))
     assert duplicate.code == "INTENT_EXISTS"
-    assert f.state.root() == root
+    require_only_fee_charged(f.state, before, duplicate, f.bob.address)
 
 
 def test_intent_simulation_does_not_consume_payment(f: Fixture) -> None:
@@ -238,7 +294,8 @@ def test_escrow_timeout(f: Fixture) -> None:
     assert f.apply_at(f.tx(f.alice, types.TX_REFUND_ESCROW, {"id": escrow_id}, 1), timeout - 50).code == ledger.UNAUTHORIZED
     assert f.apply_at(f.tx(f.bob, types.TX_RELEASE_ESCROW, {"id": escrow_id}, 0), timeout - 50).code == ledger.UNAUTHORIZED
     assert f.apply_at(f.tx(f.bob, types.TX_RELEASE_ESCROW, {"id": escrow_id}, 0), timeout).success
-    assert f.state.balance(f.bob.address, NATIVE) == 101_999_000
+    # Bob also paid one fee for his early, refused release attempt.
+    assert f.state.balance(f.bob.address, NATIVE) == 101_998_000
     assert f.apply_at(f.tx(f.alice, types.TX_REFUND_ESCROW, {"id": escrow_id}, 1), timeout).code == ledger.ESCROW_CLOSED
     f.state.check_all()
 
@@ -332,13 +389,13 @@ def test_supply_cap_enforced(f: Fixture) -> None:
 
 
 def test_batch_is_atomic(f: Fixture) -> None:
-    root = f.state.root()
+    before = f.state.snapshot()
     receipt = f.apply(f.tx(f.alice, types.TX_BATCH, {"items": [
         {"asset": NATIVE, "to": f.bob.address, "amount": 10},
         {"asset": NATIVE, "to": f.carol.address, "amount": 999_999_999_999},
     ]}, 0))
-    assert not receipt.success
-    assert f.state.root() == root
+    # Neither item moved; only the batch's fee was charged.
+    require_only_fee_charged(f.state, before, receipt, f.alice.address)
 
 
 def test_best_effort_batch(f: Fixture) -> None:
@@ -490,11 +547,11 @@ def test_refund_lifecycle(f: Fixture) -> None:
     assert last.success, last.error
     assert f.state.refunded(pay.hash) == 5_000_000
 
-    root = f.state.root()
+    before = f.state.snapshot()
     over = f.apply(f.tx(f.bob, types.TX_TRANSFER, {
         "asset": NATIVE, "to": f.alice.address, "amount": 1, "refund_of": pay.hash}, 2))
     assert over.code == ledger.REFUND_EXCEEDED
-    assert f.state.root() == root
+    require_only_fee_charged(f.state, before, over, f.bob.address)
     f.state.check_all()
 
 
@@ -558,7 +615,8 @@ def test_subscription_lifecycle_and_limits(f: Fixture) -> None:
     bob_after = f.state.balance(f.bob.address, NATIVE)
     over = charge(1, 1_000_000, start + 20)
     assert over.code == "SUBSCRIPTION_LIMIT"
-    assert f.state.balance(f.bob.address, NATIVE) == bob_after > bob_before
+    # Bob signed the refused charge, so he pays its fee and nothing moves.
+    assert f.state.balance(f.bob.address, NATIVE) == bob_after - over.fee > bob_before
     assert charge(1, 500_000, start + 30).success
     assert charge(2, 1, start + 40).code == "SUBSCRIPTION_LIMIT"
 
@@ -596,11 +654,13 @@ def test_subscription_authorization_and_expiry(f: Fixture) -> None:
     double_cancel = f.apply_at(f.tx(f.alice, types.TX_CANCEL_SUB, {"id": sub_id}, 2), start + 7)
     assert double_cancel.code == "SUBSCRIPTION_CLOSED"
 
-    expiring_id = types.subscription_id(NETWORK, f.alice.address, f.bob.address, NATIVE, 2)
-    expiring = f.apply_at(f.tx(f.alice, types.TX_CREATE_SUB, {
+    create = f.tx(f.alice, types.TX_CREATE_SUB, {
         "payee": f.bob.address, "asset": NATIVE, "amount_per_period": 1_000_000,
         "period": 3600, "total_cap": 3_000_000, "expires_at": start + 200,
-    }, 2), start + 10)
+    }, 2)
+    # The ID comes from the nonce the creation used.
+    expiring_id = types.subscription_id(NETWORK, f.alice.address, f.bob.address, NATIVE, create.nonce)
+    expiring = f.apply_at(create, start + 10)
     assert expiring.success, expiring.error
     assert f.apply_at(f.tx(f.bob, types.TX_CHARGE_SUB, {"id": expiring_id, "amount": 1}, 0), start + 50).success
     expired = f.apply_at(f.tx(f.bob, types.TX_CHARGE_SUB, {"id": expiring_id, "amount": 1}, 1), start + 201)
@@ -666,14 +726,15 @@ def test_delegation(f: Fixture) -> None:
 
 
 def test_bond_rejections(f: Fixture) -> None:
+    # Each case is built when it runs: every refused case uses a nonce.
     cases = [
-        (f.tx(f.alice, types.TX_BOND, {"amount": 0}, 0), ledger.INVALID_PAYLOAD),
-        (f.tx(f.alice, types.TX_BOND, {"amount": 2_000_000_000}, 0), ledger.INSUFFICIENT_FUNDS),
-        (f.tx(f.alice, types.TX_UNBOND, {"amount": 1}, 0), ledger.INSUFFICIENT_STAKE),
-        (f.tx(f.alice, types.TX_DELEGATE, {"delegate": f.bob.address}, 0), ledger.INSUFFICIENT_STAKE),
+        (types.TX_BOND, {"amount": 0}, ledger.INVALID_PAYLOAD),
+        (types.TX_BOND, {"amount": 2_000_000_000}, ledger.INSUFFICIENT_FUNDS),
+        (types.TX_UNBOND, {"amount": 1}, ledger.INSUFFICIENT_STAKE),
+        (types.TX_DELEGATE, {"delegate": f.bob.address}, ledger.INSUFFICIENT_STAKE),
     ]
-    for tx, code in cases:
-        receipt = f.apply(tx)
+    for tx_type, payload, code in cases:
+        receipt = f.apply(f.tx(f.alice, tx_type, payload, 0))
         assert not receipt.success and receipt.code == code, receipt
     f.state.check_all()
     assert f.apply(f.tx(f.alice, types.TX_BOND, {"amount": 1_000_000}, 0)).success

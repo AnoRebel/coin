@@ -109,28 +109,75 @@ type Receipt struct {
 	Events   []Event `json:"events"`
 }
 
-// ApplyTx validates and applies a transaction atomically. On any error the
-// state is unchanged; failed transactions are not charged in v1.
-// shortcut: failed txs are free, add fee-on-failure when mempool spam matters.
+// ApplyTx validates and applies a transaction. A transaction that fails
+// admission (schema, network, expiry, signature, nonce, or an unpayable fee)
+// changes nothing. One that is admitted pays its fee and advances the signer's
+// nonce even when execution then fails: the execution's writes and events are
+// rolled back, and the receipt reports the failure with the fee charged. That
+// makes failing transactions cost block space, and stops the same failing
+// transaction from being included again.
 func (s *State) ApplyTx(tx protocol.Tx, now, height uint64) Receipt {
 	hash, _ := tx.Hash()
 	r := Receipt{Hash: hash, Height: height, FeeAsset: tx.FeeAsset}
 	s.Begin()
-	fee, err := s.apply(tx, now, &r)
+	fee, err := s.admit(tx, now)
 	if err != nil {
 		s.Rollback()
-		r.Success = false
-		r.Code = CodeOf(err)
-		r.Error = err.Error()
+		return failed(r, err)
+	}
+	s.Begin()
+	if err := s.run(tx, now, &r); err != nil {
+		s.Rollback()
+		r.Events = nil
+		// A broken invariant is the ledger's fault, not the sender's: undo
+		// everything and charge nothing.
+		if errors.Is(err, ErrConservation) || errors.Is(err, ErrInvariant) {
+			s.Rollback()
+			return failed(r, err)
+		}
+		// The fee alone must still conserve supply; if it does not, nothing
+		// of this transaction may stand.
+		if cerr := s.checkFeeConservation(tx); cerr != nil {
+			s.Rollback()
+			return failed(r, cerr)
+		}
+		s.Commit()
+		r = failed(r, err)
+		r.Fee = fee
 		return r
 	}
+	s.Commit()
 	s.Commit()
 	r.Success = true
 	r.Fee = fee
 	return r
 }
 
+func failed(r Receipt, err error) Receipt {
+	r.Success = false
+	r.Code = CodeOf(err)
+	r.Error = err.Error()
+	r.Events = nil
+	return r
+}
+
+// apply admits and runs a transaction in one step, for callers that roll the
+// whole thing back (CheckTx).
 func (s *State) apply(tx protocol.Tx, now uint64, r *Receipt) (uint64, error) {
+	fee, err := s.admit(tx, now)
+	if err != nil {
+		return 0, err
+	}
+	if err := s.run(tx, now, r); err != nil {
+		return 0, err
+	}
+	return fee, nil
+}
+
+// admit checks everything a transaction needs before it may pay: schema,
+// network, expiry, signature, nonce, and the fee. It charges the fee and
+// advances the nonce.
+func (s *State) admit(tx protocol.Tx, now uint64) (uint64, error) {
 	if err := tx.Validate(); err != nil {
 		return 0, wrapCode(CodeInvalidSchema, err)
 	}
@@ -155,16 +202,22 @@ func (s *State) apply(tx protocol.Tx, now uint64, r *Receipt) (uint64, error) {
 	}
 	s.ensureAccount(tx.Signer)
 	s.setUint(fmt.Sprintf(kNonce, tx.Signer), tx.Nonce+1)
-	if err := s.execute(tx, now, r); err != nil {
-		return 0, err
-	}
-	if err := s.CheckConservation(tx.FeeAsset); err != nil {
-		return 0, err
-	}
-	if err := s.CheckConservation(protocol.NativeAsset(s.Network)); err != nil {
-		return 0, err
-	}
 	return fee, nil
+}
+
+// run executes an admitted transaction and checks supply conservation.
+func (s *State) run(tx protocol.Tx, now uint64, r *Receipt) error {
+	if err := s.execute(tx, now, r); err != nil {
+		return err
+	}
+	return s.checkFeeConservation(tx)
+}
+
+func (s *State) checkFeeConservation(tx protocol.Tx) error {
+	if err := s.CheckConservation(tx.FeeAsset); err != nil {
+		return err
+	}
+	return s.CheckConservation(protocol.NativeAsset(s.Network))
 }
 
 func wrapCode(code Code, err error) error {
@@ -1178,20 +1231,23 @@ func (s *State) CheckTx(tx protocol.Tx, now uint64) error {
 	return nil
 }
 
-// SimulateTx applies a transaction and always rolls it back.
-func (s *State) SimulateTx(tx protocol.Tx, now, height uint64) Receipt {
-	hash, _ := tx.Hash()
-	r := Receipt{Hash: hash, Height: height, FeeAsset: tx.FeeAsset}
+// TryTx applies a transaction inside the caller's open section and keeps it
+// only if it succeeds. Block planning uses it to build each candidate on top of
+// the ones already chosen; the caller rolls the whole plan back.
+func (s *State) TryTx(tx protocol.Tx, now, height uint64) bool {
 	s.Begin()
-	fee, err := s.apply(tx, now, &r)
-	s.Rollback()
-	if err != nil {
-		r.Success = false
-		r.Code = CodeOf(err)
-		r.Error = err.Error()
-		return r
+	if r := s.ApplyTx(tx, now, height); !r.Success {
+		s.Rollback()
+		return false
 	}
-	r.Success = true
-	r.Fee = fee
-	return r
+	s.Commit()
+	return true
+}
+
+// SimulateTx applies a transaction exactly as ApplyTx would, fee on failure
+// included, and always rolls it back.
+func (s *State) SimulateTx(tx protocol.Tx, now, height uint64) Receipt {
+	s.Begin()
+	defer s.Rollback()
+	return s.ApplyTx(tx, now, height)
 }

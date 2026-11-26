@@ -101,8 +101,11 @@ arned pay \
   `--memo-to` to encrypt it (see below) before putting anything sensitive in it.
 - The fee defaults to ARCE and is capped at `max_fee` (the CLI uses 10,000 base
   units = 0.0001 ARCE).
-- Failed transactions are free and leave no trace in state. Rejected nonce,
-  insufficient funds, or a bad signature means nothing was charged.
+- A transaction refused before it runs (wrong nonce, bad signature, expired,
+  or not enough to pay the fee) costs nothing. One that runs and then fails,
+  such as a transfer larger than your balance, still pays its fee, and nothing
+  else changes. `arned pay` previews the transfer first, so you see the failure
+  before signing.
 
 ### Encrypted memos (opt-in)
 
@@ -309,7 +312,7 @@ and memo, plus warnings:
 
 `ok` is false when the transfer could not execute, but the preview itself still
 succeeds. Scripts should check `ok` and `warnings` in `--json` output. Fee is the
-simulated fee; failed transactions are free in v1.
+simulated fee, which is charged even if the transfer then fails.
 
 Track the receipt:
 

@@ -844,7 +844,7 @@ func previewCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fee := receipt.Fee // failed transactions are free in v1
+			fee := receipt.Fee // charged even when the transfer fails
 			p := preview.Build(preview.Input{
 				Network: req.network, Signer: kp.Address, To: req.to, Asset: req.asset,
 				Symbol: info.Symbol, Decimals: decimals, Amount: units, Fee: fee,

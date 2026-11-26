@@ -66,12 +66,12 @@ a component requires a threat-model update in the same change.
 
 | Component | Threats | Mitigation | Residual risk |
 | --- | --- | --- | --- |
-| `internal/ledger` | Double spend, inflation, replay, refund fraud, partial application | Nonce and expiry checks, journaled atomic apply, conservation after every transaction and block, refund caps and no refund-of-refund, `LIMIT_EXCEEDED` before balances move | Failed transactions are free; account balances and transfer amounts are public, and only the shielded pool hides them |
+| `internal/ledger` | Double spend, inflation, replay, refund fraud, partial application | Nonce and expiry checks, journaled atomic apply, conservation after every transaction and block, refund caps and no refund-of-refund, `LIMIT_EXCEEDED` before balances move | Account balances and transfer amounts are public, and only the shielded pool hides them |
 | `internal/protocol` | Envelope malleability, cross-network replay, parser confusion | Closed envelope maps, deterministic CBOR, strict unknown-field rejection, domain separation | Wire-format changes need coordinated releases |
 | `internal/crypto` | Signature forgery, suite downgrade, partial hybrid signatures, secret leakage | Ed25519, BLS proof of possession, suite status, hybrid `ErrPartial`, `redact.Secret` with constant-time equality | Unaudited; the shared Rust core is not wired |
 | `internal/smt` | Forged inclusion proofs, root mismatch | SHA-256 sparse Merkle proofs verified against the committed root | Leaf padding costs O(256 − depth); no pruning proof |
 | `internal/storage` | Corruption, torn commits, schema downgrade | Checksums, one synced batch for block and state, schema version refusal | Data at rest is not encrypted by the node |
-| `internal/node` | Mempool flooding, halt, invalid block application | Caps, duplicate rejection, signature and replay checks, halt on conservation failure, optional pruning | No fee-on-failure; in-memory receipt and block maps |
+| `internal/node` | Mempool flooding, halt, invalid block application | Caps, duplicate rejection, signature and replay checks, halt on conservation failure, optional pruning | In-memory receipt and block maps |
 | `internal/consensus` | Equivocation, censorship, stalled chain, app divergence | CometBFT BFT finality above two-thirds power; ABCI 2.0 deterministic execution | Static validator set; devnet is a single producer |
 | `internal/p2p` | Eclipse, sybil, flooding, MITM, address poisoning | Handshake and network binding, consortium allowlist with PEX disabled, peer scoring and bans, connectivity reporting | No dialer, NAT traversal, or relay circuits; scores and bans are in memory |
 | `internal/profile` | Cross-network join, genesis substitution, seed poisoning | Identity, class, chain, and genesis pin checked before start; strict JSON; seed syntax and duplicate checks | `params` is informational; profile file integrity is the operator's responsibility |
@@ -134,7 +134,8 @@ a component requires a threat-model update in the same change.
 - MEV and ordering manipulation are unaddressed: deterministic ordering exists,
   but there is no fair ordering or encrypted mempool.
 - DoS at internet scale: rate limits, body caps, and peer scoring exist, but
-  there is no proof of work, fee-on-failure, or scrubbing tier.
+  there is no proof of work or scrubbing tier. Admitted transactions pay their
+  fee even when they fail, so failing transactions are not free spam.
 - Key compromise: no HSM/KMS, remote signer, or automated rotation. Social
   recovery and passkeys are libraries, not account protections.
 - Side channels in the Python implementation are not audited for constant time.

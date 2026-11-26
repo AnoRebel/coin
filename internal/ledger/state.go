@@ -163,13 +163,19 @@ func (s *State) Snapshot() map[string][]byte { return s.tree.Snapshot() }
 // Begin starts an atomic section.
 func (s *State) Begin() { s.depth++ }
 
-// Commit closes the innermost atomic section, keeping its writes.
+// Commit closes the innermost atomic section, keeping its writes. Inside an
+// enclosing section the writes join it, so rolling that section back still
+// undoes them; only the outermost commit forgets the undo records.
 func (s *State) Commit() {
 	if s.depth == 0 {
 		return
 	}
-	for len(s.journal) > 0 && s.journal[len(s.journal)-1].depth >= s.depth {
-		s.journal = s.journal[:len(s.journal)-1]
+	if s.depth == 1 {
+		s.journal = s.journal[:0]
+	} else {
+		for i := len(s.journal) - 1; i >= 0 && s.journal[i].depth >= s.depth; i-- {
+			s.journal[i].depth = s.depth - 1
+		}
 	}
 	s.depth--
 }
@@ -463,6 +469,9 @@ type AccountInfo struct {
 	Auth     string            `json:"auth"`
 	Balances map[string]uint64 `json:"balances"`
 }
+
+// Nonce returns the next nonce an address must sign with.
+func (s *State) Nonce(addr string) uint64 { return s.getUint(fmt.Sprintf(kNonce, addr)) }
 
 // Account returns an account read model. Created is false when the account has
 // no state yet.

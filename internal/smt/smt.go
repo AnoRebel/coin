@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"sync"
 )
 
 // Hash is a 32-byte digest.
@@ -60,6 +61,9 @@ type Tree struct {
 	trie   *node
 	root   Hash
 	dirty  bool
+	// cache guards the lazy rebuild: Root and Prove may be called by several
+	// readers at once, while writes happen under the caller's exclusive lock.
+	cache sync.Mutex
 }
 
 // New returns an empty tree.
@@ -132,6 +136,8 @@ func (t *Tree) Load(values map[string][]byte) {
 }
 
 func (t *Tree) rebuild() {
+	t.cache.Lock()
+	defer t.cache.Unlock()
 	if !t.dirty {
 		return
 	}

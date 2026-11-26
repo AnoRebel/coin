@@ -1369,7 +1369,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Runs the transaction exactly as a block would, including the fee charged when execution fails, and always rolls it back."
       }
     },
     "/v1/blocks/produce": {
@@ -3919,11 +3920,13 @@
             "format": "uint64"
           },
           "success": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "False when the transaction failed. Execution failures still use the nonce and pay the fee; nothing else changes."
           },
           "fee": {
             "type": "integer",
-            "format": "uint64"
+            "format": "uint64",
+            "description": "Fee charged in fee_asset base units. Also charged when an admitted transaction fails in execution; zero when it was refused at admission."
           },
           "fee_asset": {
             "type": "string"

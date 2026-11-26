@@ -489,3 +489,30 @@ def test_idempotent_writes(setup) -> None:
     )
     assert invalid.status_code == 400
     assert invalid.json()["error"]["code"] == "INVALID_ARGUMENT"
+
+
+def test_block_plan_builds_on_earlier_transactions() -> None:
+    node, keys = make_node()
+    funder, faucet = keys["funder"], keys["faucet"]
+    balance = node.state.balance(funder.address, "arce:devnet")
+    now = int(time.time())
+
+    def send(nonce: int, amount: int) -> str:
+        tx = types.Tx(
+            version=1, network=NETWORK, chain=types.chain_id(NETWORK), tx_type=types.TX_TRANSFER,
+            signer=funder.address, nonce=nonce, created_at=now, expires_at=now + 600,
+            fee_asset="arce:devnet", max_fee=10_000,
+            payload={"asset": "arce:devnet", "to": faucet.address, "amount": amount},
+        )
+        tx.sign(funder)
+        return node.submit_tx(cbor.encode(tx.to_cbor()))
+
+    first, second = send(0, 10), send(1, 10)
+    # Admitted against current state, but the first two leave too little.
+    send(2, balance - 3000)
+    block = node.produce_block(now)
+    assert block.tx_hashes == [first, second]
+    # The third may still succeed after a top-up, so it waits until it expires.
+    assert node.status()["mempool"] == 1
+    node.produce_block(now + 601)
+    assert node.status()["mempool"] == 0

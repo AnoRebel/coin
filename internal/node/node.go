@@ -415,8 +415,9 @@ func (n *Node) CheckRaw(raw []byte) (protocol.Tx, error) {
 	if err != nil {
 		return tx, err
 	}
-	n.mu.RLock()
-	defer n.mu.RUnlock()
+	// CheckTx writes to state and rolls back, so it needs the write lock.
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	if n.halted != "" {
 		return tx, errors.New("node is halted: " + n.halted)
 	}
@@ -426,8 +427,10 @@ func (n *Node) CheckRaw(raw []byte) (protocol.Tx, error) {
 // PrepareTxs decodes, filters, and canonically orders candidate transactions
 // for a proposal. It never includes more than maxTxs or maxBytes.
 func (n *Node) PrepareTxs(raws [][]byte, maxTxs, maxBytes int) [][]byte {
-	n.mu.RLock()
-	defer n.mu.RUnlock()
+	// A write lock: simulation applies transactions and rolls them back, so it
+	// must not overlap readers or another simulation.
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	if n.halted != "" || len(raws) == 0 {
 		return nil
 	}
@@ -459,16 +462,17 @@ func (n *Node) PrepareTxs(raws [][]byte, maxTxs, maxBytes int) [][]byte {
 		return info.Nonce
 	}
 	now := uint64(time.Now().Unix())
+	height := n.state.Height() + 1
 	out := make([][]byte, 0, len(ordered))
 	size := 0
+	// Plan on top of the transactions already chosen, then undo the plan.
+	n.state.Begin()
+	defer n.state.Rollback()
 	for _, tx := range ordered {
 		if len(out) >= maxTxs {
 			break
 		}
 		if tx.Nonce != next(tx.Signer) {
-			continue
-		}
-		if r := n.state.SimulateTx(tx, now, n.state.Height()+1); !r.Success {
 			continue
 		}
 		h, err := tx.Hash()
@@ -477,6 +481,9 @@ func (n *Node) PrepareTxs(raws [][]byte, maxTxs, maxBytes int) [][]byte {
 		}
 		raw := byHash[h]
 		if maxBytes > 0 && size+len(raw) > maxBytes {
+			continue
+		}
+		if !n.state.TryTx(tx, now, height) {
 			continue
 		}
 		out = append(out, raw)
@@ -562,7 +569,7 @@ func (n *Node) ProduceBlock(now uint64) (ledger.Block, error) {
 	}
 	selected := n.selectTxs()
 	prevMempool := n.mempool
-	// ApplyTx is atomic per transaction, so a failed tx leaves state intact.
+	// A failed tx keeps only its fee and nonce; ApplyTx rolls back the rest.
 	block, receipts, err := n.state.ApplyBlock(selected, now, n.state.Height()+1, n.cfg.Proposer)
 	if err != nil {
 		if errors.Is(err, ledger.ErrConservation) || errors.Is(err, ledger.ErrInvariant) {
@@ -570,18 +577,28 @@ func (n *Node) ProduceBlock(now uint64) (ledger.Block, error) {
 		}
 		return ledger.Block{}, err
 	}
+	// Drop what the block settled or made unusable: anything with a receipt
+	// (success or a charged failure), a nonce that is now used, or an expired
+	// transaction. One that cannot succeed yet stays until it expires.
+	done := make(map[string]bool, len(receipts))
+	for _, r := range receipts {
+		done[r.Hash] = true
+	}
+	nonces := map[string]uint64{}
 	n.mempool = map[string]protocol.Tx{}
 	for h, tx := range prevMempool {
-		kept := true
-		for _, r := range receipts {
-			if r.Hash == h && r.Success {
-				kept = false
-				break
-			}
+		if done[h] || (tx.ExpiresAt != 0 && now > tx.ExpiresAt) {
+			continue
 		}
-		if kept {
-			n.mempool[h] = tx
+		next, ok := nonces[tx.Signer]
+		if !ok {
+			next = n.state.Nonce(tx.Signer)
+			nonces[tx.Signer] = next
 		}
+		if tx.Nonce < next {
+			continue
+		}
+		n.mempool[h] = tx
 	}
 	if err := n.store.SaveCommit(block, n.state.Snapshot()); err != nil {
 		n.halted = "storage failure: " + err.Error()
@@ -640,6 +657,11 @@ func (n *Node) selectTxs() []protocol.Tx {
 		return info.Nonce
 	}
 	out := make([]protocol.Tx, 0, len(ordered))
+	now, height := uint64(time.Now().Unix()), n.state.Height()+1
+	// Plan on top of the transactions already chosen, so a signer's next
+	// transaction sees its earlier one, and one that would fail is left out.
+	n.state.Begin()
+	defer n.state.Rollback()
 	for _, tx := range ordered {
 		if len(out) >= n.cfg.MaxBlockTxs {
 			break
@@ -647,9 +669,7 @@ func (n *Node) selectTxs() []protocol.Tx {
 		if tx.Nonce != next(tx.Signer) {
 			continue
 		}
-		// Simulate against current state so obviously invalid txs do not block.
-		r := n.state.SimulateTx(tx, uint64(time.Now().Unix()), n.state.Height()+1)
-		if !r.Success {
+		if !n.state.TryTx(tx, now, height) {
 			continue
 		}
 		out = append(out, tx)
@@ -825,8 +845,9 @@ func (n *Node) Simulate(raw []byte) (ledger.Receipt, error) {
 	if err != nil {
 		return ledger.Receipt{}, err
 	}
-	n.mu.RLock()
-	defer n.mu.RUnlock()
+	// SimulateTx writes to state and rolls back, so it needs the write lock.
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	return n.state.SimulateTx(tx, uint64(time.Now().Unix()), n.state.Height()+1), nil
 }
 

@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -48,8 +49,16 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+// tx builds and signs a transaction. Admitted transactions use their nonce
+// even when execution fails, but most tests number nonces by successful
+// transactions only, so a nonce behind the account's next one is raised to
+// it. Pass a nonce ahead of the account to test BAD_NONCE, and apply one
+// built transaction twice to test replay.
 func (f *fixture) tx(t *testing.T, kp *protocol.KeyPair, typ string, payload map[string]any, nonce uint64) protocol.Tx {
 	t.Helper()
+	if next := f.state.getUint(fmt.Sprintf(kNonce, kp.Address)); nonce < next {
+		nonce = next
+	}
 	tx := protocol.Tx{
 		Version: protocol.CurrentTxVersion, Network: testNet, Chain: "arne-devnet-1",
 		Type: typ, Signer: kp.Address, Nonce: nonce, CreatedAt: 1_700_000_000,
@@ -150,16 +159,14 @@ func TestRefundLifecycle(t *testing.T) {
 	if got := f.state.Refunded(pay.Hash); got != 5_000_000 {
 		t.Fatalf("refunded = %d", got)
 	}
-	root := f.state.Root()
+	before := f.state.Snapshot()
 	over := f.apply(t, f.tx(t, f.bob, protocol.TxTransfer, map[string]any{
 		"asset": native, "to": f.alice.Address, "amount": uint64(1), "refund_of": pay.Hash,
 	}, 2))
 	if over.Success || over.Code != CodeRefundExceeded {
 		t.Fatalf("over-refund accepted: %+v", over)
 	}
-	if f.state.Root() != root {
-		t.Fatal("rejected refund changed state")
-	}
+	requireOnlyFeeCharged(t, f.state, before, over, f.bob.Address)
 	if err := f.state.CheckAll(); err != nil {
 		t.Fatal(err)
 	}
@@ -246,18 +253,16 @@ func TestRefundAndIntentAreExclusive(t *testing.T) {
 	}
 }
 
-func TestInsufficientFundsLeavesStateUnchanged(t *testing.T) {
+func TestInsufficientFundsChargesOnlyTheFee(t *testing.T) {
 	f := newFixture(t)
-	root := f.state.Root()
+	before := f.state.Snapshot()
 	r := f.apply(t, f.tx(t, f.alice, protocol.TxTransfer, map[string]any{
 		"asset": protocol.NativeAsset(testNet), "to": f.bob.Address, "amount": uint64(999_999_999_999),
 	}, 0))
 	if r.Success || r.Code != CodeInsufficientFunds {
 		t.Fatalf("expected insufficient funds, got %+v", r)
 	}
-	if f.state.Root() != root {
-		t.Fatal("failed tx changed state")
-	}
+	requireOnlyFeeCharged(t, f.state, before, r, f.alice.Address)
 }
 
 func TestNonceAndReplay(t *testing.T) {
@@ -401,7 +406,8 @@ func TestEscrowTimeout(t *testing.T) {
 	if rr := f.applyAt(t, f.tx(t, f.bob, protocol.TxReleaseEscrow, map[string]any{"id": id}, 0), timeout); !rr.Success {
 		t.Fatalf("beneficiary release after timeout: %+v", rr)
 	}
-	if got := f.state.Balance(f.bob.Address, native); got != 101_999_000 {
+	// Bob also paid one fee for his early, refused release attempt.
+	if got := f.state.Balance(f.bob.Address, native); got != 101_998_000 {
 		t.Fatalf("beneficiary balance = %d", got)
 	}
 	if rr := f.applyAt(t, f.tx(t, f.alice, protocol.TxRefundEscrow, map[string]any{"id": id}, 1), timeout); rr.Success || rr.Code != CodeEscrowClosed {
@@ -566,7 +572,7 @@ func TestSupplyCapEnforced(t *testing.T) {
 func TestBatchAtomicity(t *testing.T) {
 	f := newFixture(t)
 	native := protocol.NativeAsset(testNet)
-	root := f.state.Root()
+	before := f.state.Snapshot()
 	r := f.apply(t, f.tx(t, f.alice, protocol.TxBatch, map[string]any{
 		"items": []any{
 			map[string]any{"asset": native, "to": f.bob.Address, "amount": uint64(10)},
@@ -576,9 +582,8 @@ func TestBatchAtomicity(t *testing.T) {
 	if r.Success {
 		t.Fatal("failing batch succeeded")
 	}
-	if f.state.Root() != root {
-		t.Fatal("batch failure left partial state")
-	}
+	// Neither item moved; only the batch's fee was charged.
+	requireOnlyFeeCharged(t, f.state, before, r, f.alice.Address)
 }
 
 func TestBestEffortBatch(t *testing.T) {
@@ -1008,8 +1013,9 @@ func TestSubscriptionLifecycleAndLimits(t *testing.T) {
 	if r = charge(1, 1_000_000, start+20); r.Success || r.Code != CodeSubLimit {
 		t.Fatalf("over-period = %+v", r)
 	}
-	if got := f.state.Balance(f.bob.Address, native); got != bobAfter || got <= bobBefore {
-		t.Fatalf("failed charge moved value: %d -> %d", bobAfter, got)
+	// Bob signed the refused charge, so he pays its fee and nothing moves.
+	if got := f.state.Balance(f.bob.Address, native); got != bobAfter-r.Fee || got <= bobBefore {
+		t.Fatalf("failed charge moved value: %d -> %d (fee %d)", bobAfter, got, r.Fee)
 	}
 	if r = charge(1, 500_000, start+30); !r.Success {
 		t.Fatalf("remaining charge: %s %s", r.Code, r.Error)
@@ -1083,11 +1089,13 @@ func TestSubscriptionAuthorizationAndExpiry(t *testing.T) {
 		t.Fatalf("double cancel = %+v", r)
 	}
 
-	id2 := protocol.SubscriptionID(testNet, f.alice.Address, f.bob.Address, native, 2)
-	r = f.applyAt(t, f.tx(t, f.alice, protocol.TxCreateSub, map[string]any{
+	create := f.tx(t, f.alice, protocol.TxCreateSub, map[string]any{
 		"payee": f.bob.Address, "asset": native, "amount_per_period": uint64(1_000_000),
 		"period": uint64(3600), "total_cap": uint64(3_000_000), "expires_at": start + 200,
-	}, 2), start+10)
+	}, 2)
+	// The ID comes from the nonce the creation used.
+	id2 := protocol.SubscriptionID(testNet, f.alice.Address, f.bob.Address, native, create.Nonce)
+	r = f.applyAt(t, create, start+10)
 	if !r.Success {
 		t.Fatalf("expiring create: %s %s", r.Code, r.Error)
 	}
@@ -1230,18 +1238,20 @@ func TestDelegation(t *testing.T) {
 
 func TestBondRejections(t *testing.T) {
 	f := newFixture(t)
+	// Each case is built when it runs: every refused case uses a nonce.
 	cases := []struct {
-		name string
-		tx   protocol.Tx
-		code Code
+		name    string
+		typ     string
+		payload map[string]any
+		code    Code
 	}{
-		{"zero bond", f.tx(t, f.alice, protocol.TxBond, map[string]any{"amount": uint64(0)}, 0), CodeInvalidPayload},
-		{"bond above balance", f.tx(t, f.alice, protocol.TxBond, map[string]any{"amount": uint64(2_000_000_000)}, 0), CodeInsufficientFunds},
-		{"unbond without stake", f.tx(t, f.alice, protocol.TxUnbond, map[string]any{"amount": uint64(1)}, 0), CodeInsufficientStake},
-		{"delegate without stake", f.tx(t, f.alice, protocol.TxDelegate, map[string]any{"delegate": f.bob.Address}, 0), CodeInsufficientStake},
+		{"zero bond", protocol.TxBond, map[string]any{"amount": uint64(0)}, CodeInvalidPayload},
+		{"bond above balance", protocol.TxBond, map[string]any{"amount": uint64(2_000_000_000)}, CodeInsufficientFunds},
+		{"unbond without stake", protocol.TxUnbond, map[string]any{"amount": uint64(1)}, CodeInsufficientStake},
+		{"delegate without stake", protocol.TxDelegate, map[string]any{"delegate": f.bob.Address}, CodeInsufficientStake},
 	}
 	for _, tc := range cases {
-		if r := f.apply(t, tc.tx); r.Success || r.Code != tc.code {
+		if r := f.apply(t, f.tx(t, f.alice, tc.typ, tc.payload, 0)); r.Success || r.Code != tc.code {
 			t.Fatalf("%s = %+v, want %s", tc.name, r, tc.code)
 		}
 	}

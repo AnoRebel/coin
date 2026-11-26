@@ -415,21 +415,27 @@ class Node:
                 return expected[signer]
 
             now = int(time.time())
+            height = self.state.height() + 1
             out: list[bytes] = []
             size = 0
-            for tx in ordered:
-                if len(out) >= max_txs:
-                    break
-                if tx.nonce != next_nonce(tx.signer):
-                    continue
-                if not self.state.simulate_tx(tx, now, self.state.height() + 1).success:
-                    continue
-                raw = by_hash[tx.hash()]
-                if max_bytes > 0 and size + len(raw) > max_bytes:
-                    continue
-                out.append(raw)
-                size += len(raw)
-                expected[tx.signer] = tx.nonce + 1
+            # Plan on top of the transactions already chosen, then undo it.
+            self.state.begin()
+            try:
+                for tx in ordered:
+                    if len(out) >= max_txs:
+                        break
+                    if tx.nonce != next_nonce(tx.signer):
+                        continue
+                    raw = by_hash[tx.hash()]
+                    if max_bytes > 0 and size + len(raw) > max_bytes:
+                        continue
+                    if not self.state.try_tx(tx, now, height):
+                        continue
+                    out.append(raw)
+                    size += len(raw)
+                    expected[tx.signer] = tx.nonce + 1
+            finally:
+                self.state.rollback()
             return out
 
     def finalize_txs(
@@ -484,9 +490,14 @@ class Node:
             except (ledger.ConservationError, ledger.InvariantError) as exc:
                 self.halted = str(exc)
                 raise
-            applied = {r.hash for r in receipts if r.success}
+            # Drop what the block settled or made unusable: anything with a
+            # receipt, a nonce that is now used, or an expired transaction.
+            done = {r.hash for r in receipts}
             self.mempool = {
-                h: tx for h, tx in self.mempool.items() if h not in applied
+                h: tx for h, tx in self.mempool.items()
+                if h not in done
+                and not (tx.expires_at and now > tx.expires_at)
+                and tx.nonce >= self.state.nonce(tx.signer)
             }
             try:
                 snapshot = self.state.snapshot()
@@ -546,15 +557,22 @@ class Node:
             return expected[signer]
 
         selected: list[types.Tx] = []
-        for tx in ordered:
-            if len(selected) >= self.cfg.max_block_txs:
-                break
-            if tx.nonce != next_nonce(tx.signer):
-                continue
-            if not self.state.simulate_tx(tx, now, self.state.height() + 1).success:
-                continue
-            selected.append(tx)
-            expected[tx.signer] = tx.nonce + 1
+        height = self.state.height() + 1
+        # Plan on top of the transactions already chosen, so a signer's next
+        # transaction sees its earlier one, and one that would fail is left out.
+        self.state.begin()
+        try:
+            for tx in ordered:
+                if len(selected) >= self.cfg.max_block_txs:
+                    break
+                if tx.nonce != next_nonce(tx.signer):
+                    continue
+                if not self.state.try_tx(tx, now, height):
+                    continue
+                selected.append(tx)
+                expected[tx.signer] = tx.nonce + 1
+        finally:
+            self.state.rollback()
         return selected
 
     # --- events ---
