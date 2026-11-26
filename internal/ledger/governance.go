@@ -399,7 +399,7 @@ func (s *State) actionTreasuryBudget(action governance.Action, proposal *governa
 // treasurySpent sums the journal for one category and asset.
 func (s *State) treasurySpent(category, asset string) uint64 {
 	var total uint64
-	for _, key := range s.tree.Keys() {
+	for _, key := range s.keysWithPrefix("gov/treasury/") {
 		if !strings.HasPrefix(key, "gov/treasury/") {
 			continue
 		}

@@ -55,7 +55,7 @@ func (s *State) ShieldedNotes(owner shielded.Point, after string, limit int) ([]
 	out := []ShieldedNote{}
 	cursor := ""
 	pool := s.ShieldedPool()
-	for _, k := range s.tree.Keys() {
+	for _, k := range s.keysWithPrefix(prefix) {
 		if len(k) <= len(prefix) || k[:len(prefix)] != prefix {
 			continue
 		}
@@ -93,7 +93,7 @@ func (s *State) ShieldedNotes(owner shielded.Point, after string, limit int) ([]
 func (s *State) ShieldedReserves() []ShieldedReserve {
 	out := []ShieldedReserve{}
 	prefix := fmt.Sprintf("pool/%s/", PoolShielded)
-	for _, k := range s.tree.Keys() {
+	for _, k := range s.keysWithPrefix(prefix) {
 		if len(k) <= len(prefix) || k[:len(prefix)] != prefix {
 			continue
 		}

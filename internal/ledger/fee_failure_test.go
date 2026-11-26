@@ -106,18 +106,11 @@ func requireOnlyFeeCharged(t *testing.T, s *State, before map[string][]byte, r R
 		}
 	}
 	balance := fmt.Sprintf(kBalance, signer, r.FeeAsset)
-	if got, want := decodeUintOrZero(after[balance]), decodeUintOrZero(before[balance])-r.Fee; got != want {
+	if got, want := decodeUint(after[balance]), decodeUint(before[balance])-r.Fee; got != want {
 		t.Fatalf("signer fee balance = %d, want %d", got, want)
 	}
 	nonce := fmt.Sprintf(kNonce, signer)
-	if got, want := decodeUintOrZero(after[nonce]), decodeUintOrZero(before[nonce])+1; got != want {
+	if got, want := decodeUint(after[nonce]), decodeUint(before[nonce])+1; got != want {
 		t.Fatalf("signer nonce = %d, want %d", got, want)
 	}
-}
-
-func decodeUintOrZero(raw []byte) uint64 {
-	if raw == nil {
-		return 0
-	}
-	return decodeUint(raw)
 }

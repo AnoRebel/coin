@@ -19,6 +19,10 @@ type State struct {
 	tree    *smt.Tree
 	journal []journalEntry
 	depth   int
+	// held is, per asset, the sum of every balance/ and pool/ entry. It is
+	// derived data kept outside the tree, updated on every tree write, so
+	// CheckConservation is O(1) instead of a scan of the whole state.
+	held map[string]uint64
 
 	Network string
 	Chain   string
@@ -43,7 +47,7 @@ func NewState(network, chain string, params Params) (*State, error) {
 	if err := params.Validate(); err != nil {
 		return nil, err
 	}
-	s := &State{tree: smt.New(), Network: network, Chain: chain, Params: params}
+	s := &State{tree: smt.New(), held: map[string]uint64{}, Network: network, Chain: chain, Params: params}
 	if err := s.persistParams(); err != nil {
 		return nil, err
 	}
@@ -69,6 +73,7 @@ func StateFromSnapshot(network, chain string, params Params, values map[string][
 		return nil, err
 	}
 	s.tree.Load(values)
+	s.held = s.recountHeld()
 	// Only the base circuits: installing a newer one here would change the
 	// state root on restart and halt the node. Newer circuits come from
 	// install_shielded_circuit proposals.
@@ -189,9 +194,9 @@ func (s *State) Rollback() {
 		e := s.journal[len(s.journal)-1]
 		s.journal = s.journal[:len(s.journal)-1]
 		if e.had {
-			s.tree.Set(e.key, e.prev)
+			s.write(e.key, e.prev)
 		} else {
-			s.tree.Delete(e.key)
+			s.write(e.key, nil)
 		}
 	}
 	s.depth--
@@ -204,7 +209,7 @@ func (s *State) set(key string, value []byte) {
 		prev, had := s.tree.Get(key)
 		s.journal = append(s.journal, journalEntry{key: key, prev: prev, had: had, depth: s.depth})
 	}
-	s.tree.Set(key, value)
+	s.write(key, value)
 }
 
 func (s *State) del(key string) {
@@ -213,7 +218,58 @@ func (s *State) del(key string) {
 			s.journal = append(s.journal, journalEntry{key: key, prev: prev, had: true, depth: s.depth})
 		}
 	}
-	s.tree.Delete(key)
+	s.write(key, nil)
+}
+
+// write is the only path to the tree: it keeps the held totals in step.
+// A nil value deletes.
+func (s *State) write(key string, value []byte) {
+	if asset, ok := heldAsset(key); ok {
+		prev, _ := s.tree.Get(key)
+		s.held[asset] = s.held[asset] - decodeUint(prev) + decodeUint(value)
+	}
+	if value == nil {
+		s.tree.Delete(key)
+		return
+	}
+	s.tree.Set(key, value)
+}
+
+// heldAsset reports the asset of a balance/<addr>/<asset> or
+// pool/<pool>/<asset> key. Addresses, pool names, and asset IDs contain no
+// slash, so the asset is everything after the last one.
+func heldAsset(key string) (string, bool) {
+	if !strings.HasPrefix(key, "balance/") && !strings.HasPrefix(key, "pool/") {
+		return "", false
+	}
+	i := strings.LastIndexByte(key, '/')
+	return key[i+1:], true
+}
+
+// keysWithPrefix returns the live keys under prefix in sorted order. It scans
+// the state once without sorting it and sorts only the matches.
+// shortcut: still O(state) per call; add an ordered key index if a hot path
+// needs prefix scans on a large state.
+func (s *State) keysWithPrefix(prefix string) []string {
+	var out []string
+	s.tree.Range(func(k string, _ []byte) {
+		if strings.HasPrefix(k, prefix) {
+			out = append(out, k)
+		}
+	})
+	sort.Strings(out)
+	return out
+}
+
+// recountHeld sums held value per asset from scratch.
+func (s *State) recountHeld() map[string]uint64 {
+	out := map[string]uint64{}
+	s.tree.Range(func(k string, v []byte) {
+		if asset, ok := heldAsset(k); ok {
+			out[asset] += decodeUint(v)
+		}
+	})
+	return out
 }
 
 func (s *State) get(key string) ([]byte, bool) { return s.tree.Get(key) }
@@ -320,7 +376,7 @@ func (s *State) putAsset(a protocol.Asset) error {
 func (s *State) Assets() []string {
 	var out []string
 	prefix := "asset/"
-	for _, k := range s.tree.Keys() {
+	for _, k := range s.keysWithPrefix(prefix) {
 		if strings.HasPrefix(k, prefix) {
 			out = append(out, strings.TrimPrefix(k, prefix))
 		}
@@ -482,10 +538,11 @@ func (s *State) Account(addr string) (AccountInfo, bool) {
 		info.Auth = accountAuth(auth)
 	}
 	info.Nonce = s.getUint(fmt.Sprintf(kNonce, addr))
-	prefix := "balance/" + addr + "/"
-	for _, k := range s.tree.Keys() {
-		if strings.HasPrefix(k, prefix) {
-			info.Balances[strings.TrimPrefix(k, prefix)] = s.getUint(k)
+	// Every asset with a balance anywhere has a held total, and assets are
+	// few, so look each one up instead of scanning the state.
+	for asset := range s.held {
+		if raw, has := s.get(fmt.Sprintf(kBalance, addr, asset)); has {
+			info.Balances[asset] = decodeUint(raw)
 		}
 	}
 	return info, ok || info.Nonce > 0 || len(info.Balances) > 0
@@ -500,15 +557,7 @@ func (s *State) ensureAccount(addr string) {
 // CheckConservation verifies sum(balances)+pools+escrow+burned == supply for
 // one asset. It is consensus-critical and never optional.
 func (s *State) CheckConservation(asset string) error {
-	var balances uint64
-	for _, k := range s.tree.Keys() {
-		if strings.HasPrefix(k, "balance/") && strings.HasSuffix(k, "/"+asset) {
-			balances += s.getUint(k)
-		}
-		if strings.HasPrefix(k, "pool/") && strings.HasSuffix(k, "/"+asset) {
-			balances += s.getUint(k)
-		}
-	}
+	balances := s.held[asset]
 	held := s.getUint(fmt.Sprintf(kEscrowAmt, asset))
 	burned := s.Burned(asset)
 	supply := s.Supply(asset)
@@ -520,8 +569,21 @@ func (s *State) CheckConservation(asset string) error {
 	return nil
 }
 
-// CheckAll verifies conservation for every registered asset.
+// CheckAll verifies conservation for every registered asset. It also recounts
+// the running held totals that make per-transaction checks O(1), so a drift
+// in that bookkeeping cannot hide a supply bug past the end of a block.
 func (s *State) CheckAll() error {
+	recount := s.recountHeld()
+	for asset, sum := range recount {
+		if s.held[asset] != sum {
+			return fmt.Errorf("%w: held total for %s is %d, recount %d", ErrInvariant, asset, s.held[asset], sum)
+		}
+	}
+	for asset, sum := range s.held {
+		if sum != 0 && recount[asset] != sum {
+			return fmt.Errorf("%w: held total for %s is %d, recount %d", ErrInvariant, asset, sum, recount[asset])
+		}
+	}
 	for _, id := range s.Assets() {
 		if err := s.CheckConservation(id); err != nil {
 			return err

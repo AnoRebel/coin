@@ -31,7 +31,7 @@ func (s *State) Delegation(addr string) string {
 func (s *State) Unbonding(addr string) ([]UnbondingEntry, error) {
 	prefix := "unbonding/" + addr + "/"
 	out := []UnbondingEntry{}
-	for _, k := range s.tree.Keys() {
+	for _, k := range s.keysWithPrefix(prefix) {
 		if !strings.HasPrefix(k, prefix) {
 			continue
 		}
@@ -64,7 +64,7 @@ func (s *State) unbondingAt(key string) (UnbondingEntry, error) {
 // BondedStake returns every account with bonded stake.
 func (s *State) BondedStake() map[string]uint64 {
 	out := map[string]uint64{}
-	for _, k := range s.tree.Keys() {
+	for _, k := range s.keysWithPrefix("stake/") {
 		if !strings.HasPrefix(k, "stake/") {
 			continue
 		}
@@ -78,7 +78,7 @@ func (s *State) BondedStake() map[string]uint64 {
 // Delegations returns every non-empty delegation.
 func (s *State) Delegations() map[string]string {
 	out := map[string]string{}
-	for _, k := range s.tree.Keys() {
+	for _, k := range s.keysWithPrefix("delegation/") {
 		if !strings.HasPrefix(k, "delegation/") {
 			continue
 		}
@@ -185,7 +185,7 @@ func (s *State) execDelegate(tx protocol.Tx, _ uint64, r *Receipt) error {
 func (s *State) execWithdrawUnbonded(tx protocol.Tx, now uint64, r *Receipt) error {
 	prefix := "unbonding/" + tx.Signer + "/"
 	var total uint64
-	for _, k := range s.tree.Keys() {
+	for _, k := range s.keysWithPrefix(prefix) {
 		if !strings.HasPrefix(k, prefix) {
 			continue
 		}
@@ -217,7 +217,7 @@ func (s *State) execWithdrawUnbonded(tx protocol.Tx, now uint64, r *Receipt) err
 func (s *State) CheckStake() error {
 	native := protocol.NativeAsset(s.Network)
 	var stake uint64
-	for _, k := range s.tree.Keys() {
+	for _, k := range s.keysWithPrefix("stake/") {
 		if strings.HasPrefix(k, "stake/") {
 			stake += s.getUint(k)
 		}
@@ -226,7 +226,7 @@ func (s *State) CheckStake() error {
 		return fmt.Errorf("%w: staked pool %d != stake %d", ErrInvariant, got, stake)
 	}
 	var unbonding uint64
-	for _, k := range s.tree.Keys() {
+	for _, k := range s.keysWithPrefix("unbonding/") {
 		if !strings.HasPrefix(k, "unbonding/") {
 			continue
 		}

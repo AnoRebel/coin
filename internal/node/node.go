@@ -458,8 +458,7 @@ func (n *Node) PrepareTxs(raws [][]byte, maxTxs, maxBytes int) [][]byte {
 		if v, ok := expected[signer]; ok {
 			return v
 		}
-		info, _ := n.state.Account(signer)
-		return info.Nonce
+		return n.state.Nonce(signer)
 	}
 	now := uint64(time.Now().Unix())
 	height := n.state.Height() + 1
@@ -653,8 +652,7 @@ func (n *Node) selectTxs() []protocol.Tx {
 		if v, ok := expected[signer]; ok {
 			return v
 		}
-		info, _ := n.state.Account(signer)
-		return info.Nonce
+		return n.state.Nonce(signer)
 	}
 	out := make([]protocol.Tx, 0, len(ordered))
 	now, height := uint64(time.Now().Unix()), n.state.Height()+1

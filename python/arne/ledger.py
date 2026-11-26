@@ -204,6 +204,13 @@ def _encode_uint(value: int) -> bytes:
     return value.to_bytes(8, "big")
 
 
+def _held_asset(key: str) -> str | None:
+    """The asset of a balance/<addr>/<asset> or pool/<pool>/<asset> key."""
+    if key.startswith(("balance/", "pool/")):
+        return key[key.rindex("/") + 1:]
+    return None
+
+
 def _decode_uint(raw: bytes | None) -> int:
     if not raw or len(raw) != 8:
         return 0
@@ -259,6 +266,9 @@ class State:
         self.chain = chain
         self.params = params
         self.tree = smt.Tree()
+        # Per asset, the sum of every balance/ and pool/ entry: derived data
+        # kept outside the tree so check_conservation is O(1).
+        self._held: dict[str, int] = {}
         self._journal: list[tuple[str, bytes | None, str]] = []
         self._depth = 0
         self._persist_params()
@@ -271,6 +281,7 @@ class State:
     ) -> State:
         state = cls(network, chain, params)
         state.tree.load(values)
+        state._held = state._recount_held()
         # Only the base circuits: a newer one here would change the state root
         # on restart. Newer circuits come from install_shielded_circuit.
         state._install_circuits(shielded.base_circuits())
@@ -310,10 +321,7 @@ class State:
             return
         while self._journal and int(self._journal[-1][2]) >= self._depth:
             key, prev, _ = self._journal.pop()
-            if prev is None:
-                self.tree.delete(key)
-            else:
-                self.tree.set(key, prev)
+            self._write(key, prev)
         self._depth -= 1
         self._reload_params()
 
@@ -321,14 +329,37 @@ class State:
         if self._depth > 0:
             prev = self.tree.get(key)
             self._journal.append((key, prev, self._depth))
-        self.tree.set(key, value)
+        self._write(key, value)
 
     def _del(self, key: str) -> None:
         if self._depth > 0:
             prev = self.tree.get(key)
             if prev is not None:
                 self._journal.append((key, prev, self._depth))
-        self.tree.delete(key)
+        self._write(key, None)
+
+    def _write(self, key: str, value: bytes | None) -> None:
+        """The only path to the tree; keeps the held totals in step."""
+        asset = _held_asset(key)
+        if asset is not None:
+            delta = _decode_uint(value) - _decode_uint(self.tree.get(key))
+            self._held[asset] = self._held.get(asset, 0) + delta
+        if value is None:
+            self.tree.delete(key)
+        else:
+            self.tree.set(key, value)
+
+    def _keys_with_prefix(self, prefix: str) -> list[str]:
+        """Live keys under prefix, sorted; sorts only the matches."""
+        return sorted(k for k in self.tree.values if k.startswith(prefix))
+
+    def _recount_held(self) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for key, value in self.tree.values.items():
+            asset = _held_asset(key)
+            if asset is not None:
+                out[asset] = out.get(asset, 0) + _decode_uint(value)
+        return out
 
     def _get(self, key: str) -> bytes | None:
         return self.tree.get(key)
@@ -441,7 +472,7 @@ class State:
         self._set(K_ASSET % asset.id, cbor.encode(asset.to_cbor()))
 
     def assets(self) -> list[str]:
-        return sorted(k[len("asset/"):] for k in self.tree.keys() if k.startswith("asset/"))
+        return sorted(k[len("asset/"):] for k in self._keys_with_prefix("asset/") if k.startswith("asset/"))
 
     def _require_asset(self, asset_id: str) -> None:
         if self.asset(asset_id) is None:
@@ -510,7 +541,7 @@ class State:
         prefix = "unbonding/" + addr + "/"
         return [
             self._unbonding_at(key)
-            for key in self.tree.keys()
+            for key in self._keys_with_prefix(prefix)
             if key.startswith(prefix)
         ]
 
@@ -529,7 +560,7 @@ class State:
 
     def bonded_stake(self) -> dict[str, int]:
         out: dict[str, int] = {}
-        for key in self.tree.keys():
+        for key in self._keys_with_prefix("stake/"):
             if key.startswith("stake/"):
                 amount = self._get_uint(key)
                 if amount > 0:
@@ -538,7 +569,7 @@ class State:
 
     def delegations(self) -> dict[str, str]:
         out: dict[str, str] = {}
-        for key in self.tree.keys():
+        for key in self._keys_with_prefix("delegation/"):
             if key.startswith("delegation/"):
                 raw = self._get(key)
                 if raw:
@@ -553,10 +584,11 @@ class State:
         if auth is not None:
             info.auth = auth.decode()
         info.nonce = self._get_uint(K_NONCE % addr)
-        prefix = "balance/" + addr + "/"
-        for key in self.tree.keys():
-            if key.startswith(prefix):
-                info.balances[key[len(prefix):]] = self._get_uint(key)
+        # Assets are few; look each up instead of scanning the state.
+        for asset in self._held:
+            raw = self._get(K_BALANCE % (addr, asset))
+            if raw is not None:
+                info.balances[asset] = _decode_uint(raw)
         exists = auth is not None or info.nonce > 0 or bool(info.balances)
         return info, exists
 
@@ -567,12 +599,7 @@ class State:
     # --- conservation ---
 
     def check_conservation(self, asset: str) -> None:
-        total = 0
-        for key in self.tree.keys():
-            if key.startswith("balance/") and key.endswith("/" + asset):
-                total += self._get_uint(key)
-            if key.startswith("pool/") and key.endswith("/" + asset):
-                total += self._get_uint(key)
+        total = self._held.get(asset, 0)
         held = self._get_uint(K_ESCROW_AMT % asset)
         burned = self.burned(asset)
         supply = self.supply(asset)
@@ -583,6 +610,15 @@ class State:
             )
 
     def check_all(self) -> None:
+        """Conservation for every asset, after recounting the held totals that
+        make per-transaction checks O(1), so drift cannot outlive a block."""
+        recount = self._recount_held()
+        for asset in set(recount) | set(self._held):
+            if recount.get(asset, 0) != self._held.get(asset, 0):
+                raise InvariantError(
+                    f"held total for {asset} is {self._held.get(asset, 0)}, "
+                    f"recount {recount.get(asset, 0)}"
+                )
         for asset_id in self.assets():
             self.check_conservation(asset_id)
         self.check_stake()
@@ -1230,7 +1266,7 @@ class State:
     def _exec_withdraw_unbonded(self, tx: Tx, now: int, receipt: Receipt) -> None:
         prefix = "unbonding/" + tx.signer + "/"
         total = 0
-        for key in list(self.tree.keys()):
+        for key in self._keys_with_prefix(prefix):
             if not key.startswith(prefix):
                 continue
             entry = self._unbonding_at(key)
@@ -1248,7 +1284,7 @@ class State:
     def check_stake(self) -> None:
         native = types.native_asset(self.network)
         stake = sum(
-            self._get_uint(key) for key in self.tree.keys() if key.startswith("stake/")
+            self._get_uint(key) for key in self._keys_with_prefix("stake/") if key.startswith("stake/")
         )
         if self.pool_balance(POOL_STAKED, native) != stake:
             raise InvariantError(
@@ -1256,7 +1292,7 @@ class State:
             )
         unbonding = sum(
             self._unbonding_at(key).amount
-            for key in self.tree.keys()
+            for key in self._keys_with_prefix("unbonding/")
             if key.startswith("unbonding/")
         )
         if self.pool_balance(POOL_UNBONDING, native) != unbonding:
@@ -1524,7 +1560,7 @@ class State:
 
     def _treasury_spent(self, category: str, asset: str) -> int:
         total = 0
-        for key in self.tree.keys():
+        for key in self._keys_with_prefix("gov/treasury/"):
             if not key.startswith("gov/treasury/"):
                 continue
             raw = self._get(key)
@@ -1645,7 +1681,7 @@ class State:
         prefix = f"pool/{POOL_SHIELDED}/"
         return [
             {"asset": key[len(prefix):], "amount": self._get_uint(key)}
-            for key in sorted(self.tree.keys())
+            for key in self._keys_with_prefix(prefix)
             if key.startswith(prefix)
         ]
 
@@ -1656,7 +1692,7 @@ class State:
         pool = self.shielded_pool()
         notes: list[dict[str, Any]] = []
         cursor = ""
-        for key in sorted(self.tree.keys()):
+        for key in self._keys_with_prefix(prefix):
             if not key.startswith(prefix):
                 continue
             cm_hex = key[len(prefix):]

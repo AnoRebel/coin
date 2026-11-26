@@ -410,8 +410,7 @@ class Node:
 
             def next_nonce(signer: str) -> int:
                 if signer not in expected:
-                    info, _ = self.state.account(signer)
-                    expected[signer] = info.nonce
+                    expected[signer] = self.state.nonce(signer)
                 return expected[signer]
 
             now = int(time.time())
@@ -552,8 +551,7 @@ class Node:
 
         def next_nonce(signer: str) -> int:
             if signer not in expected:
-                info, _ = self.state.account(signer)
-                expected[signer] = info.nonce
+                expected[signer] = self.state.nonce(signer)
             return expected[signer]
 
         selected: list[types.Tx] = []

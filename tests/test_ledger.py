@@ -740,3 +740,41 @@ def test_bond_rejections(f: Fixture) -> None:
     assert f.apply(f.tx(f.alice, types.TX_BOND, {"amount": 1_000_000}, 0)).success
     receipt = f.apply(f.tx(f.alice, types.TX_DELEGATE, {"delegate": "arce-mainnet1qxyz"}, 1))
     assert not receipt.success and receipt.code == ledger.DELEGATION
+
+
+def test_held_totals_track_every_write(f: Fixture) -> None:
+    """The O(1) conservation check relies on running totals; successful,
+    charged-failure, admission-failure, simulated, and mempool-checked
+    transactions must all leave them equal to a full recount."""
+    import random
+
+    rng = random.Random(5)
+    people = [f.alice, f.bob, f.carol]
+    for step in range(200):
+        sender, to = rng.choice(people), rng.choice(people)
+        kind = rng.randrange(4)
+        if kind == 0:
+            tx = f.tx(sender, types.TX_TRANSFER, {"asset": NATIVE, "to": to.address, "amount": rng.randrange(1, 300_000_000)}, 0)
+        elif kind == 1:
+            tx = f.tx(sender, types.TX_BATCH, {"items": [
+                {"asset": NATIVE, "to": to.address, "amount": 5},
+                {"asset": NATIVE, "to": to.address, "amount": rng.randrange(1, 300_000_000)},
+            ]}, 0)
+        elif kind == 2:
+            tx = f.tx(sender, types.TX_TRANSFER, {"asset": NATIVE, "to": to.address, "amount": 1}, 1_000_000)
+        else:
+            tx = f.tx(sender, types.TX_TRANSFER, {"asset": NATIVE, "to": to.address, "amount": rng.randrange(1, 1000)}, 0)
+        mode = rng.randrange(3)
+        if mode == 0:
+            f.state.simulate_tx(tx, NOW, 1)
+        elif mode == 1:
+            try:
+                f.state.check_tx(tx, NOW)
+            except ledger.LedgerError:
+                pass
+        else:
+            f.apply(tx)
+        held = {k: v for k, v in f.state._held.items() if v}
+        recount = {k: v for k, v in f.state._recount_held().items() if v}
+        assert held == recount, step
+    f.state.check_all()

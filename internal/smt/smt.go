@@ -130,6 +130,16 @@ func (t *Tree) Keys() []string {
 	return keys
 }
 
+// Range calls fn for every live key in no particular order, without copying.
+// fn must not modify the tree or keep the value.
+func (t *Tree) Range(fn func(key string, value []byte)) {
+	for k, v := range t.values {
+		if v != nil {
+			fn(k, v)
+		}
+	}
+}
+
 // Snapshot returns a copy of live key/value pairs.
 func (t *Tree) Snapshot() map[string][]byte {
 	m := make(map[string][]byte, len(t.values))
