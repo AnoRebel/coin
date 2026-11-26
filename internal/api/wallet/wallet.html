@@ -434,9 +434,10 @@ async function loadHistory() {
     body.append(line);
   }
   $("history-table").hidden = history.rows.length === 0;
+  const blocks = history.scanned === 1 ? "block" : `${history.scanned} blocks`;
   note.textContent = history.rows.length
-    ? `looked back ${history.scanned} block(s)` + (history.truncated ? ", older transactions not shown" : "")
-    : `no transfers in the last ${history.scanned} block(s)`;
+    ? `From the last ${blocks}` + (history.truncated ? "; older transfers are not shown." : ".")
+    : `No transfers in the last ${blocks}.`;
 }
 
 // --- wallet lifecycle -----------------------------------------------------
@@ -716,7 +717,7 @@ async function mergeNotes() {
       await sendShielded("shielded_transfer", {
         asset, inputs, outputs: [mod.outputPayload(out)],
         net_r: await mod.netBlinding(picked, [merged]),
-      }, "merge-status", "merged.");
+      }, "merge-status", `Merged ${picked.length} ${assetInfo(asset).symbol} notes into one.`);
       // If the notes list failed to reload, never pick these again.
       for (const note of picked) note.spent = true;
     }

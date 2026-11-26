@@ -57,3 +57,45 @@ func TestCircuitUpgradeThroughGovernance(t *testing.T) {
 		t.Fatal("undo left the circuit installed")
 	}
 }
+
+// TestCircuitInstallThroughProposal runs the real path: bonded voters submit,
+// vote, queue, and execute a suite_change proposal, and only then does the
+// pool accept version 3 proofs.
+func TestCircuitInstallThroughProposal(t *testing.T) {
+	f := newGovernanceFixture(t, 0)
+	f.state.del(shielded.CircuitKey(shielded.RangeVersion))
+	f.ensureBonded(t, f.alice, 1_700_000_100)
+	f.ensureBonded(t, f.bob, 1_700_000_100)
+	install := []any{map[string]any{
+		"type": "install_shielded_circuit", "params": map[string]any{"version": uint64(shielded.RangeVersion)},
+	}}
+
+	// The wrong proposal kind fails at execution and leaves the pool alone.
+	wrong := f.runProposal(t, f.alice, proposalInput{kind: "parameter", actions: install}, 1_700_000_100)
+	st, err := f.state.Governance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Get(wrong); p.Status != governance.Failed {
+		t.Fatalf("parameter-kind install status = %s", p.Status)
+	}
+	if _, ok := f.state.ShieldedPool().Circuit(shielded.RangeVersion); ok {
+		t.Fatal("a failed proposal installed the circuit")
+	}
+
+	id := f.runProposal(t, f.alice, proposalInput{kind: "suite_change", actions: install}, 1_700_500_000)
+	st, err = f.state.Governance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := st.Get(id); p.Status != governance.Executed {
+		t.Fatalf("suite_change status = %s", p.Status)
+	}
+	c, ok := f.state.ShieldedPool().Circuit(shielded.RangeVersion)
+	if !ok || c.ActivatedAt != int64(f.state.Height()) {
+		t.Fatalf("circuit = %+v ok=%v height=%d", c, ok, f.state.Height())
+	}
+	if err := f.state.CheckAll(); err != nil {
+		t.Fatal(err)
+	}
+}
