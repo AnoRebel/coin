@@ -20,6 +20,7 @@ PAYLOAD_RULES = {
     "shield": "arne-shield-payload",
     "shielded_transfer": "arne-shielded-transfer-payload",
     "unshield": "arne-unshield-payload",
+    "rotate_consensus_key": "arne-rotate-consensus-key-payload",
 }
 
 
@@ -83,7 +84,7 @@ def main() -> None:
     payloads(load("ledger.json"), found)
     missing = sorted(set(PAYLOAD_RULES) - set(found))
     if missing:
-        sys.exit(f"ledger vectors lack shielded payloads: {missing}")
+        sys.exit(f"ledger vectors lack payloads: {missing}")
     print(f"cddl: {len(cases)} shielded encodings and {sum(found.values())} payloads match")
 
 

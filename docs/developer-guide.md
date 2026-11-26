@@ -958,6 +958,32 @@ accounting, and `spec/vectors/ledger.json` drives both implementations through
 bonding, unbonding, failed withdrawals, delegation, cycles, and withdrawal
 after maturity.
 
+### Consensus keys
+
+The ledger tracks CometBFT's validator keys so it can change them. At
+`InitChain` the app records every Ed25519 genesis validator:
+
+```text
+consensus_key/<hex pubkey>/power   voting power, 0 once retired
+consensus_key/<hex pubkey>/since   height it became active (0 at genesis)
+```
+
+`rotate_consensus_key` takes `{old, new, old_sig, new_sig}`. Both keys sign
+`cbor({domain: "arne-rotate-consensus-key-v1", chain, old, new})`. The old key
+must be active, the new key must never have existed, and the old key must not
+have become active in the current block. On success the old key's power drops
+to 0, the new key takes it, and the receipt carries a `rotate_consensus_key`
+event with `old`, `new`, and `power`. `ledger.ValidatorUpdates(receipts)`
+turns those events into `FinalizeBlock` validator updates, `(old, 0)` then
+`(new, power)`, in transaction order. Failed transactions keep no events, and
+the rules above keep every key unique within a block, so CometBFT never
+receives a conflicting update.
+
+The Python bridge passes the genesis validators in `init_chain` and returns
+`validator_updates` from `finalize_block`, so a mixed network agrees on the
+validator set. `TestDifferentialConsensusKeyRotation` replays valid and
+refused rotations through both ledgers.
+
 ## Slashing
 
 `internal/slashing` (mirrored by `python/arne/slashing.py`) accepts evidence,

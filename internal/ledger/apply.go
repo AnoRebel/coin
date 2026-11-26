@@ -394,6 +394,8 @@ func (s *State) execute(tx protocol.Tx, now uint64, r *Receipt) error {
 		return s.execShieldedTransfer(tx, r)
 	case protocol.TxUnshield:
 		return s.execUnshield(tx, r)
+	case protocol.TxRotateConsensusKey:
+		return s.execRotateConsensusKey(tx, r)
 	default:
 		return txErr(CodeInvalidPayload, "unsupported tx type %q", tx.Type)
 	}

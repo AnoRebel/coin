@@ -47,9 +47,6 @@ type Cluster struct {
 // Init creates count homes with a shared genesis and mutual persistent peers.
 // Zero ports pick free localhost ports.
 func Init(root, network string, count int, interval time.Duration, p2pBase, rpcBase int) (*Cluster, error) {
-	if count < 1 {
-		return nil, fmt.Errorf("multinode: at least one node is required")
-	}
 	if _, err := protocol.NetworkClass(network); err != nil {
 		return nil, err
 	}
@@ -59,6 +56,18 @@ func Init(root, network string, count int, interval time.Duration, p2pBase, rpcB
 	}
 	faucet, _, err := protocol.NewKeyPair(network)
 	if err != nil {
+		return nil, err
+	}
+	return InitWithKeys(root, network, count, interval, p2pBase, rpcBase, funder, faucet)
+}
+
+// InitWithKeys is Init with the genesis funder and faucet accounts given, so a
+// devnet started from separate processes can be funded from a known mnemonic.
+func InitWithKeys(root, network string, count int, interval time.Duration, p2pBase, rpcBase int, funder, faucet *protocol.KeyPair) (*Cluster, error) {
+	if count < 1 {
+		return nil, fmt.Errorf("multinode: at least one node is required")
+	}
+	if _, err := protocol.NetworkClass(network); err != nil {
 		return nil, err
 	}
 	genesis := node.DevnetGenesis(network, uint64(time.Now().Unix()), funder, faucet)

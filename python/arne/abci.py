@@ -8,18 +8,29 @@ hash for the same decided transactions.
 Run it with ``python -m arne.abci --genesis <cometbft genesis.json>``. The
 genesis file is the same one the Go node uses; its ``app_state`` is the ledger
 genesis.
+
+As a standalone validator it runs under ``arned start --app-cmd``: CometBFT
+handles peers and consensus, and with ``--listen`` this process also serves
+the REST API from the ledger it executes. ``--cometbft-rpc`` lets that API
+forward submitted transactions into the consensus mempool.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import logging
+import os
+import socket
 import sys
 import threading
+import urllib.request
 from pathlib import Path
 from typing import Any
 
 from . import ledger, node, types
+from .keys import KeyPair, keypair_from_mnemonic
 
 ACCEPT = "accept"
 REJECT = "reject"
@@ -57,10 +68,13 @@ def genesis_from_document(document: dict[str, Any]) -> ledger.Genesis:
 class App:
     """Minimal ABCI 2.0 app backed by the Python node."""
 
-    def __init__(self, genesis: ledger.Genesis, store: node.Store) -> None:
+    def __init__(
+        self, genesis: ledger.Genesis, store: node.Store, faucet: KeyPair | None = None
+    ) -> None:
         cfg = node.Config(
             network=genesis.network, chain=genesis.chain, params=genesis.params,
             proposer="", devnet=types.network_class(genesis.network) == "devnet",
+            faucet=faucet,
         )
         self.node = node.Node.open(cfg, genesis, store)
         self.lock = threading.RLock()
@@ -74,13 +88,16 @@ class App:
                 "app_hash": self.node.state.root().hex(),
             }
 
-    def init_chain(self, chain_id: str) -> dict[str, Any]:
+    def init_chain(
+        self, chain_id: str, validators: list[tuple[bytes, int]] | None = None
+    ) -> dict[str, Any]:
         with self.lock:
             if chain_id and chain_id != self.node.cfg.chain:
                 raise ValueError(
                     f"genesis chain {chain_id!r} does not match node chain "
                     f"{self.node.cfg.chain!r}"
                 )
+            self.node.init_validators(validators or [])
             return {"app_hash": self.node.state.root().hex()}
 
     def check_tx(self, raw: bytes) -> dict[str, Any]:
@@ -120,6 +137,10 @@ class App:
             return {
                 "app_hash": self.node.state.root().hex(),
                 "tx_results": results,
+                "validator_updates": [
+                    {"pub_key": pub.hex(), "power": power}
+                    for pub, power in ledger.validator_updates(receipts)
+                ],
             }
 
     def commit(self) -> dict[str, Any]:
@@ -162,7 +183,13 @@ def dispatch(app: App, request: dict[str, Any]) -> dict[str, Any]:
     if method == "info":
         return app.info()
     if method == "init_chain":
-        return app.init_chain(str(request.get("chain_id", "")))
+        return app.init_chain(
+            str(request.get("chain_id", "")),
+            [
+                (bytes.fromhex(v["pub_key"]), int(v["power"]))
+                for v in request.get("validators") or []
+            ],
+        )
     if method == "check_tx":
         return app.check_tx(_decode(request["tx"]))
     if method == "prepare_proposal":
@@ -202,11 +229,66 @@ def serve(app: App, stdin, stdout) -> None:
         stdout.flush()
 
 
+def cometbft_broadcaster(rpc: str):
+    """Return a submit hook that hands a transaction to CometBFT's mempool
+    through its JSON-RPC broadcast_tx_sync, raising on rejection."""
+    url = rpc.replace("tcp://", "http://", 1).rstrip("/")
+
+    def submit(raw: bytes) -> None:
+        body = json.dumps({
+            "jsonrpc": "2.0", "id": 1, "method": "broadcast_tx_sync",
+            "params": {"tx": base64.b64encode(raw).decode()},
+        }).encode()
+        request = urllib.request.Request(
+            url, data=body, headers={"Content-Type": "application/json"}
+        )
+        with urllib.request.urlopen(request, timeout=10) as response:
+            reply = json.load(response)
+        if "error" in reply:
+            raise ledger.LedgerError(ledger.INVALID_SCHEMA, str(reply["error"]))
+        result = reply.get("result") or {}
+        if int(result.get("code", 0)) != 0:
+            raise ledger.LedgerError(ledger.INVALID_SCHEMA, result.get("log") or "rejected")
+
+    return submit
+
+
+def serve_api(app: App, listen: str, rpc: str) -> None:
+    """Serve the REST API in a background thread from the consensus ledger."""
+    import uvicorn
+
+    from .api import ApiConfig, create_app
+
+    if rpc:
+        app.node.submit = cometbft_broadcaster(rpc)
+    host, _, port = listen.rpartition(":")
+    # Bind here, in the main thread: a port that is taken must stop the
+    # validator at start-up rather than leave it signing with no API.
+    sock = socket.create_server((host or "127.0.0.1", int(port)))
+    api = create_app(app.node, ApiConfig(devnet=app.node.cfg.devnet))
+    # Logs go to stderr: stdout carries the bridge protocol.
+    logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
+    config = uvicorn.Config(api, log_level="warning", access_log=False, log_config=None)
+    server = uvicorn.Server(config)
+    threading.Thread(
+        target=server.run, kwargs={"sockets": [sock]}, name="arne-api", daemon=True
+    ).start()
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="arne.abci")
     parser.add_argument("--genesis", required=True, help="CometBFT genesis.json")
     parser.add_argument("--data-dir", default="", help="optional persistent store directory")
+    parser.add_argument("--listen", default="", help="serve the REST API on host:port")
+    parser.add_argument(
+        "--cometbft-rpc", default="", help="CometBFT RPC address the API submits through"
+    )
     args = parser.parse_args(argv)
+
+    # The bridge owns the real stdout. Point fd 1 at stderr so a stray print
+    # from any library cannot corrupt the protocol stream.
+    bridge = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
+    os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
 
     document = json.loads(Path(args.genesis).read_text())
     genesis = genesis_from_document(document)
@@ -215,8 +297,14 @@ def main(argv: list[str] | None = None) -> int:
         store = node.FileStore(args.data_dir)
     else:
         store = node.MemoryStore()
-    app = App(genesis, store)
-    serve(app, sys.stdin.buffer, sys.stdout.buffer)
+    faucet = None
+    phrase = os.environ.get("ARNE_MNEMONIC", "")
+    if phrase and types.network_class(genesis.network) == "devnet":
+        faucet = keypair_from_mnemonic(phrase, "", 0, 0, 1, genesis.network)
+    app = App(genesis, store, faucet)
+    if args.listen:
+        serve_api(app, args.listen, args.cometbft_rpc)
+    serve(app, sys.stdin.buffer, bridge)
     return 0
 
 

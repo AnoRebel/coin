@@ -76,6 +76,8 @@ func startCmd() *cobra.Command {
 		clockUnsafe      time.Duration
 		clockInterval    time.Duration
 		channelRetention time.Duration
+		appCmd           string
+		signerAddr       string
 		auth             authOptions
 	)
 	cmd := &cobra.Command{
@@ -129,6 +131,11 @@ func startCmd() *cobra.Command {
 				// Keeps the phrase out of process listings and compose files.
 				mnemonic = os.Getenv("ARNE_MNEMONIC")
 			}
+			if signerAddr != "" {
+				if _, err := os.Stat(cfg.GenesisFile()); err != nil {
+					return fmt.Errorf("--priv-validator-laddr needs an existing genesis at %s; create the network with the key on the signer host (for example `arned testnet init`)", cfg.GenesisFile())
+				}
+			}
 			genDoc, created, mnemonic, err := loadOrCreateGenesis(cfg, network, mnemonic)
 			if err != nil {
 				return err
@@ -169,6 +176,13 @@ func startCmd() *cobra.Command {
 			}
 			if report := policy.Report(); report.Mismatch {
 				fmt.Printf("p2p: %s; continuing with outbound connectivity\n", report.Reason)
+			}
+			if appCmd != "" {
+				return runExternalApp(externalApp{
+					cfg: cfg, command: appCmd, network: appGenesis.Network, chain: appGenesis.Chain,
+					home: home, apiAddr: apiAddr, rpcAddr: rpcAddr, mnemonic: mnemonic,
+					otlpEndpoint: otlpEndpoint, created: created, signerAddr: signerAddr,
+				})
 			}
 
 			apiKeys, err := parseAPIKeys(apiKeySpecs)
@@ -228,11 +242,10 @@ func startCmd() *cobra.Command {
 				fmt.Printf("webhooks: %d endpoint(s), signing key %s\n", len(webhookURLs), n.WebhookPublicKey())
 			}
 
-			pv, err := cmtprivval.LoadOrGenFilePV(cfg.PrivValidatorKeyFile(), cfg.PrivValidatorStateFile(), nil)
+			pv, stopSigner, err := validatorKey(cfg, signerAddr, genDoc.ChainID)
 			if err != nil {
 				return err
 			}
-			pv.Save()
 			appLog, err := logging.New(os.Stderr, logLevel)
 			if err != nil {
 				return err
@@ -274,7 +287,11 @@ func startCmd() *cobra.Command {
 			}
 			cmtNode, err := cmtnode.NewNode(context.Background(), cfg, signer, nodeKey,
 				cmtproxy.NewLocalClientCreator(app), cmtnode.DefaultGenesisDocProviderFunc(cfg),
-				cmtcfg.DefaultDBProvider, cmtnode.DefaultMetricsProvider(cfg.Instrumentation), logger)
+				cmtcfg.DefaultDBProvider, cmtnode.DefaultMetricsProvider(cfg.Instrumentation), logger,
+				// One span per peer session, from connect to disconnect.
+				cmtnode.CustomReactors(map[string]cmtp2p.Reactor{
+					"ARNE_TRACE": p2p.NewTraceReactor(tracer.Tracer("arne/p2p")),
+				}))
 			if err != nil {
 				return err
 			}
@@ -282,6 +299,8 @@ func startCmd() *cobra.Command {
 				return err
 			}
 			defer func() {
+				// A missing remote signer must not hold up shutdown.
+				stopSigner()
 				cmtNode.Stop()
 				cmtNode.Wait()
 			}()
@@ -422,6 +441,8 @@ func startCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&clockUnsafe, "clock-unsafe", 2*time.Second, "clock skew that stops validator signing")
 	cmd.Flags().DurationVar(&clockInterval, "clock-interval", 30*time.Second, "clock-skew sample interval")
 	cmd.Flags().DurationVar(&channelRetention, "channel-retention", 24*time.Hour, "keep channel messages for this long")
+	cmd.Flags().StringVar(&signerAddr, "priv-validator-laddr", "", "listen for `arned signer run` here (unix:///path or tcp://127.0.0.1:port) instead of reading a consensus key from --home")
+	cmd.Flags().StringVar(&appCmd, "app-cmd", "", "run the ledger in this external ABCI bridge command instead of in-process, e.g. \"uv run python -m arne.abci\" for a Python validator; it also serves the API on --listen")
 	auth.register(cmd)
 	return cmd
 }

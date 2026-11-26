@@ -532,6 +532,8 @@ const (
 	TxShield           = "shield"
 	TxShieldedTransfer = "shielded_transfer"
 	TxUnshield         = "unshield"
+	// TxRotateConsensusKey swaps a validator's consensus key; both keys sign.
+	TxRotateConsensusKey = "rotate_consensus_key"
 )
 
 var txTypes = map[string]bool{
@@ -544,6 +546,7 @@ var txTypes = map[string]bool{
 	TxSubmitProposal: true, TxVoteProposal: true, TxQueueProposal: true,
 	TxExecuteProposal: true, TxCancelProposal: true,
 	TxShield: true, TxShieldedTransfer: true, TxUnshield: true,
+	TxRotateConsensusKey: true,
 }
 
 // Tx is the versioned transaction envelope. Signatures are excluded from the

@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -650,6 +651,22 @@ func ledgerVectors() map[string]any {
 			"asset": native, "amount": uint64(1_200_000), "to": keys["carol"].Address,
 			"inputs": []any{spendInputPayload(bobSpend, bobCM, "ledger-unshield-spend")},
 			"net_r":  shielded.NetBlinding([]shielded.Note{bobNote}, nil),
+		}, native),
+	)
+	// A consensus key rotation. The vector genesis has no validator set, so
+	// the ledger refuses it (UNAUTHORIZED) after admission: it still pays its
+	// fee, and the payload exercises the wire format in both ledgers.
+	oldSeed, newSeed := sha256.Sum256([]byte("ledger-consensus-old")), sha256.Sum256([]byte("ledger-consensus-new"))
+	oldKey, newKey := ed25519.NewKeyFromSeed(oldSeed[:]), ed25519.NewKeyFromSeed(newSeed[:])
+	oldPub, newPub := []byte(oldKey.Public().(ed25519.PublicKey)), []byte(newKey.Public().(ed25519.PublicKey))
+	rotationMsg, err := ledger.RotationMessage(chain, oldPub, newPub)
+	if err != nil {
+		panic(err)
+	}
+	run(22, 1_700_002_200, nil,
+		mk("carol", protocol.TxRotateConsensusKey, map[string]any{
+			"old": oldPub, "new": newPub,
+			"old_sig": ed25519.Sign(oldKey, rotationMsg), "new_sig": ed25519.Sign(newKey, rotationMsg),
 		}, native),
 	)
 	return map[string]any{

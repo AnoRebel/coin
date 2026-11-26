@@ -11,8 +11,10 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"time"
 
 	abci "github.com/cometbft/cometbft/abci/types"
+	"github.com/cometbft/cometbft/crypto/ed25519"
 )
 
 // PythonApp runs the Python parity node as the ABCI application.
@@ -46,6 +48,13 @@ type pyResponse struct {
 	Status    string       `json:"status"`
 	Value     string       `json:"value"`
 	TxResults []pyTxResult `json:"tx_results"`
+	// ValidatorUpdates are the block's consensus key rotations.
+	ValidatorUpdates []pyValidatorUpdate `json:"validator_updates"`
+}
+
+type pyValidatorUpdate struct {
+	PubKey string `json:"pub_key"`
+	Power  int64  `json:"power"`
 }
 
 type pyTxResult struct {
@@ -60,6 +69,9 @@ type pyTxResult struct {
 func NewPythonApp(command, network, chain string) (*PythonApp, error) {
 	cmd := exec.Command("/bin/sh", "-c", command)
 	cmd.Stderr = os.Stderr
+	// Its own process group, so Close can stop the shell and everything it
+	// started (uv, then python) rather than orphaning them.
+	ownGroup(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -88,11 +100,22 @@ func (a *PythonApp) Close() error {
 	if a.cmd == nil || a.cmd.Process == nil {
 		return nil
 	}
+	// End of input is the bridge's shutdown signal; give the app a moment
+	// to finish its last write, then stop whatever is left of the group.
 	_ = a.stdin.Close()
-	err := a.cmd.Process.Kill()
-	_ = a.cmd.Wait()
+	done := make(chan struct{})
+	go func() {
+		_ = a.cmd.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+	}
+	killGroup(a.cmd)
+	<-done
 	a.cmd = nil
-	return err
+	return nil
 }
 
 func (a *PythonApp) call(request any) (pyResponse, error) {
@@ -140,8 +163,14 @@ func (a *PythonApp) Info(context.Context, *abci.InfoRequest) (*abci.InfoResponse
 
 // InitChain verifies the chain id and returns the genesis app hash.
 func (a *PythonApp) InitChain(_ context.Context, req *abci.InitChainRequest) (*abci.InitChainResponse, error) {
+	validators := make([]map[string]any, 0, len(req.Validators))
+	for _, v := range req.Validators {
+		if v.PubKeyType == ed25519.KeyType {
+			validators = append(validators, map[string]any{"pub_key": hex.EncodeToString(v.PubKeyBytes), "power": v.Power})
+		}
+	}
 	response, err := a.call(map[string]any{
-		"method": "init_chain", "chain_id": req.ChainId,
+		"method": "init_chain", "chain_id": req.ChainId, "validators": validators,
 	})
 	if err != nil {
 		return nil, err
@@ -235,7 +264,15 @@ func (a *PythonApp) FinalizeBlock(_ context.Context, req *abci.FinalizeBlockRequ
 			Log: result.Log, Info: result.Info,
 		}
 	}
-	return &abci.FinalizeBlockResponse{TxResults: results, AppHash: hash}, nil
+	updates := make([]abci.ValidatorUpdate, len(response.ValidatorUpdates))
+	for i, u := range response.ValidatorUpdates {
+		pub, err := hex.DecodeString(u.PubKey)
+		if err != nil {
+			return nil, fmt.Errorf("python abci: validator update: %w", err)
+		}
+		updates[i] = abci.ValidatorUpdate{Power: u.Power, PubKeyType: ed25519.KeyType, PubKeyBytes: pub}
+	}
+	return &abci.FinalizeBlockResponse{TxResults: results, AppHash: hash, ValidatorUpdates: updates}, nil
 }
 
 // Commit persists the block staged by FinalizeBlock.

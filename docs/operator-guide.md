@@ -170,6 +170,40 @@ The Python node stores its ledger under `<node home>/python`; the Go node uses
 `<node home>/app`. Both read the same `config/genesis.json`. If the Python
 process exits, its node stops producing blocks.
 
+### Validators as separate processes
+
+`multi-devnet` runs every validator in one process. To run each validator on
+its own, so they can be stopped, restarted, upgraded, or moved to another
+machine independently, write the homes first:
+
+```sh
+export ARNE_MNEMONIC="..."   # funds the genesis funder and the devnet faucet
+arned testnet init --root .arne-testnet --nodes 2 --python-nodes 1
+```
+
+It writes one home per validator with a shared genesis, then prints an
+`arned start` command per node, with its ports and `--p2p-anchor` entries for
+the others. Run each command in its own terminal.
+
+A Python validator's command carries `--app-cmd "uv run python -m arne.abci"`.
+CometBFT still runs inside `arned`, but every block executes in the Python
+ledger, which keeps its own store under `<home>/python` and serves the REST
+API on `--listen` from that ledger. Payments submitted to that API go into
+the consensus mempool through `--rpc`. The Go API and connectors are not
+started in this mode. If the API port is taken the Python process exits and
+the node does not start.
+
+With two validators of equal power, every block needs both signatures, so the
+chain stops while either is down and resumes when it returns.
+`make test-mixed` runs this setup with one Go and one Python validator. It
+checks payments through both APIs, matching state roots, a stall while the
+Python validator is stopped, recovery from its own store, and that stopping
+leaves no bridge process behind.
+
+On a devnet, validators on one host share an IP, so the devnet p2p policy
+allows duplicate IPs and private addresses. Every other network class keeps
+the strict address book and one connection per IP.
+
 ## Documentation site
 
 The project documentation is published at <https://coin.anorebel.net> from the
@@ -208,6 +242,77 @@ only as runtime environment variables), or pass them with `--build-arg`:
 
 Leave either ID empty to omit that integration. Umami events are proxied through
 `/api/savory`; the Rybbit script loads from `rybbit.anorebel.net`.
+
+## Validator keys
+
+By default a validator's consensus key is
+`<home>/config/priv_validator_key.json`, inside the node process. To keep it
+out of the node, run it in `arned signer` instead.
+
+```sh
+# On the node host: no key file in the home.
+arned start --home node-1 ... --priv-validator-laddr unix:///run/arne/signer.sock
+
+# On the signer side, with the key moved out of the node home:
+arned signer run --key /secure/key.json --state /secure/state.json \
+  --node unix:///run/arne/signer.sock --chain-id arne-devnet-1 \
+  --plan /secure/plan.json
+```
+
+- The node listens and the signer dials it, retrying until the node is up.
+  The node refuses to start if a key file is still in its home, so a key
+  cannot sit in both places.
+- The state file is the signer's double-sign protection. Keep it next to the
+  key and never run two signers for one key.
+- The connection is encrypted but CometBFT does not authenticate it. Use a
+  Unix socket, or TCP over a private link (WireGuard, a VLAN), never a public
+  port.
+- If the signer goes away, the validator stops signing. The node keeps
+  following the chain, and when stopped it shuts down in a few seconds rather
+  than waiting on the signer.
+- The clock-skew gate (`--time-source`) applies to remote signers too, but
+  not to a validator started with `--app-cmd`, which takes no time source.
+- Hardware or cloud key stores need a signer that speaks the same protocol;
+  `arned signer` uses a key file.
+
+### Rotating a consensus key
+
+Rotate a key that may be exposed, or on a schedule, without stopping the
+validator:
+
+```sh
+arned signer keygen --dir /secure/next
+arned signer rotate --key /secure/key.json \
+  --new-key /secure/next/priv_validator_key.json \
+  --new-state /secure/next/priv_validator_state.json \
+  --plan /secure/plan.json --mnemonic "$FEE_PAYER_MNEMONIC"
+# rotated in block 4; the signer switches to 409a… at height 6
+```
+
+`rotate` submits a `rotate_consensus_key` transaction signed by both keys,
+which moves the validator's voting power to the new key. CometBFT applies the
+change two blocks later. The running signer watches the plan file and switches
+keys at exactly that height, so the validator misses no block.
+`make test-key-rotation` checks this on a two-validator network, where any
+missed block would stop the chain. Rules:
+
+- Any account can pay the fee; the two key signatures are the authorization.
+- A retired key can never be used again, so an old rotation cannot be
+  replayed.
+- A key cannot be rotated again in the block it became active.
+- Only Ed25519 keys (CometBFT's default) can be rotated. The ledger learns the
+  validator set at genesis, so a chain started before this feature has no
+  record of it and refuses rotations.
+
+After the switch, back up the new key and retire the old one. The signer
+directory backs up like a node home:
+
+```sh
+ARNE_BACKUP_PASSPHRASE=... arned backup --home /secure --out signer.bak
+ARNE_BACKUP_PASSPHRASE=... arned restore --home /restore-test --in signer.bak
+```
+
+Restore into a scratch directory to verify a backup, then delete the copy.
 
 ## Data and persistence
 
@@ -777,10 +882,19 @@ of assuming it:
   error status where they apply, and each store operation records a
   `storage.<op>` span with its operation name and error status. Those spans are
   roots because CometBFT and the store interface do not carry `traceparent`.
-  Point the collector at an authenticated,
-  TLS-terminated endpoint; the node
-  sends no credentials of its own. `--otlp-endpoint` applies to the API
-  server only; consensus and storage spans are not exported yet.
+- Each peer session records one `p2p.peer` span, from connect to disconnect,
+  with the peer's node ID, direction, persistence, and version; a disconnect
+  with a reason marks it as an error. The peer's IP address is never
+  recorded.
+- `arned connector run --otlp-endpoint …` records one `connector.settle` span
+  per payment file, with the asset, the transaction hash, and the error if it
+  failed, never amounts or account identifiers. Its calls to the node carry
+  that span's `traceparent`, so the node's request spans appear inside the
+  settlement's trace.
+- Point the collector at an authenticated, TLS-terminated endpoint; neither
+  process sends credentials of its own. `--otlp-endpoint` exports every span
+  the process records: API, consensus, storage, and peers on the node, and
+  settlements and node calls on the connector.
 - `--log-level debug|info|warn|error` sets the startup level. Change it while
   running with `PUT /v1/admin/log-level` and `{"level":"debug"}` (admin scope,
   `401 AUTH_REQUIRED` outside devnet until authentication is configured).
@@ -1045,7 +1159,9 @@ new one has produced and served blocks.
   decides the chain, but a divergent app hash is still a bug; preserve both
   data directories and report the height.
 - **Key exposure**: rotate the API keys and any operator mnemonic; move funds
-  from the exposed account. There is no on-chain key rotation.
+  from the exposed account. For an exposed validator consensus key, rotate it
+  with `arned signer rotate` (see Validator keys); account keys have no
+  on-chain rotation, so move funds to a new account.
 - **Disk full**: the node halts on storage errors. Free space, restart, verify
   the last height.
 
@@ -1160,9 +1276,9 @@ integration calls the hybrid library directly.
 
 Do not describe this node as production-ready until these exist:
 
-- multi-node consensus networking, validator admission, staking and slashing;
+- a public multi-host testnet run with validator admission, staking and slashing;
 - secrets management and automatic OIDC key rotation;
-- tracing, dashboards, alerts, and connector metrics;
+- dashboards and alert routing on a real deployment;
 - online snapshots, CometBFT blockstore pruning, and migrations;
-- validator key separation, HSM/KMS support, slashing and staking;
+- HSM/KMS signers, authenticated signer connections, slashing and staking;
 - audits and a bug-bounty program.

@@ -173,6 +173,15 @@ arne-unshield-payload = {
   ? "compliance": [ * arne-attestation ],
 }
 
+; Swaps a validator's consensus key. Both Ed25519 keys sign
+; cbor({domain: "arne-rotate-consensus-key-v1", chain, old, new}).
+arne-rotate-consensus-key-payload = {
+  "old": bstr .size 32,
+  "new": bstr .size 32,
+  "old_sig": bstr .size 64,
+  "new_sig": bstr .size 64,
+}
+
 arne-shielded-output = {
   "cm": g1,                       ; note commitment
   "cv": g1,                       ; value commitment

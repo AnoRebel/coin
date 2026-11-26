@@ -26,6 +26,7 @@ import (
 	"github.com/anorebel/coin/internal/connector/iso20022"
 	"github.com/anorebel/coin/internal/connector/limits"
 	"github.com/anorebel/coin/internal/connector/settle"
+	"github.com/anorebel/coin/internal/telemetry"
 	"github.com/anorebel/coin/sdk/go/arne"
 )
 
@@ -385,7 +386,7 @@ func releaseCmd() *cobra.Command {
 // drop is the transport most ISO 20022 deployments already have, and a
 // long-running process is what makes the connector's metrics scrapeable.
 func runCmd() *cobra.Command {
-	var inbox, configPath, network, mnemonic, metricsAddr, statePath string
+	var inbox, configPath, network, mnemonic, metricsAddr, statePath, otlpEndpoint string
 	var index uint32
 	var maxFee uint64
 	var interval time.Duration
@@ -410,10 +411,22 @@ func runCmd() *cobra.Command {
 				return err
 			}
 			wallet.MaxFee = maxFee
-			pipeline, err := cfg.Pipeline(wallet, arne.New(apiURL("")))
+			tracing, err := telemetry.Setup(context.Background(), telemetry.Config{
+				ServiceName: "arned-connector", Version: version, Endpoint: otlpEndpoint,
+			})
 			if err != nil {
 				return err
 			}
+			defer func() { _ = tracing.Shutdown(context.Background()) }()
+			client := arne.New(apiURL(""))
+			// Node calls carry the settlement's traceparent, so the node's
+			// request spans join the connector's trace.
+			client.HTTP.Transport = tracing.NewTransport(nil, "arne/connector/http")
+			pipeline, err := cfg.Pipeline(wallet, client)
+			if err != nil {
+				return err
+			}
+			pipeline.Tracer = tracing.Tracer("arne/connector")
 			pipeline.MaxFee = maxFee
 			if statePath == "" {
 				statePath = filepath.Join(inbox, "limits.json")
@@ -501,6 +514,7 @@ func runCmd() *cobra.Command {
 	cmd.Flags().StringVar(&metricsAddr, "metrics-listen", "127.0.0.1:9464", "Prometheus listen address (empty disables)")
 	cmd.Flags().DurationVar(&interval, "interval", 2*time.Second, "how often to look for new files")
 	cmd.Flags().StringVar(&statePath, "state", "", "exposure reservations file (default <inbox>/limits.json)")
+	cmd.Flags().StringVar(&otlpEndpoint, "otlp-endpoint", "", "OTLP/HTTP endpoint for exported spans (empty keeps spans in-process)")
 	for _, flag := range []string{"inbox", "config"} {
 		_ = cmd.MarkFlagRequired(flag)
 	}

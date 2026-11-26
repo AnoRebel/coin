@@ -88,6 +88,21 @@ jobs:
       - run: go install github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0
       - run: make check-helm
 
+  mixed-testnet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+      - run: uv sync
+      - run: make test-mixed
+      - run: make test-key-rotation
+
   compose:
     runs-on: ubuntu-latest
     steps:

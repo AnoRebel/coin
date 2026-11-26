@@ -10,10 +10,12 @@ import (
 	"fmt"
 
 	abci "github.com/cometbft/cometbft/abci/types"
+	"github.com/cometbft/cometbft/crypto/ed25519"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	oteltrace "go.opentelemetry.io/otel/trace"
 
+	"github.com/anorebel/coin/internal/ledger"
 	"github.com/anorebel/coin/internal/node"
 	"github.com/anorebel/coin/internal/telemetry"
 )
@@ -74,7 +76,27 @@ func (a *App) InitChain(ctx context.Context, req *abci.InitChainRequest) (*abci.
 		span.SetStatus(codes.Error, err.Error())
 		return nil, err
 	}
+	keys := make([]ledger.ConsensusKey, 0, len(req.Validators))
+	for _, v := range req.Validators {
+		if v.PubKeyType == ed25519.KeyType {
+			keys = append(keys, ledger.ConsensusKey{PubKey: v.PubKeyBytes, Power: v.Power})
+		}
+	}
+	if err := a.node.InitValidators(keys); err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return nil, err
+	}
 	return &abci.InitChainResponse{AppHash: a.node.Root()}, nil
+}
+
+// validatorUpdates turns the block's key rotations into CometBFT updates.
+func validatorUpdates(receipts []ledger.Receipt) []abci.ValidatorUpdate {
+	var out []abci.ValidatorUpdate
+	for _, u := range ledger.ValidatorUpdates(receipts) {
+		out = append(out, abci.ValidatorUpdate{Power: u.Power, PubKeyType: ed25519.KeyType, PubKeyBytes: u.PubKey})
+	}
+	return out
 }
 
 // Query serves read-only app queries. Consensus does not use it; it lets an
@@ -163,7 +185,9 @@ func (a *App) FinalizeBlock(ctx context.Context, req *abci.FinalizeBlockRequest)
 		}
 		results[i] = res
 	}
-	return &abci.FinalizeBlockResponse{TxResults: results, AppHash: a.node.Root()}, nil
+	return &abci.FinalizeBlockResponse{
+		TxResults: results, AppHash: a.node.Root(), ValidatorUpdates: validatorUpdates(receipts),
+	}, nil
 }
 
 // Commit persists the block and returns the app hash.

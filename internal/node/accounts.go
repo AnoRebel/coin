@@ -123,3 +123,20 @@ func (n *Node) AccountTxs(address string, limit int, cursor *TxRef) ([]AccountTx
 	last := refs[i+1]
 	return out, &TxRef{Height: last.Height, Index: last.Index}
 }
+
+// InitValidators records the genesis validator set from InitChain and
+// persists it before the first block. On a restart before block 1 CometBFT
+// calls InitChain again with the same set, which changes nothing.
+func (n *Node) InitValidators(keys []ledger.ConsensusKey) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if err := n.state.SetGenesisValidators(keys); err != nil {
+		return err
+	}
+	if err := n.store.SaveState(0, n.state.Snapshot()); err != nil {
+		n.halted = "storage failure: " + err.Error()
+		return err
+	}
+	n.state.ClearChanges()
+	return nil
+}

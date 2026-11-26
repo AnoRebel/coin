@@ -19,9 +19,14 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	oteltrace "go.opentelemetry.io/otel/trace"
+
 	"github.com/anorebel/coin/internal/connector/assetmap"
 	"github.com/anorebel/coin/internal/connector/iso20022"
 	"github.com/anorebel/coin/internal/connector/limits"
+	"github.com/anorebel/coin/internal/telemetry"
 	"github.com/anorebel/coin/sdk/go/arne"
 )
 
@@ -78,12 +83,35 @@ type Pipeline struct {
 	// A reservation that cannot be saved is released and the payment refused,
 	// so a restart never forgets exposure for a payment that went out.
 	Save func(*limits.Book) error
+	// Tracer records one span per settlement; nil uses the in-process
+	// default. Node calls made with the span's context join its trace when
+	// the client's transport propagates it (telemetry.Transport).
+	Tracer oteltrace.Tracer
 }
 
 // Settle parses one pacs.008 document and pays its creditor on the ledger.
 // A rejected payment holds no exposure; a payment that fails to submit
 // releases the exposure it reserved.
 func (p *Pipeline) Settle(ctx context.Context, raw []byte) (Result, error) {
+	tracer := p.Tracer
+	if tracer == nil {
+		tracer = telemetry.Default().Tracer("arne/connector")
+	}
+	// Amounts and account identifiers stay out of the span: they are
+	// customer data. The asset and the outcome are enough to follow a trace.
+	ctx, span := tracer.Start(ctx, "connector.settle", oteltrace.WithSpanKind(oteltrace.SpanKindInternal))
+	defer span.End()
+	result, err := p.settle(ctx, raw)
+	if err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return result, err
+	}
+	span.SetAttributes(attribute.String("arne.asset", result.Asset), attribute.String("arne.tx.hash", result.Hash))
+	return result, nil
+}
+
+func (p *Pipeline) settle(ctx context.Context, raw []byte) (Result, error) {
 	if p.Assets == nil || p.Limits == nil || p.Wallet == nil || p.Node == nil || p.Accounts == nil {
 		return Result{}, errors.New("settle: pipeline is not configured")
 	}

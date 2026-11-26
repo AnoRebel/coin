@@ -165,8 +165,12 @@ func (c Config) Apply(cfg *cmtcfg.Config) error {
 	}
 	p2p.MaxNumInboundPeers = c.MaxInbound
 	p2p.MaxNumOutboundPeers = c.MaxOutbound
-	p2p.AddrBookStrict = true
-	p2p.AllowDuplicateIP = false
+	// A devnet usually runs every validator on one host, so peers share an
+	// IP and use private addresses. Every other class keeps the strict
+	// defaults that make eclipse attacks from one address harder.
+	devnet := c.Class == protocol.ClassDevnet
+	p2p.AddrBookStrict = !devnet
+	p2p.AllowDuplicateIP = devnet
 	p2p.PexReactor = c.Class != protocol.ClassConsortium
 	if c.Class == protocol.ClassConsortium {
 		ids := make([]string, 0, len(c.Allowlist))

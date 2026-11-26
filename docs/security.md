@@ -19,13 +19,13 @@ today's binary. The operator guide lists the same gaps.
 | --- | --- |
 | User funds | Ed25519 signatures over a domain-separated envelope; exact nonce; network/chain binding; expiry; conservation check |
 | Mnemonics and account keys | Never sent to the node; held by the client |
-| Validator keys | CometBFT `priv_validator_key.json` and `node_key.json` under the node home; file permissions are the only boundary |
+| Validator keys | CometBFT `priv_validator_key.json` under the node home, or in a separate `arned signer` process the node reaches over `--priv-validator-laddr`; `node_key.json` stays in the node home. A consensus key can be rotated on chain with signatures from both keys |
 | API writes | Bearer keys with `read`/`write`/`admin` scopes, OIDC RS256 JWTs, or client certificates for admin; workspace roles |
 | Node data | SHA-256 checksummed records; one synced Pebble batch for block and state; versioned schema |
 | Mempool and block space | Per-block transaction and byte caps; 2 MiB request bodies; rate limits |
 | Audit evidence | Hash-chained audit records and scoped auditor grants |
 | Backups and snapshots | AES-256-GCM under an scrypt key; snapshot digest and state-root verification |
-| Consensus | CometBFT BFT with a static validator set; single producer on devnet |
+| Consensus | CometBFT BFT; the validator set is fixed at genesis and changes only by consensus key rotation, which keeps each validator's power; single producer on devnet |
 | Telemetry | Opt-in Prometheus metrics with bounded labels; consortium defaults off |
 
 Trust boundaries:
@@ -33,7 +33,10 @@ Trust boundaries:
 - The client signs; the node verifies deterministically.
 - Storage is trusted to be intact. Checksums catch corruption, not an attacker
   with write access; a host compromise owns the node key and data.
-- Validator key files are trusted. There is no HSM or remote signer transport.
+- Validator key files are trusted. A remote signer moves the key out of the
+  node process, but the signer reads a key file, and CometBFT does not
+  authenticate the signer connection, so it must run over a Unix socket or a
+  private link. There is no HSM or cloud KMS signer.
 - The indexer and connectors are outside consensus. Losing them loses a read
   model or a bridge session, not the ledger.
 - Telemetry leaves the process only through `/metrics` when enabled and through

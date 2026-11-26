@@ -12,6 +12,7 @@ from . import cbor, policy, shielded, smt, types
 from . import governance as gov
 from . import memo as memo_codec
 from .address import validate_address
+from .keys import verify_ed25519
 from .types import Tx
 
 # --- error codes (stable API contract, identical to Go) ---
@@ -827,6 +828,7 @@ class State:
             types.TX_SHIELD: lambda t, r: self._exec_shield(t, r),
             types.TX_SHIELDED_TRANSFER: lambda t, r: self._exec_shielded_transfer(t, r),
             types.TX_UNSHIELD: lambda t, r: self._exec_unshield(t, r),
+            types.TX_ROTATE_CONSENSUS_KEY: lambda t, r: self._exec_rotate_consensus_key(t, r),
         }.get(tx.tx_type)
         if handler is None:
             raise _err(INVALID_PAYLOAD, f"unsupported tx type {tx.tx_type!r}")
@@ -1277,6 +1279,54 @@ class State:
         else:
             self._del(K_DELEGATE % tx.signer)
         self._event(receipt, "delegate", delegate=delegate)
+
+    # --- consensus keys (mirrors internal/ledger/consensus_keys.go) ---
+
+    def set_genesis_validators(self, keys: list[tuple[bytes, int]]) -> None:
+        """Record the genesis validator set from InitChain. Only Ed25519 keys
+        can be rotated, so others are skipped."""
+        if self.height() != 0:
+            raise InvariantError("genesis validators after height 0")
+        for pub, power in keys:
+            if len(pub) != 32 or power <= 0:
+                continue
+            self._set_uint(K_CONSENSUS_POWER % pub.hex(), power)
+            self._set_uint(K_CONSENSUS_SINCE % pub.hex(), 0)
+
+    def consensus_power(self, pub: bytes) -> tuple[int, bool]:
+        raw = self._get(K_CONSENSUS_POWER % pub.hex())
+        if raw is None:
+            return 0, False
+        return int.from_bytes(raw, "big") if len(raw) == 8 else 0, True
+
+    def _exec_rotate_consensus_key(self, tx: Tx, receipt: Receipt) -> None:
+        old = _payload_bytes(tx.payload, "old")
+        new = _payload_bytes(tx.payload, "new")
+        old_sig = _payload_bytes(tx.payload, "old_sig")
+        new_sig = _payload_bytes(tx.payload, "new_sig")
+        if len(tx.payload) != 4:
+            raise _err(INVALID_PAYLOAD, "payload must be {old, new, old_sig, new_sig}")
+        if len(old) != 32 or len(new) != 32:
+            raise _err(INVALID_PAYLOAD, "consensus keys must be 32-byte Ed25519 public keys")
+        power, known = self.consensus_power(old)
+        if not known or power == 0:
+            raise _err(UNAUTHORIZED, "old key is not an active validator key")
+        if self.consensus_power(new)[1]:
+            raise _err(INVALID_PAYLOAD, "new key was already used; consensus keys are never reused")
+        since = self._get_uint(K_CONSENSUS_SINCE % old.hex())
+        if since != 0 and since == self.height():
+            raise _err(
+                INVALID_PAYLOAD, "this key became active in this block; rotate it in a later block"
+            )
+        message = rotation_message(self.chain, old, new)
+        if not verify_ed25519(old, message, old_sig):
+            raise _err(UNAUTHORIZED, "old key signature does not verify")
+        if not verify_ed25519(new, message, new_sig):
+            raise _err(UNAUTHORIZED, "new key signature does not verify")
+        self._set_uint(K_CONSENSUS_POWER % old.hex(), 0)
+        self._set_uint(K_CONSENSUS_POWER % new.hex(), power)
+        self._set_uint(K_CONSENSUS_SINCE % new.hex(), self.height())
+        self._event(receipt, "rotate_consensus_key", old=old.hex(), new=new.hex(), power=str(power))
 
     def _exec_withdraw_unbonded(self, tx: Tx, now: int, receipt: Receipt) -> None:
         prefix = "unbonding/" + tx.signer + "/"
@@ -1879,6 +1929,35 @@ def _payload_uint(payload: dict[str, Any], key: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         raise _err(INVALID_PAYLOAD, f"{key} must be unsigned")
     return value
+
+
+K_CONSENSUS_POWER = "consensus_key/%s/power"
+K_CONSENSUS_SINCE = "consensus_key/%s/since"
+ROTATION_DOMAIN = "arne-rotate-consensus-key-v1"
+
+
+def rotation_message(chain: str, old: bytes, new: bytes) -> bytes:
+    """What both consensus keys sign for a rotation; binds the chain."""
+    return cbor.encode({"domain": ROTATION_DOMAIN, "chain": chain, "old": old, "new": new})
+
+
+def validator_updates(receipts: list[Receipt]) -> list[tuple[bytes, int]]:
+    """A block's validator-set changes from its successful rotations."""
+    out: list[tuple[bytes, int]] = []
+    for receipt in receipts:
+        if not receipt.success:
+            continue
+        for event in receipt.events or []:
+            if event.get("type") != "rotate_consensus_key":
+                continue
+            attrs = event.get("attrs") or {}
+            try:
+                old, new = bytes.fromhex(attrs["old"]), bytes.fromhex(attrs["new"])
+                power = int(attrs["power"])
+            except (KeyError, ValueError):
+                continue
+            out.extend([(old, 0), (new, power)])
+    return out
 
 
 def _payload_bytes(payload: dict[str, Any], key: str) -> bytes:

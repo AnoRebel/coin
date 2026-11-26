@@ -349,6 +349,9 @@ class Node:
         self._subscribers: list[Queue[Event]] = []
         self.halted = ""
         self._pending: ledger.Block | None = None
+        # When consensus owns the mempool, submit forwards an admitted
+        # transaction there instead of keeping it here (see arne.abci).
+        self.submit: Callable[[bytes], None] | None = None
         self.webhook_dispatcher: webhook_codec.Dispatcher | None = None
         if cfg.webhooks:
             if cfg.webhook_seed is None:
@@ -406,6 +409,14 @@ class Node:
             if limit <= 0:
                 limit = len(heights)
             return [self.blocks[h] for h in heights[:limit]]
+
+    def init_validators(self, keys: list[tuple[bytes, int]]) -> None:
+        """Record the genesis validator set from InitChain and persist it
+        before the first block (mirrors Node.InitValidators in Go)."""
+        with self._lock:
+            self.state.set_genesis_validators(keys)
+            self.store.save_state(0, self.state.snapshot())
+            self.state.clear_changes()
 
     def receipt(self, tx_hash: str) -> ledger.Receipt | None:
         with self._lock:
@@ -481,10 +492,14 @@ class Node:
                         raise ledger.LedgerError(ledger.MEMPOOL_CONFLICT,
                                                  "pending transaction at this nonce has equal or higher priority fee")
                     del self.mempool[other_hash]
-            if len(self.mempool) >= MEMPOOL_LIMIT:
-                raise ledger.LedgerError(ledger.LIMIT_EXCEEDED, "mempool full")
-            self.mempool[tx_hash] = tx
-            return tx_hash
+            if self.submit is None:
+                if len(self.mempool) >= MEMPOOL_LIMIT:
+                    raise ledger.LedgerError(ledger.LIMIT_EXCEEDED, "mempool full")
+                self.mempool[tx_hash] = tx
+                return tx_hash
+        # Outside the lock: consensus calls back into check_tx on this node.
+        self.submit(raw)
+        return tx_hash
 
     def simulate(self, raw: bytes) -> ledger.Receipt:
         try:
@@ -596,6 +611,7 @@ class Node:
                     self.receipts[tx_hash] = block.receipts[index]
             self._index_block(block)
             self._pending = None
+            self._publish(block, block.receipts)
 
     def produce_block(self, now: int | None = None) -> ledger.Block:
         with self._lock:
@@ -630,17 +646,21 @@ class Node:
                 if index < len(receipts):
                     self.receipts[tx_hash] = receipts[index]
             self._index_block(block)
-            self._broadcast(Event(
-                type="block", height=block.height, time=block.time,
-                hash=block.hash(), tx_hashes=list(block.tx_hashes),
-            ))
-            for index, receipt in enumerate(receipts):
-                self._broadcast(Event(
-                    type="transaction", height=block.height, time=block.time,
-                    hash=receipt.hash, receipt=receipt.to_dict(), index=index,
-                ))
-            self._dispatch_receipts(block, receipts)
+            self._publish(block, receipts)
             return block
+
+    def _publish(self, block: ledger.Block, receipts: list[ledger.Receipt]) -> None:
+        """Announce a committed block to subscribers and webhooks."""
+        self._broadcast(Event(
+            type="block", height=block.height, time=block.time,
+            hash=block.hash(), tx_hashes=list(block.tx_hashes),
+        ))
+        for index, receipt in enumerate(receipts):
+            self._broadcast(Event(
+                type="transaction", height=block.height, time=block.time,
+                hash=receipt.hash, receipt=receipt.to_dict(), index=index,
+            ))
+        self._dispatch_receipts(block, receipts)
 
     def _dispatch_receipts(self, block: ledger.Block, receipts: list[ledger.Receipt]) -> None:
         if self.webhook_dispatcher is None:
