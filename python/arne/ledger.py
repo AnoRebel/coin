@@ -271,15 +271,18 @@ class State:
     ) -> State:
         state = cls(network, chain, params)
         state.tree.load(values)
-        # A snapshot predating a circuit still gets it; an up-to-date one is
-        # unchanged because installation is idempotent.
-        state._install_genesis_circuits()
+        # Only the base circuits: a newer one here would change the state root
+        # on restart. Newer circuits come from install_shielded_circuit.
+        state._install_circuits(shielded.base_circuits())
         state._reload_params()
         return state
 
     def _install_genesis_circuits(self) -> None:
+        self._install_circuits(shielded.genesis_circuits())
+
+    def _install_circuits(self, circuits: list[shielded.Circuit]) -> None:
         pool = shielded.Pool(_PoolStore(self))
-        for circuit in shielded.genesis_circuits():
+        for circuit in circuits:
             pool.install_circuit(circuit)
 
     # --- journal ---
@@ -1358,6 +1361,7 @@ class State:
         registry.register("treasury_spend", self._action_treasury_spend)
         registry.register("set_treasury_budget", self._action_treasury_budget)
         registry.register("set_shielded_policy", self._action_shielded_policy)
+        registry.register("install_shielded_circuit", self._action_install_circuit)
         return registry
 
     def _action_set_parameter(
@@ -1426,6 +1430,25 @@ class State:
                 self._set(key, previous)
 
         return undo
+
+    def _action_install_circuit(
+        self, action: gov.Action, proposal: gov.Proposal
+    ) -> Callable[[], None]:
+        """Commit a newer shielded proof circuit, active from this block."""
+        if proposal.kind != gov.SUITE_CHANGE:
+            raise _err(UNAUTHORIZED, "circuit installs require a suite_change proposal")
+        version = _payload_uint(action.params, "version")
+        if not shielded.supported_circuit(version):
+            raise _err(INVALID_PAYLOAD, f"circuit {version} is not supported by this node")
+        pool = shielded.Pool(_PoolStore(self))
+        if pool.circuit(version) is not None:
+            raise _err(INVALID_PAYLOAD, f"circuit {version} is already committed")
+        try:
+            pool.install_circuit(shielded.new_circuit(version, self.height()))
+        except shielded.ShieldedError as exc:
+            raise _err(INVALID_PAYLOAD, str(exc)) from exc
+        key = shielded.CIRCUIT_PREFIX + str(version)
+        return lambda: self._del(key)
 
     def _action_shielded_policy(
         self, action: gov.Action, proposal: gov.Proposal

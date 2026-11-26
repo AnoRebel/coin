@@ -293,10 +293,11 @@ and the JSON-RPC methods.
 ## What is not a live demo
 
 MLS group messaging is available from the CLI (`arned channel group`), not in
-the browser workspace. Helm/Terraform deployment and automatic validator key
-rotation are specified or partially built, not shipped. The shielded pool is
-live in the CLI and the browser wallet, but limited: the range proof is large,
-inputs are named by commitment, and there is no third-party audit.
+the browser workspace. A Helm chart ships for the node and connector; the
+Terraform plan is a provider-agnostic skeleton, and automatic validator key
+rotation is not built. The shielded pool is live in the CLI and the browser
+wallet, but limited: range proofs are about 7.4 KiB per output, inputs are
+named by commitment, and there is no third-party audit.
 The explorer, the browser wallet, the team workspace, and the read-only API are
 live on every node. Each guide marks what is real, and the code wins over the
 docs.

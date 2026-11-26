@@ -383,3 +383,33 @@ def test_shielded_transfer_event_minimized(f: Fixture) -> None:
     assert set(events[0]["attrs"]) == {"asset", "inputs", "outputs"}
     assert "amount" not in events[0]["attrs"]
     assert str(hidden) not in json.dumps(receipt.to_dict())
+
+
+def install_circuit(state: ledger.State, version: int, kind: str = gov.SUITE_CHANGE):
+    return state._action_install_circuit(
+        gov.Action("install_shielded_circuit", {"version": version}),
+        gov.Proposal(kind=kind, proposer="", nonce=0, actions=[], deposit=0, activation_height=0),
+    )
+
+
+def test_circuit_upgrade_through_governance(f: Fixture) -> None:
+    # Model a chain that started with only the base circuit.
+    f.state._del(shielded.CIRCUIT_PREFIX + str(shielded.RANGE_VERSION))
+    root = f.state.root()
+    restored = ledger.State.from_snapshot(NETWORK, CHAIN, f.state.params, f.state.snapshot())
+    assert restored.root() == root
+    pool = shielded.Pool(ledger._PoolStore(restored))
+    assert pool.circuit(shielded.RANGE_VERSION) is None
+
+    with pytest.raises(ledger.LedgerError):
+        install_circuit(restored, shielded.RANGE_VERSION, gov.TREASURY)
+    with pytest.raises(ledger.LedgerError):
+        install_circuit(restored, 99)
+    restored.set_height(42)
+    undo = install_circuit(restored, shielded.RANGE_VERSION)
+    installed = pool.circuit(shielded.RANGE_VERSION)
+    assert installed is not None and installed.activated_at == 42
+    with pytest.raises(ledger.LedgerError):
+        install_circuit(restored, shielded.RANGE_VERSION)
+    undo()
+    assert pool.circuit(shielded.RANGE_VERSION) is None

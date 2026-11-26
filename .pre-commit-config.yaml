@@ -25,7 +25,7 @@ repos:
         types: [python]
       - id: page-js
         name: page js
-        entry: bash -c 'command -v node >/dev/null || { echo "node not installed, skipping"; exit 0; }; node --test internal/api/wallet/wallet.test.js internal/api/workspace/channel.test.js internal/api/explorer/live.test.js'
+        entry: bash -c 'command -v node >/dev/null || { echo "node not installed, skipping"; exit 0; }; node --test internal/api/wallet/wallet.test.js internal/api/wallet/shielded.test.js internal/api/workspace/channel.test.js internal/api/explorer/live.test.js'
         language: system
         pass_filenames: false
         always_run: true

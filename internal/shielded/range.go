@@ -58,18 +58,16 @@ func CommitValue(amount uint64, rnd io.Reader) (Value, error) {
 // commitValue proves a range for a value commitment with a caller-chosen
 // blinding. The last bit's blinding absorbs the difference so the sum is
 // exactly blind; that lets a note derive its blinding from its randomness.
+//
+// The proof is a Borromean ring signature (circuit version 3): each bit is a
+// two-member ring over C_i and C_i - 2^i*G with base H, and the rings share
+// one challenge e. A proof carries the bit commitments, e, and two responses
+// per bit. Randomness is drawn in a fixed order (bit blindings, then a nonce
+// and a simulated response per bit) so the Go, Python, and browser provers
+// produce identical bytes from the same stream.
 func commitValue(amount uint64, blind *bls12381.Scalar, rnd io.Reader) (Value, error) {
 	bits := RangeBits
-	cs := make([]*bls12381.G1, bits)
 	rs := make([]*bls12381.Scalar, bits)
-	nonces := make([]*bls12381.Scalar, bits)
-	a0s := make([]*bls12381.G1, bits)
-	a1s := make([]*bls12381.G1, bits)
-	e0s := make([]*bls12381.Scalar, bits)
-	e1s := make([]*bls12381.Scalar, bits)
-	s0s := make([]*bls12381.Scalar, bits)
-	s1s := make([]*bls12381.Scalar, bits)
-
 	sum := new(bls12381.Scalar)
 	for i := 0; i < bits-1; i++ {
 		r, err := randomScalar(rnd)
@@ -81,78 +79,62 @@ func commitValue(amount uint64, blind *bls12381.Scalar, rnd io.Reader) (Value, e
 	}
 	rs[bits-1] = subScalars(blind, sum)
 
+	cs := make([]*bls12381.G1, bits)
+	cv := new(bls12381.G1)
+	cv.SetIdentity()
 	for i := 0; i < bits; i++ {
-		r := rs[i]
-		c := mulPoint(r, hGenerator)
-		bit := (amount >> uint(i)) & 1
-		if bit == 1 {
+		c := mulPoint(rs[i], hGenerator)
+		if (amount>>uint(i))&1 == 1 {
 			c = addPoints(c, bitGenerators[i])
 		}
 		cs[i] = c
+		cv = addPoints(cv, c)
+	}
+
+	nonces := make([]*bls12381.Scalar, bits)
+	s0s := make([]*bls12381.Scalar, bits)
+	s1s := make([]*bls12381.Scalar, bits)
+	lasts := make([]*bls12381.G1, bits)
+	for i := 0; i < bits; i++ {
 		k, err := randomScalar(rnd)
 		if err != nil {
 			return Value{}, err
 		}
+		fake, err := randomScalar(rnd)
+		if err != nil {
+			return Value{}, err
+		}
 		nonces[i] = k
-		if bit == 0 {
-			// Prove knowledge of r for C; simulate the branch C - 2^i*G.
-			a0s[i] = mulPoint(k, hGenerator)
-			e1, err := randomScalar(rnd)
-			if err != nil {
-				return Value{}, err
-			}
-			e1s[i] = e1
-			s1, err := randomScalar(rnd)
-			if err != nil {
-				return Value{}, err
-			}
-			s1s[i] = s1
-			a1s[i] = subPoints(mulPoint(s1, hGenerator),
-				mulPoint(e1, subPoints(c, bitGenerators[i])))
+		if (amount>>uint(i))&1 == 0 {
+			// The real key is on member 0; simulate member 1 from member 0's
+			// commitment, so the ring's last point is s1*H - e1*(C - 2^i*G).
+			e1 := ringChallenge(cv, i, cs[i], mulPoint(k, hGenerator))
+			s1s[i] = fake
+			lasts[i] = subPoints(mulPoint(fake, hGenerator), mulPoint(e1, subPoints(cs[i], bitGenerators[i])))
 		} else {
-			// Prove knowledge of r for C - 2^i*G; simulate the branch C.
-			a1s[i] = mulPoint(k, hGenerator)
-			e0, err := randomScalar(rnd)
-			if err != nil {
-				return Value{}, err
-			}
-			e0s[i] = e0
-			s0, err := randomScalar(rnd)
-			if err != nil {
-				return Value{}, err
-			}
-			s0s[i] = s0
-			a0s[i] = subPoints(mulPoint(s0, hGenerator),
-				mulPoint(e0, c))
+			// The real key is on member 1: its commitment is the ring's last
+			// point, and member 0 is simulated once e is known.
+			s0s[i] = fake
+			lasts[i] = mulPoint(k, hGenerator)
 		}
 	}
 
-	cv := new(bls12381.G1)
-	cv.SetIdentity()
-	for _, c := range cs {
-		cv = addPoints(cv, c)
-	}
-
+	e := borromeanChallenge(cv, cs, lasts)
 	for i := 0; i < bits; i++ {
-		e := rangeChallenge(Version, cv, i, cs[i], a0s[i], a1s[i])
-		bit := (amount >> uint(i)) & 1
-		if bit == 0 {
-			e0 := subScalars(e, e1s[i])
-			e0s[i] = e0
-			s0s[i] = addScalars(nonces[i], mulScalars(e0, rs[i]))
+		if (amount>>uint(i))&1 == 0 {
+			s0s[i] = addScalars(nonces[i], mulScalars(e, rs[i]))
 		} else {
-			e1 := subScalars(e, e0s[i])
-			e1s[i] = e1
+			r0 := subPoints(mulPoint(s0s[i], hGenerator), mulPoint(e, cs[i]))
+			e1 := ringChallenge(cv, i, cs[i], r0)
 			s1s[i] = addScalars(nonces[i], mulScalars(e1, rs[i]))
 		}
 	}
 
 	proof, err := protocol.Encode(map[string]any{
-		"v":    uint64(Version),
+		"v":    uint64(RangeVersion),
 		"bits": uint64(bits),
 		"cs":   pointsToAny(cs),
-		"e0":   scalarsToAny(e0s),
-		"e1":   scalarsToAny(e1s),
+		"e":    scalarBytes(e),
 		"s0":   scalarsToAny(s0s),
 		"s1":   scalarsToAny(s1s),
 	})
@@ -173,25 +155,90 @@ func VerifyValue(v Value) error {
 	return VerifyValueAt(v, version)
 }
 
-// VerifyValueAt checks every branch proof against an explicit circuit version.
-// A proof made for another version fails, even if its shape is identical.
+// VerifyValueAt checks a proof against an explicit circuit version. A proof
+// made for another version fails, even if its shape is identical.
 func VerifyValueAt(v Value, version uint64) error {
 	m, err := protocol.DecodeMap(v.Proof)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrRange, err)
 	}
-	if len(m) != 7 {
-		return fmt.Errorf("%w: unknown field", ErrRange)
-	}
 	claimed, _ := m["v"].(uint64)
 	if claimed != version {
 		return fmt.Errorf("%w: version", ErrRange)
 	}
-	bits64, _ := m["bits"].(uint64)
-	if bits64 == 0 || bits64 > RangeBits {
-		return fmt.Errorf("%w: bit width", ErrRange)
+	cv, err := parsePoint(v.Commitment)
+	if err != nil {
+		return err
 	}
-	bits := int(bits64)
+	switch version {
+	case Version:
+		return verifyRangeV2(m, cv)
+	case RangeVersion:
+		return verifyRangeV3(m, cv)
+	}
+	return fmt.Errorf("%w: unsupported version %d", ErrRange, version)
+}
+
+func proofBits(m map[string]any, fields int) (int, error) {
+	if len(m) != fields {
+		return 0, fmt.Errorf("%w: unknown field", ErrRange)
+	}
+	bits, _ := m["bits"].(uint64)
+	if bits == 0 || bits > RangeBits {
+		return 0, fmt.Errorf("%w: bit width", ErrRange)
+	}
+	return int(bits), nil
+}
+
+// verifyRangeV3 recomputes each ring from the shared challenge and checks that
+// the rings close on it, then that the bit commitments sum to cv. Scalars must
+// be canonical so a proof has exactly one encoding.
+func verifyRangeV3(m map[string]any, cv *bls12381.G1) error {
+	bits, err := proofBits(m, 6)
+	if err != nil {
+		return err
+	}
+	cs, err := anyToPoints(m["cs"], bits)
+	if err != nil {
+		return err
+	}
+	e, err := canonicalScalar(m["e"])
+	if err != nil {
+		return err
+	}
+	s0s, err := anyToCanonicalScalars(m["s0"], bits)
+	if err != nil {
+		return err
+	}
+	s1s, err := anyToCanonicalScalars(m["s1"], bits)
+	if err != nil {
+		return err
+	}
+	sum := new(bls12381.G1)
+	sum.SetIdentity()
+	lasts := make([]*bls12381.G1, bits)
+	for i := 0; i < bits; i++ {
+		r0 := subPoints(mulPoint(s0s[i], hGenerator), mulPoint(e, cs[i]))
+		e1 := ringChallenge(cv, i, cs[i], r0)
+		lasts[i] = subPoints(mulPoint(s1s[i], hGenerator), mulPoint(e1, subPoints(cs[i], bitGenerators[i])))
+		sum = addPoints(sum, cs[i])
+	}
+	if !sum.IsEqual(cv) {
+		return fmt.Errorf("%w: commitment mismatch", ErrRange)
+	}
+	if !bytes.Equal(scalarBytes(borromeanChallenge(cv, cs, lasts)), scalarBytes(e)) {
+		return fmt.Errorf("%w: challenge mismatch", ErrRange)
+	}
+	return nil
+}
+
+// verifyRangeV2 checks the original per-bit OR proofs. New proofs are not made
+// in this format, but notes created with it stay valid.
+func verifyRangeV2(m map[string]any, cv *bls12381.G1) error {
+	bits, err := proofBits(m, 7)
+	if err != nil {
+		return err
+	}
 	cs, err := anyToPoints(m["cs"], bits)
 	if err != nil {
 		return err
@@ -212,20 +259,13 @@ func VerifyValueAt(v Value, version uint64) error {
 	if err != nil {
 		return err
 	}
-	cv, err := parsePoint(v.Commitment)
-	if err != nil {
-		return err
-	}
 	sum := new(bls12381.G1)
 	sum.SetIdentity()
 	for i := 0; i < bits; i++ {
 		c := cs[i]
-		a0 := subPoints(mulPoint(s0s[i], hGenerator),
-			mulPoint(e0s[i], c))
-		p1 := subPoints(c, bitGenerators[i])
-		a1 := subPoints(mulPoint(s1s[i], hGenerator),
-			mulPoint(e1s[i], p1))
-		e := rangeChallenge(version, cv, i, c, a0, a1)
+		a0 := subPoints(mulPoint(s0s[i], hGenerator), mulPoint(e0s[i], c))
+		a1 := subPoints(mulPoint(s1s[i], hGenerator), mulPoint(e1s[i], subPoints(c, bitGenerators[i])))
+		e := rangeChallenge(Version, cv, i, c, a0, a1)
 		if !bytes.Equal(scalarBytes(addScalars(e0s[i], e1s[i])), scalarBytes(e)) {
 			return fmt.Errorf("%w: challenge mismatch", ErrRange)
 		}
@@ -235,6 +275,69 @@ func VerifyValueAt(v Value, version uint64) error {
 		return fmt.Errorf("%w: commitment mismatch", ErrRange)
 	}
 	return nil
+}
+
+// borromeanChallenge is the shared ring challenge. It binds the value
+// commitment and every bit commitment, so no bit can be swapped afterwards.
+func borromeanChallenge(cv *bls12381.G1, cs, lasts []*bls12381.G1) *bls12381.Scalar {
+	var ver, n [8]byte
+	binary.BigEndian.PutUint64(ver[:], RangeVersion)
+	binary.BigEndian.PutUint64(n[:], uint64(len(cs)))
+	h := sha256.New()
+	h.Write([]byte(rangeV3Domain))
+	h.Write(ver[:])
+	h.Write(pointBytes(cv))
+	h.Write(n[:])
+	for _, c := range cs {
+		h.Write(pointBytes(c))
+	}
+	for _, p := range lasts {
+		h.Write(pointBytes(p))
+	}
+	return scalarFromHash(h.Sum(nil))
+}
+
+// ringChallenge links member 0 of ring index to member 1.
+func ringChallenge(cv *bls12381.G1, index int, c, r0 *bls12381.G1) *bls12381.Scalar {
+	var ver, idx [8]byte
+	binary.BigEndian.PutUint64(ver[:], RangeVersion)
+	binary.BigEndian.PutUint64(idx[:], uint64(index))
+	h := sha256.New()
+	h.Write([]byte(rangeV3RingDomain))
+	h.Write(ver[:])
+	h.Write(pointBytes(cv))
+	h.Write(idx[:])
+	h.Write(pointBytes(c))
+	h.Write(pointBytes(r0))
+	return scalarFromHash(h.Sum(nil))
+}
+
+func canonicalScalar(v any) (*bls12381.Scalar, error) {
+	b, ok := v.([]byte)
+	if !ok || len(b) != 32 {
+		return nil, fmt.Errorf("%w: scalar encoding", ErrRange)
+	}
+	s := scalarFromHash(b)
+	if !bytes.Equal(scalarBytes(s), b) {
+		return nil, fmt.Errorf("%w: non-canonical scalar", ErrRange)
+	}
+	return s, nil
+}
+
+func anyToCanonicalScalars(v any, want int) ([]*bls12381.Scalar, error) {
+	list, ok := v.([]any)
+	if !ok || len(list) != want {
+		return nil, fmt.Errorf("%w: scalar list", ErrRange)
+	}
+	out := make([]*bls12381.Scalar, want)
+	for i, item := range list {
+		s, err := canonicalScalar(item)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = s
+	}
+	return out, nil
 }
 
 func rangeChallenge(version uint64, cv *bls12381.G1, index int, c, a0, a1 *bls12381.G1) *bls12381.Scalar {

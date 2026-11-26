@@ -27,8 +27,13 @@ import (
 	"github.com/cloudflare/circl/ecc/bls12381"
 )
 
-// Version is the shielded-pool format version.
+// Version is the shielded-pool format version for notes, envelopes, and
+// nullifier proofs.
 const Version = 2
+
+// RangeVersion is the circuit version new range proofs are made for. Version 2
+// range proofs stay verifiable; see VerifyValueAt.
+const RangeVersion = 3
 
 // RangeBits is the width of the amount range proof. Amounts are uint64 base
 // units, so every legal amount fits.
@@ -40,6 +45,8 @@ const (
 	cvBlindDomain     = "arne-cv-blind-v1"
 	nullifierDomain   = "arne-nullifier-v2"
 	rangeDomain       = "arne-range-v1"
+	rangeV3Domain     = "arne-range-v3"
+	rangeV3RingDomain = "arne-range-v3-ring"
 	dleqDomain        = "arne-nullifier-proof-v1"
 	dst               = "ARNE_SHIELDED_V1"
 	hLabel            = "arne-pedersen-h-v1"

@@ -84,7 +84,7 @@ func TestShieldedCircuits(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &list); err != nil || code != http.StatusOK {
 		t.Fatalf("circuits = %d %s", code, body)
 	}
-	if len(list.Circuits) != 1 || list.Circuits[0].Version != 2 || len(list.Circuits[0].Digest) != 64 {
+	if len(list.Circuits) != 2 || list.Circuits[0].Version != 2 || list.Circuits[1].Version != 3 || len(list.Circuits[0].Digest) != 64 {
 		t.Fatalf("circuits = %+v", list.Circuits)
 	}
 
@@ -104,7 +104,7 @@ func TestShieldedCircuits(t *testing.T) {
 	}
 
 	code, body = get("/v1/shielded/circuits?height=0")
-	if err := json.Unmarshal([]byte(body), &one); err != nil || code != http.StatusOK || one.Circuit.Version != 2 {
+	if err := json.Unmarshal([]byte(body), &one); err != nil || code != http.StatusOK || one.Circuit.Version != 3 {
 		t.Fatalf("circuit at height = %d %s", code, body)
 	}
 	if code, _ = get("/v1/shielded/circuits?height=-1"); code != http.StatusBadRequest {

@@ -37,19 +37,42 @@ func CircuitDigest(version uint64) [32]byte {
 		h.Write([]byte{0})
 		h.Write([]byte(part))
 	}
+	if version >= 3 {
+		// Version 3 replaces the per-bit OR proofs with one Borromean ring
+		// signature; earlier digests stay byte-identical.
+		for _, part := range []string{rangeV3Domain, rangeV3RingDomain, "borromean"} {
+			h.Write([]byte{0})
+			h.Write([]byte(part))
+		}
+	}
 	var out [32]byte
 	copy(out[:], h.Sum(nil))
 	return out
 }
 
-// GenesisCircuits returns the circuits a new chain commits to. Version 2 is the
-// first shipped circuit; there is no earlier chain history to preserve.
+// BaseCircuits are the circuits every chain has committed since the pool
+// shipped. Restoring a state re-installs them, which is a no-op on any chain
+// that already has them, so a restart never changes the state root.
+func BaseCircuits() []Circuit {
+	return []Circuit{NewCircuit(Version, 0)}
+}
+
+// GenesisCircuits returns the circuits a new chain commits to: the base
+// circuit, which nullifier proofs and old notes use, and the current range
+// proof circuit. An existing chain adds a newer one through governance.
 func GenesisCircuits() []Circuit {
-	digest := CircuitDigest(Version)
-	return []Circuit{{
-		Version: Version, Digest: hex.EncodeToString(digest[:]),
-		ActivatedAt: 0,
-	}}
+	return append(BaseCircuits(), NewCircuit(RangeVersion, 0))
+}
+
+// NewCircuit builds the descriptor for a supported version.
+func NewCircuit(version uint64, activatedAt int64) Circuit {
+	digest := CircuitDigest(version)
+	return Circuit{Version: version, Digest: hex.EncodeToString(digest[:]), ActivatedAt: activatedAt}
+}
+
+// SupportedCircuit reports whether this build can verify proofs for version.
+func SupportedCircuit(version uint64) bool {
+	return version == Version || version == RangeVersion
 }
 
 func (c Circuit) validate() error {
@@ -69,13 +92,18 @@ func (c Circuit) validate() error {
 	return nil
 }
 
+// CircuitKey is where the descriptor for version lives in the pool store.
+func CircuitKey(version uint64) string {
+	return circuitPrefix + strconv.FormatUint(version, 10)
+}
+
 // InstallCircuit commits a circuit descriptor. It is idempotent for an
 // identical descriptor and refuses a conflicting one.
 func (p *Pool) InstallCircuit(c Circuit) error {
 	if err := c.validate(); err != nil {
 		return err
 	}
-	key := circuitPrefix + strconv.FormatUint(c.Version, 10)
+	key := CircuitKey(c.Version)
 	if raw, ok := p.store.Get(key); ok {
 		if old, ok := decodeCircuit(raw); ok && old == c {
 			return nil

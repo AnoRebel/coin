@@ -244,22 +244,27 @@ def test_circuit_commitment(data):
     assert data["version"] == shielded.VERSION
     pool = shielded.Pool()
     genesis = shielded.genesis_circuits()
-    assert [c.version for c in genesis] == [shielded.VERSION]
-    assert genesis[0].digest == shielded.circuit_digest(shielded.VERSION).hex()
+    assert [c.version for c in genesis] == [shielded.VERSION, shielded.RANGE_VERSION]
+    for circuit in genesis:
+        assert circuit.digest == shielded.circuit_digest(circuit.version).hex()
+    # The version 2 digest is pinned: changing it would orphan every chain.
+    assert shielded.circuit_digest(shielded.VERSION).hex() == (
+        "f38b81fe32284da3873a238242e45accf74cf0be50b92a0c3ba2662fd326292e"
+    )
     for circuit in genesis:
         pool.install_circuit(circuit)
         # Installing the same descriptor twice is harmless.
         pool.install_circuit(circuit)
     assert pool.circuit(shielded.VERSION) == genesis[0]
-    assert pool.circuit_at(0) == genesis[0]
+    assert pool.circuit_at(0) == genesis[1]
     assert pool.circuit_at(-1) is None
 
     bad = shielded.Circuit(
-        shielded.VERSION, shielded.circuit_digest(shielded.VERSION + 1).hex(), 0
+        shielded.VERSION, shielded.circuit_digest(shielded.RANGE_VERSION + 1).hex(), 0
     )
     with pytest.raises(shielded.ShieldedError):
         pool.install_circuit(bad)
-    assert pool.circuit(shielded.VERSION + 1) is None
+    assert pool.circuit(shielded.RANGE_VERSION + 1) is None
 
 
 def test_circuit_at_height_and_deprecation():
@@ -283,13 +288,14 @@ def test_circuit_at_height_and_deprecation():
 def test_proof_version_is_bound(data):
     case = data["values"][0]
     commitment, proof, _ = shielded.commit_value(case["amount"], Stream(case["rng"]))
-    shielded.verify_value_at(commitment, proof, shielded.VERSION)
+    shielded.verify_value_at(commitment, proof, shielded.RANGE_VERSION)
     with pytest.raises(shielded.ShieldedError):
-        shielded.verify_value_at(commitment, proof, shielded.VERSION + 1)
-    # Rewriting the claimed version is not enough: the challenge binds it.
-    rewritten = rewrite_version(proof, shielded.VERSION + 1)
+        shielded.verify_value_at(commitment, proof, shielded.VERSION)
+    # Rewriting the claimed version is not enough: the shape and the
+    # challenges bind it.
+    rewritten = rewrite_version(proof, shielded.VERSION)
     with pytest.raises(shielded.ShieldedError):
-        shielded.verify_value_at(commitment, rewritten, shielded.VERSION + 1)
+        shielded.verify_value_at(commitment, rewritten, shielded.VERSION)
 
     spend = shielded.SpendKey(bytes.fromhex(data["owner_seed"]))
     cm = bytes.fromhex(data["nullifiers"][0]["commitment"])
@@ -312,6 +318,42 @@ def test_pool_rejects_uncommitted_circuit(data):
     for circuit in shielded.genesis_circuits():
         pool.install_circuit(circuit)
     out = output_of(data["outputs"][0])
-    out["proof"] = rewrite_version(out["proof"], shielded.VERSION + 1)
+    out["proof"] = rewrite_version(out["proof"], shielded.RANGE_VERSION + 1)
     with pytest.raises(shielded.ShieldedError, match="not committed"):
         pool.insert(data["pool"]["inserts"][0]["asset"], out)
+
+    # A chain with only the base circuit refuses version 3 proofs until
+    # governance installs it.
+    base = shielded.Pool()
+    for circuit in shielded.base_circuits():
+        base.install_circuit(circuit)
+    fresh = output_of(data["outputs"][0])
+    with pytest.raises(shielded.ShieldedError, match="not committed"):
+        base.insert(data["pool"]["inserts"][0]["asset"], fresh)
+    base.install_circuit(shielded.new_circuit(shielded.RANGE_VERSION))
+    base.insert(data["pool"]["inserts"][0]["asset"], fresh)
+
+
+V2_VECTORS = ROOT / "spec" / "vectors" / "shielded_range_v2.json"
+
+
+def test_range_v2_vectors_still_verify():
+    doc = json.loads(V2_VECTORS.read_text(encoding="utf-8"))
+    assert doc["values"]
+    for case in doc["values"]:
+        commitment = bytes.fromhex(case["commitment"])
+        proof = bytes.fromhex(case["proof"])
+        shielded.verify_value_at(commitment, proof, shielded.VERSION)
+        with pytest.raises(shielded.ShieldedError):
+            shielded.verify_value_at(commitment, proof, shielded.RANGE_VERSION)
+
+
+def test_range_v3_rejects_non_canonical_scalar(data):
+    case = data["values"][1]
+    commitment, proof = bytes.fromhex(case["commitment"]), bytes.fromhex(case["proof"])
+    m = cbor.decode_map(proof)
+    value = int.from_bytes(m["e"], "big") + shielded.curve_order
+    m["e"] = value.to_bytes(32, "big")
+    with pytest.raises(shielded.ShieldedError, match="non-canonical"):
+        shielded.verify_value_at(commitment, cbor.encode(m), shielded.RANGE_VERSION)
+    assert len(proof) < 7700

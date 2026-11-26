@@ -69,7 +69,10 @@ func StateFromSnapshot(network, chain string, params Params, values map[string][
 		return nil, err
 	}
 	s.tree.Load(values)
-	for _, c := range shielded.GenesisCircuits() {
+	// Only the base circuits: installing a newer one here would change the
+	// state root on restart and halt the node. Newer circuits come from
+	// install_shielded_circuit proposals.
+	for _, c := range shielded.BaseCircuits() {
 		if err := s.ShieldedPool().InstallCircuit(c); err != nil {
 			return nil, fmt.Errorf("restore circuits: %w", err)
 		}

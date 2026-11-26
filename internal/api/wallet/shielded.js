@@ -15,12 +15,14 @@ import { encode, decode, toHex, fromHex } from "./wallet.js";
 import { sealMemo, openMemo, publicKey as memoPublic } from "./memo.js";
 
 export const VERSION = 2;
+export const RANGE_VERSION = 3;
 export const RANGE_BITS = 64;
 
 const ASSET_DOMAIN = "arne-asset-scalar-v1";
 const OWNER_DOMAIN = "arne-owner-scalar-v1";
 const CV_BLIND_DOMAIN = "arne-cv-blind-v1";
-const RANGE_DOMAIN = "arne-range-v1";
+const RANGE_DOMAIN = "arne-range-v3";
+const RING_DOMAIN = "arne-range-v3-ring";
 const DLEQ_DOMAIN = "arne-nullifier-proof-v1";
 const NK_DOMAIN = "arne-shielded-nk-v1";
 const IVK_DOMAIN = "arne-shielded-ivk-v1";
@@ -108,22 +110,32 @@ export async function commitment(note) {
 
 // --- range proof ----------------------------------------------------------
 
-async function rangeChallenge(version, cvBytes, index, cBytes, a0, a1) {
+async function ringChallenge(cvBytes, index, cBytes, r0) {
   return scalarFromHash(await sha256(
-    text.encode(RANGE_DOMAIN), u64be(version), cvBytes, u64be(index),
-    cBytes, bls.compress(a0), bls.compress(a1),
+    text.encode(RING_DOMAIN), u64be(RANGE_VERSION), cvBytes, u64be(index),
+    cBytes, bls.compress(r0),
+  ));
+}
+
+async function borromeanChallenge(cvBytes, cBytes, lasts) {
+  return scalarFromHash(await sha256(
+    text.encode(RANGE_DOMAIN), u64be(RANGE_VERSION), cvBytes, u64be(cBytes.length),
+    ...cBytes, ...lasts.map(bls.compress),
   ));
 }
 
 // commitValue proves the amount behind a value commitment lies in
-// [0, 2^64). Each bit gets C_i = b_i*(2^i*G) + r_i*H and a two-branch
-// Chaum-Pedersen proof that C_i opens to 0 or to 2^i*G; the last bit's
-// blinding absorbs the difference so the sum is exactly blind.
+// [0, 2^64). Each bit gets C_i = b_i*(2^i*G) + r_i*H; the last bit's blinding
+// absorbs the difference so the sum is exactly blind. The proof is a
+// Borromean ring signature (circuit version 3): per bit, a two-member ring
+// over C_i and C_i - 2^i*G, all rings sharing one challenge. Randomness is
+// drawn in the same order as the Go and Python provers.
 export async function commitValue(amount, blind, rnd) {
   const bits = RANGE_BITS;
   const amt = BigInt(amount);
-  const cs = [], rs = [], nonces = [], a0s = [], a1s = [], e0s = [], e1s = [], s0s = [], s1s = [];
+  const bitOf = (i) => (amt >> BigInt(i)) & 1n;
 
+  const rs = [];
   let sum = 0n;
   for (let i = 0; i < bits - 1; i++) {
     const r = await randomScalar(rnd);
@@ -132,46 +144,39 @@ export async function commitValue(amount, blind, rnd) {
   }
   rs[bits - 1] = bls.scalarSub(blind, sum);
 
-  for (let i = 0; i < bits; i++) {
-    const r = rs[i];
-    const bit = (amt >> BigInt(i)) & 1n;
-    let c = bls.mul(r, bls.H);
-    if (bit === 1n) c = bls.add(c, bitGen(i));
-    cs[i] = c;
-    const k = await randomScalar(rnd);
-    nonces[i] = k;
-    if (bit === 0n) {
-      a0s[i] = bls.mul(k, bls.H);
-      const e1 = await randomScalar(rnd);
-      e1s[i] = e1;
-      const s1 = await randomScalar(rnd);
-      s1s[i] = s1;
-      a1s[i] = bls.sub(bls.mul(s1, bls.H), bls.mul(e1, bls.sub(c, bitGen(i))));
-    } else {
-      a1s[i] = bls.mul(k, bls.H);
-      const e0 = await randomScalar(rnd);
-      e0s[i] = e0;
-      const s0 = await randomScalar(rnd);
-      s0s[i] = s0;
-      a0s[i] = bls.sub(bls.mul(s0, bls.H), bls.mul(e0, c));
-    }
-  }
-
+  const cs = [];
   let cv = bls.identity();
-  for (const c of cs) cv = bls.add(cv, c);
+  for (let i = 0; i < bits; i++) {
+    let c = bls.mul(rs[i], bls.H);
+    if (bitOf(i) === 1n) c = bls.add(c, bitGen(i));
+    cs[i] = c;
+    cv = bls.add(cv, c);
+  }
   const cvBytes = bls.compress(cv);
   const cBytes = cs.map(bls.compress);
 
+  const nonces = [], s0s = [], s1s = [], lasts = [];
   for (let i = 0; i < bits; i++) {
-    const e = await rangeChallenge(VERSION, cvBytes, i, cBytes[i], a0s[i], a1s[i]);
-    const bit = (amt >> BigInt(i)) & 1n;
-    if (bit === 0n) {
-      const e0 = bls.scalarSub(e, e1s[i]);
-      e0s[i] = e0;
-      s0s[i] = bls.scalarAdd(nonces[i], bls.scalarMul(e0, rs[i]));
+    const k = await randomScalar(rnd);
+    const fake = await randomScalar(rnd);
+    nonces[i] = k;
+    if (bitOf(i) === 0n) {
+      const e1 = await ringChallenge(cvBytes, i, cBytes[i], bls.mul(k, bls.H));
+      s1s[i] = fake;
+      lasts[i] = bls.sub(bls.mul(fake, bls.H), bls.mul(e1, bls.sub(cs[i], bitGen(i))));
     } else {
-      const e1 = bls.scalarSub(e, e0s[i]);
-      e1s[i] = e1;
+      s0s[i] = fake;
+      lasts[i] = bls.mul(k, bls.H);
+    }
+  }
+
+  const e = await borromeanChallenge(cvBytes, cBytes, lasts);
+  for (let i = 0; i < bits; i++) {
+    if (bitOf(i) === 0n) {
+      s0s[i] = bls.scalarAdd(nonces[i], bls.scalarMul(e, rs[i]));
+    } else {
+      const r0 = bls.sub(bls.mul(s0s[i], bls.H), bls.mul(e, cs[i]));
+      const e1 = await ringChallenge(cvBytes, i, cBytes[i], r0);
       s1s[i] = bls.scalarAdd(nonces[i], bls.scalarMul(e1, rs[i]));
     }
   }
@@ -180,8 +185,8 @@ export async function commitValue(amount, blind, rnd) {
     cv: cvBytes,
     blinding: bls.scalarBytes(blind),
     proof: encode({
-      v: BigInt(VERSION), bits: BigInt(bits), cs: cBytes,
-      e0: e0s.map(bls.scalarBytes), e1: e1s.map(bls.scalarBytes),
+      v: BigInt(RANGE_VERSION), bits: BigInt(bits), cs: cBytes,
+      e: bls.scalarBytes(e),
       s0: s0s.map(bls.scalarBytes), s1: s1s.map(bls.scalarBytes),
     }),
   };

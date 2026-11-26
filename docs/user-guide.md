@@ -687,7 +687,7 @@ Limits to know:
 - Change comes back to you as a fresh note, so `notes` shows the new balance.
 - The pool hides value, not the fact that a note exists or that it was spent.
   The recipient's owner key is visible.
-- The range proof is about 11 KiB per output, so shielded transactions are much
+- The range proof is about 7.4 KiB per output, so shielded transactions are
   larger than ordinary transfers and pay the matching fee.
 
 The pool's per-asset reserves are public at `GET /v1/shielded/reserves`, and a

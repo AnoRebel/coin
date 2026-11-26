@@ -1151,13 +1151,35 @@ amount. That ties the range-proved value to the note, so a wallet cannot prove
 a range for an amount the note does not hold.
 
 The range proof commits to each bit as `C_i = b_i*(2^i*G) + r_i*H` and proves
-with a two-branch Chaum-Pedersen argument that every `C_i` opens to 0 or 1. The
-verifier checks each branch and `sum(C_i) == cv`; because the generator of bit
-`i` is `2^i*G`, the sum is exactly `amount*G + (sum r_i)*H`. The output picks
-bit blindings that add up to `r`, so the value commitment is the real sum.
-`shortcut:` the proof is linear in the bit width (about 11 KiB for 64 bits);
-replace it with Bulletproofs before mainnet value. Amounts are `uint64` base
-units, so 64 bits is the full range.
+that every `C_i` opens to 0 or 1. Because the generator of bit `i` is `2^i*G`,
+`sum(C_i)` is exactly `amount*G + (sum r_i)*H`; the output picks bit blindings
+that add up to `r`, so the value commitment is the real sum.
+
+New proofs use circuit version 3, a Borromean ring signature. Each bit is a
+two-member ring over `C_i` and `C_i - 2^i*G` with base `H`, and all 64 rings
+share one challenge:
+
+```text
+r0_i = s0_i*H - e*C_i
+e1_i = SHA-256("arne-range-v3-ring" || 3 || cv || i || C_i || r0_i)
+r1_i = s1_i*H - e1_i*(C_i - 2^i*G)
+e    = SHA-256("arne-range-v3" || 3 || cv || 64 || C_0..C_63 || r1_0..r1_63)
+```
+
+The verifier recomputes every ring from `e`, checks that they close on `e`, and
+checks `sum(C_i) == cv`. A proof is `{v, bits, cs, e, s0, s1}`: 7614 bytes,
+against 11940 for version 2's per-bit OR proofs, with the same verification
+time (about 71 ms per output on one core). Scalars must be canonical (below the
+group order), so a proof has one encoding. Provers draw randomness in a fixed
+order: 63 bit blindings, then a nonce and a simulated response per bit, so Go,
+Python, and the browser produce identical bytes from the same stream.
+
+Version 2 range proofs stay verifiable (`spec/vectors/shielded_range_v2.json`
+is frozen for that), so notes created before the switch remain spendable.
+Notes, envelopes, and nullifier proofs are unchanged and still use version 2.
+`shortcut:` the proof is still linear in the bit width; Bulletproofs (about
+1.2 KiB) need an audit first. Amounts are `uint64` base units, so 64 bits is
+the full range.
 
 Nullifiers are group elements:
 
@@ -1211,10 +1233,14 @@ proof made for one definition cannot be passed off as another. Descriptors live
 at `shielded/circuit/<version>` in the same journaled store as notes, so a
 failed transaction rolls a commitment back with everything else.
 
-`GenesisCircuits()` commits version 2 at height 0; `NewState` installs it and
-`StateFromSnapshot` re-installs any missing genesis circuit after loading the
-tree, so a snapshot taken before a circuit still restores to a state that can
-verify proofs. `CircuitAt(height)` returns the highest version active at that
+`GenesisCircuits()` commits versions 2 and 3 at height 0 on a new chain.
+`StateFromSnapshot` re-installs only `BaseCircuits()` (version 2), which every
+chain already has, because adding a circuit on restart would change the state
+root and halt the node. A chain that started before version 3 adds it with a
+`suite_change` proposal carrying an `install_shielded_circuit` action
+(`{"version": 3}`); the circuit is active from the executing block, and the
+action is refused for a version this build cannot verify or one already
+committed. `CircuitAt(height)` returns the highest version active at that
 height, which is the version a new proof should target. Deprecation sets
 `DeprecatedAt`; it never deletes the descriptor, because historical proofs must
 keep verifying.
@@ -1222,7 +1248,7 @@ keep verifying.
 Range and nullifier challenges include the circuit version:
 
 ```text
-e = SHA-256(range domain || version || cv || index || C || A0 || A1)
+e = SHA-256(range domain || version || cv || ...)      (see above)
 e = SHA-256(nullifier domain || version || pk || cm || nf || R1 || R2)
 ```
 
@@ -1242,8 +1268,9 @@ into only malformed input.
 `GET /v1/shielded/circuits/{version}` returns one, and
 `GET /v1/shielded/circuits?height=N` returns the one active at a height. The
 Python mirror in `python/arne/shielded.py` exposes the same `Circuit`,
-`circuit_digest`, `genesis_circuits`, `install_circuit`, `circuit`,
-`circuits`, and `circuit_at`, and its `Pool` enforces the same commitment rule.
+`circuit_digest`, `base_circuits`, `genesis_circuits`, `new_circuit`,
+`supported_circuit`, `install_circuit`, `circuit`, `circuits`, and
+`circuit_at`, and its `Pool` enforces the same commitment rule.
 
 ### Confidential policy predicates
 

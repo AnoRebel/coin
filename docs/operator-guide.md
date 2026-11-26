@@ -1058,6 +1058,21 @@ and keeps deprecated versions retrievable, so restored state can still verify
 historical proofs. `GET /v1/shielded/circuits` shows what is committed and
 `?height=N` shows the version a new proof should target.
 
+New chains commit circuits 2 and 3. Wallets make version 3 range proofs, which
+are about a third smaller. If `circuits` lists only version 2, the chain
+started before version 3 and shielded transfers fail with `circuit 3 is not
+committed` until governance installs it:
+
+```sh
+arned governance submit --mnemonic "$MNEMONIC" --kind suite_change \
+  --title "smaller range proofs" --deposit 1 --activation-height 900 \
+  --action '{"type":"install_shielded_circuit","params":{"version":3}}'
+```
+
+Vote, queue, and execute it like any other proposal (see the user guide's
+governance section). Every validator must run a build that supports the version
+before the proposal executes; a node restart never adds a circuit on its own.
+
 A shielded-transfer policy is committed through governance, not a node flag. Use
 a `compliance_policy` proposal with a `set_shielded_policy` action whose `policy`
 parameter is the JSON document. The node refuses a document that names another

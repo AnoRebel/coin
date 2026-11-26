@@ -27,6 +27,9 @@ from py_ecc.optimized_bls12_381 import G1, Z1, add, curve_order, multiply
 from . import cbor, core, memo, smt
 
 VERSION = 2
+# New range proofs use circuit 3 (one Borromean ring signature); version 2
+# range proofs stay verifiable.
+RANGE_VERSION = 3
 RANGE_BITS = 64
 DST = b"ARNE_SHIELDED_V1"
 
@@ -35,6 +38,8 @@ OWNER_SCALAR_DOMAIN = b"arne-owner-scalar-v1"
 CV_BLIND_DOMAIN = b"arne-cv-blind-v1"
 NULLIFIER_DOMAIN = b"arne-nullifier-v2"
 RANGE_DOMAIN = b"arne-range-v1"
+RANGE_V3_DOMAIN = b"arne-range-v3"
+RANGE_V3_RING_DOMAIN = b"arne-range-v3-ring"
 DLEQ_DOMAIN = b"arne-nullifier-proof-v1"
 NK_DOMAIN = b"arne-shielded-nk-v1"
 IVK_DOMAIN = b"arne-shielded-ivk-v1"
@@ -280,23 +285,47 @@ def _challenge(version: int, cv, index: int, c, a0, a1) -> int:
     )
 
 
+def _ring_challenge(cv, index: int, c, r0) -> int:
+    return _scalar(
+        _sha(
+            RANGE_V3_RING_DOMAIN,
+            RANGE_VERSION.to_bytes(8, "big"),
+            _point_bytes(cv),
+            index.to_bytes(8, "big"),
+            _point_bytes(c),
+            _point_bytes(r0),
+        )
+    )
+
+
+def _borromean_challenge(cv, cs, lasts) -> int:
+    return _scalar(
+        _sha(
+            RANGE_V3_DOMAIN,
+            RANGE_VERSION.to_bytes(8, "big"),
+            _point_bytes(cv),
+            len(cs).to_bytes(8, "big"),
+            *[_point_bytes(c) for c in cs],
+            *[_point_bytes(p) for p in lasts],
+        )
+    )
+
+
 def commit_value(amount: int, rnd=None, blind: int | None = None) -> tuple[bytes, bytes, bytes]:
     """Commit to an amount and prove it lies in [0, 2^64).
 
     Returns (commitment, proof, blinding). Each bit gets C_i = b_i*(2^i*G) +
-    r_i*H and a two-branch Chaum-Pedersen argument; the value commitment is the
-    sum of the bit commitments.
+    r_i*H; the value commitment is their sum. The proof is a Borromean ring
+    signature (circuit version 3): per bit, a two-member ring over C_i and
+    C_i - 2^i*G with base H, all rings sharing one challenge. Randomness is
+    drawn in the same order as the Go and browser provers.
     """
     if amount < 0 or amount > 0xFFFFFFFFFFFFFFFF:
         raise ShieldedError("amount out of range")
     bits = RANGE_BITS
     if blind is None:
         blind = _scalar(_read(rnd, 32))
-    cs, rs, nonces = [], [], []
-    a0s, a1s = [], []
-    e0s, e1s = [0] * bits, [0] * bits
-    s0s, s1s = [0] * bits, [0] * bits
-
+    rs = []
     total = 0
     for _ in range(bits - 1):
         r = _scalar(_read(rnd, 32))
@@ -304,52 +333,48 @@ def commit_value(amount: int, rnd=None, blind: int | None = None) -> tuple[bytes
         total += r
     rs.append((blind - total) % curve_order)
 
+    cs = []
+    cv = Z1
     for i in range(bits):
-        r = rs[i]
-        c = multiply(H_GENERATOR, r)
-        bit = (amount >> i) & 1
-        if bit == 1:
+        c = multiply(H_GENERATOR, rs[i])
+        if (amount >> i) & 1:
             c = add(c, BIT_GENERATORS[i])
         cs.append(c)
-        k = _scalar(_read(rnd, 32))
-        nonces.append(k)
-        if bit == 0:
-            a0s.append(multiply(H_GENERATOR, k))
-            e1 = _scalar(_read(rnd, 32))
-            e1s[i] = e1
-            s1 = _scalar(_read(rnd, 32))
-            s1s[i] = s1
-            a1s.append(_sub(multiply(H_GENERATOR, s1), multiply(_sub(c, BIT_GENERATORS[i]), e1)))
-        else:
-            a1s.append(multiply(H_GENERATOR, k))
-            e0 = _scalar(_read(rnd, 32))
-            e0s[i] = e0
-            s0 = _scalar(_read(rnd, 32))
-            s0s[i] = s0
-            a0s.append(_sub(multiply(H_GENERATOR, s0), multiply(c, e0)))
-
-    cv = Z1
-    for c in cs:
         cv = add(cv, c)
 
+    nonces, lasts = [], []
+    s0s, s1s = [0] * bits, [0] * bits
     for i in range(bits):
-        e = _challenge(VERSION, cv, i, cs[i], a0s[i], a1s[i])
+        k = _scalar(_read(rnd, 32))
+        fake = _scalar(_read(rnd, 32))
+        nonces.append(k)
         if (amount >> i) & 1 == 0:
-            e0s[i] = (e - e1s[i]) % curve_order
-            s0s[i] = (nonces[i] + e0s[i] * rs[i]) % curve_order
+            e1 = _ring_challenge(cv, i, cs[i], multiply(H_GENERATOR, k))
+            s1s[i] = fake
+            lasts.append(
+                _sub(multiply(H_GENERATOR, fake), multiply(_sub(cs[i], BIT_GENERATORS[i]), e1))
+            )
         else:
-            e1s[i] = (e - e0s[i]) % curve_order
-            s1s[i] = (nonces[i] + e1s[i] * rs[i]) % curve_order
+            s0s[i] = fake
+            lasts.append(multiply(H_GENERATOR, k))
+
+    e = _borromean_challenge(cv, cs, lasts)
+    for i in range(bits):
+        if (amount >> i) & 1 == 0:
+            s0s[i] = (nonces[i] + e * rs[i]) % curve_order
+        else:
+            r0 = _sub(multiply(H_GENERATOR, s0s[i]), multiply(cs[i], e))
+            e1 = _ring_challenge(cv, i, cs[i], r0)
+            s1s[i] = (nonces[i] + e1 * rs[i]) % curve_order
 
     proof = cbor.encode(
         {
-            "v": VERSION,
+            "v": RANGE_VERSION,
             "bits": bits,
             "cs": [_point_bytes(c) for c in cs],
-            "e0": [_scalar_bytes(e) for e in e0s],
-            "e1": [_scalar_bytes(e) for e in e1s],
-            "s0": [_scalar_bytes(s) for s in s0s],
-            "s1": [_scalar_bytes(s) for s in s1s],
+            "e": _scalar_bytes(e),
+            "s0": [_scalar_bytes(x) for x in s0s],
+            "s1": [_scalar_bytes(x) for x in s1s],
         }
     )
     return _point_bytes(cv), proof, _scalar_bytes(blind)
@@ -378,26 +403,75 @@ def verify_value_at(commitment: bytes, proof: bytes, version: int) -> None:
         m = cbor.decode_map(proof)
     except cbor.CBORError as exc:
         raise ShieldedError(f"range proof: {exc}") from exc
-    if set(m) != {"v", "bits", "cs", "e0", "e1", "s0", "s1"}:
-        raise ShieldedError("range proof fields")
-    if m["v"] != version:
+    if m.get("v") != version:
         raise ShieldedError("range proof version")
+    cv = _point_from_bytes(commitment)
+    if version == VERSION:
+        _verify_range_v2(m, cv)
+    elif version == RANGE_VERSION:
+        _verify_range_v3(m, cv)
+    else:
+        raise ShieldedError("range proof version")
+
+
+def _range_bits(m: dict, fields: set[str]) -> int:
+    if set(m) != fields:
+        raise ShieldedError("range proof fields")
     bits = m["bits"]
-    if not isinstance(bits, int) or not 0 < bits <= RANGE_BITS:
+    if not isinstance(bits, int) or isinstance(bits, bool) or not 0 < bits <= RANGE_BITS:
         raise ShieldedError("range proof width")
+    return bits
+
+
+def _range_lists(m: dict, keys: tuple[str, ...], bits: int) -> list[list[bytes]]:
     lists = []
-    for key in ("cs", "e0", "e1", "s0", "s1"):
+    for key in keys:
         value = m[key]
         if not isinstance(value, list) or len(value) != bits:
             raise ShieldedError("range proof list")
         lists.append([bytes(v) for v in value])
-    cs_raw, e0_raw, e1_raw, s0_raw, s1_raw = lists
+    return lists
+
+
+def _canonical_scalar(raw) -> int:
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) != 32:
+        raise ShieldedError("range proof scalar")
+    value = int.from_bytes(raw, "big")
+    if value >= curve_order:
+        raise ShieldedError("range proof non-canonical scalar")
+    return value
+
+
+def _verify_range_v3(m: dict, cv) -> None:
+    bits = _range_bits(m, {"v", "bits", "cs", "e", "s0", "s1"})
+    cs_raw, s0_raw, s1_raw = _range_lists(m, ("cs", "s0", "s1"), bits)
+    cs = [_point_from_bytes(raw) for raw in cs_raw]
+    e = _canonical_scalar(m["e"])
+    s0s = [_canonical_scalar(raw) for raw in s0_raw]
+    s1s = [_canonical_scalar(raw) for raw in s1_raw]
+    total = Z1
+    lasts = []
+    for i in range(bits):
+        r0 = _sub(multiply(H_GENERATOR, s0s[i]), multiply(cs[i], e))
+        e1 = _ring_challenge(cv, i, cs[i], r0)
+        lasts.append(
+            _sub(multiply(H_GENERATOR, s1s[i]), multiply(_sub(cs[i], BIT_GENERATORS[i]), e1))
+        )
+        total = add(total, cs[i])
+    if _point_bytes(total) != _point_bytes(cv):
+        raise ShieldedError("range proof commitment")
+    if _borromean_challenge(cv, cs, lasts) != e:
+        raise ShieldedError("range proof challenge")
+
+
+def _verify_range_v2(m: dict, cv) -> None:
+    bits = _range_bits(m, {"v", "bits", "cs", "e0", "e1", "s0", "s1"})
+    cs_raw, e0_raw, e1_raw, s0_raw, s1_raw = _range_lists(m, ("cs", "e0", "e1", "s0", "s1"), bits)
     cs = [_point_from_bytes(raw) for raw in cs_raw]
     e0s = [_scalar(raw) for raw in e0_raw]
     e1s = [_scalar(raw) for raw in e1_raw]
     s0s = [_scalar(raw) for raw in s0_raw]
     s1s = [_scalar(raw) for raw in s1_raw]
-    cv = _point_from_bytes(commitment)
     total = Z1
     for i in range(bits):
         c = cs[i]
@@ -406,7 +480,7 @@ def verify_value_at(commitment: bytes, proof: bytes, version: int) -> None:
             multiply(H_GENERATOR, s1s[i]),
             multiply(_sub(c, BIT_GENERATORS[i]), e1s[i]),
         )
-        if (e0s[i] + e1s[i]) % curve_order != _challenge(version, cv, i, c, a0, a1):
+        if (e0s[i] + e1s[i]) % curve_order != _challenge(VERSION, cv, i, c, a0, a1):
             raise ShieldedError("range proof challenge")
         total = add(total, c)
     if _point_bytes(total) != _point_bytes(cv):
@@ -654,12 +728,31 @@ def circuit_digest(version: int) -> bytes:
     ):
         h.update(b"\x00")
         h.update(part)
+    if version >= 3:
+        for part in (RANGE_V3_DOMAIN, RANGE_V3_RING_DOMAIN, b"borromean"):
+            h.update(b"\x00")
+            h.update(part)
     return h.digest()
 
 
+def new_circuit(version: int, activated_at: int = 0) -> Circuit:
+    return Circuit(version, circuit_digest(version).hex(), activated_at)
+
+
+def supported_circuit(version: int) -> bool:
+    return version in (VERSION, RANGE_VERSION)
+
+
+def base_circuits() -> list[Circuit]:
+    """Circuits every chain has had since the pool shipped; re-installing them on
+    restore never changes the state root."""
+    return [new_circuit(VERSION)]
+
+
 def genesis_circuits() -> list[Circuit]:
-    """Circuits a new chain commits to. Version 2 is the first shipped one."""
-    return [Circuit(VERSION, circuit_digest(VERSION).hex(), 0)]
+    """Circuits a new chain commits to: the base circuit and the current range
+    proof circuit. An existing chain adds newer ones through governance."""
+    return [*base_circuits(), new_circuit(RANGE_VERSION)]
 
 
 def _validate_circuit(c: Circuit) -> None:

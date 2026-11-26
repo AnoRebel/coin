@@ -341,15 +341,16 @@ func TestProofVersionIsBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := VerifyValueAt(value, Version); err != nil {
+	if err := VerifyValueAt(value, RangeVersion); err != nil {
 		t.Fatalf("current version: %v", err)
 	}
-	if err := VerifyValueAt(value, Version+1); !errors.Is(err, ErrRange) {
+	if err := VerifyValueAt(value, Version); !errors.Is(err, ErrRange) {
 		t.Fatalf("mismatched version: %v", err)
 	}
-	// Rewriting the claimed version is not enough: the challenge binds it.
-	rewritten := rewriteVersion(t, value.Proof, Version+1)
-	if err := VerifyValueAt(Value{Commitment: value.Commitment, Proof: rewritten}, Version+1); err == nil {
+	// Rewriting the claimed version is not enough: the proof shape and the
+	// challenges bind it.
+	rewritten := rewriteVersion(t, value.Proof, Version)
+	if err := VerifyValueAt(Value{Commitment: value.Commitment, Proof: rewritten}, Version); err == nil {
 		t.Fatal("rewritten range proof verified under another version")
 	}
 
@@ -396,9 +397,31 @@ func TestPoolRejectsUncommittedCircuit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out.Proof = rewriteVersion(t, out.Proof, Version+1)
+	out.Proof = rewriteVersion(t, out.Proof, RangeVersion+1)
 	if err := pool.Insert(note.Asset, out); !errors.Is(err, ErrProof) {
 		t.Fatalf("uncommitted circuit: %v", err)
+	}
+
+	// A chain that only committed the base circuit refuses version 3 proofs
+	// until governance installs it.
+	base := NewPool(smt.New())
+	for _, c := range BaseCircuits() {
+		if err := base.InstallCircuit(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fresh, err := BuildOutput(note, spendKey(t, 23).IncomingKey().Public(), nil, stream("uncommitted-2"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := base.Insert(note.Asset, fresh); !errors.Is(err, ErrProof) {
+		t.Fatalf("version 3 on a base-only pool: %v", err)
+	}
+	if err := base.InstallCircuit(NewCircuit(RangeVersion, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := base.Insert(note.Asset, fresh); err != nil {
+		t.Fatalf("after install: %v", err)
 	}
 }
 
