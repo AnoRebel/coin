@@ -1,0 +1,17 @@
+{{- if .Values.node.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "arne.fullname" . }}
+  labels:
+    {{- include "arne.labels" . | nindent 4 }}
+    app.kubernetes.io/component: node
+spec:
+  # A single writer: no voluntary eviction until an operator scales down.
+  maxUnavailable: 0
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Chart.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: node
+{{- end }}

@@ -53,7 +53,16 @@ spec:
             - 0.0.0.0:{{ .Values.connector.service.port }}
           env:
             - name: ARNE_API
-              value: http://{{ include "arne.fullname" . }}:{{ .Values.node.service.port }}
+              {{- if .Values.connector.apiURL }}
+              value: {{ .Values.connector.apiURL | quote }}
+              {{- else }}
+              value: {{ ternary "https" "http" (not (empty .Values.node.tls.secretName)) }}://{{ include "arne.fullname" . }}:{{ .Values.node.service.port }}
+              {{- end }}
+            {{- if .Values.connector.caSecret }}
+            # Go reads extra trust roots from SSL_CERT_FILE.
+            - name: SSL_CERT_FILE
+              value: /node-ca/ca.crt
+            {{- end }}
             - name: ARNE_MNEMONIC
               valueFrom:
                 secretKeyRef:
@@ -76,10 +85,20 @@ spec:
               readOnly: true
             - name: inbox
               mountPath: /inbox
+            {{- if .Values.connector.caSecret }}
+            - name: node-ca
+              mountPath: /node-ca
+              readOnly: true
+            {{- end }}
       volumes:
         - name: config
           configMap:
             name: {{ include "arne.fullname" . }}-connector
+        {{- with .Values.connector.caSecret }}
+        - name: node-ca
+          secret:
+            secretName: {{ . }}
+        {{- end }}
         - name: inbox
           persistentVolumeClaim:
             claimName: {{ include "arne.fullname" . }}-connector-inbox

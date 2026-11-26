@@ -29,6 +29,38 @@ node:
     limits:
       cpu: "2"
       memory: 4Gi
+  # TLS terminated by the node itself, from a kubernetes.io/tls Secret. Most
+  # clusters terminate at the Ingress instead (see `ingress`) and keep
+  # in-cluster traffic on plain HTTP; with node TLS on, in-cluster clients such
+  # as the connector must trust the certificate.
+  tls:
+    secretName: ""
+    # Optional Secret with `ca.crt`: verified client certificates get admin.
+    clientCASecret: ""
+  # Holds node drains until an operator steps in. The node is a single writer,
+  # so the budget allows no voluntary disruption; leave it off for devnets.
+  podDisruptionBudget:
+    enabled: false
+
+# Public HTTPS for the API, explorer, wallet, and workspace.
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  annotations: {}
+  # kubernetes.io/tls Secret for `host`; cert-manager can fill it in.
+  tlsSecretName: ""
+
+# Only pods in this namespace may reach the node API and connector metrics,
+# plus the peers listed here (NetworkPolicyPeer entries). Add your ingress
+# controller's namespace to apiFrom when ingress is enabled, and your
+# Prometheus namespace to metricsFrom. Needs a CNI that enforces policies.
+networkPolicy:
+  enabled: true
+  apiFrom: []
+  # e.g. - namespaceSelector:
+  #          matchLabels: {kubernetes.io/metadata.name: ingress-nginx}
+  metricsFrom: []
 
 connector:
   enabled: false
@@ -37,6 +69,12 @@ connector:
   existingSecret: ""
   mnemonic: ""
   network: arne:devnet
+  # Node URL; defaults to the in-cluster Service, over https when node.tls is
+  # on (the certificate must then cover that Service name).
+  apiURL: ""
+  # Secret with `ca.crt` the connector trusts for the node's certificate, for
+  # a private CA. Empty uses the image's public roots.
+  caSecret: ""
   # The devnet faucet account (index 1) holds 10,000 ARCE; use 0 for the funder.
   index: 1
   maxFee: 10000

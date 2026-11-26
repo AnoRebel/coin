@@ -613,12 +613,29 @@ helm upgrade --install arne deploy/helm/arne \
 ```
 
 Set `node.command` and `node.args` to run `start` with a mounted genesis file
-for a real network. The chart does not install Postgres, Valkey, or an ingress;
-the defaults use a `10Gi` node volume, a `5Gi` inbox volume, and CPU/memory
-requests and limits for both containers (node 500m/1Gi up to 2 CPU/4Gi;
-connector 50m/64Mi up to 500m/256Mi). Raise node CPU first if shielded
-transfers are common. Values and the
-connector config are documented in `deploy/helm/arne/README.md`.
+for a real network. The chart does not install Postgres, Valkey, or an ingress
+controller. The defaults use a `10Gi` node volume, a `5Gi` inbox volume, and
+CPU/memory requests and limits for both containers (node 500m/1Gi up to
+2 CPU/4Gi; connector 50m/64Mi up to 500m/256Mi). Raise node CPU first if
+shielded transfers are common.
+
+- **Public HTTPS:** `ingress.enabled`, `ingress.host`, and `ingress.tlsSecretName`
+  create an Ingress; add the controller's namespace to `networkPolicy.apiFrom`.
+- **Network policy:** on by default. Only pods in the release's namespace reach
+  the API and connector metrics, plus the peers you list. It needs a CNI that
+  enforces policies.
+- **Node TLS:** `node.tls.secretName` serves HTTPS from the node itself; give
+  the connector a private CA with `connector.caSecret`.
+- **Disruption budget:** `node.podDisruptionBudget.enabled` makes a drain wait
+  instead of evicting the only writer.
+- **Payments:** queue them with `kubectl exec -i deploy/arne-arne-connector --
+  arned connector enqueue --inbox /inbox < pacs008.xml`.
+
+The node runs with a `Recreate` strategy, so a restart takes the API down for a
+few seconds. The chart was tested with Helm 4.3 on Kubernetes 1.35 (k3s):
+install, rolling restart, settlement, policy enforcement, a drain blocked by
+the budget, and node TLS with a private CA. Everything else is in
+`deploy/helm/arne/README.md`.
 
 ## Infrastructure plan (OpenTofu)
 

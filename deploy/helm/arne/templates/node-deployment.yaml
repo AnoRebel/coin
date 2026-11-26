@@ -33,13 +33,37 @@ spec:
           args:
             {{- toYaml .Values.node.command | nindent 12 }}
             {{- toYaml .Values.node.args | nindent 12 }}
+            {{- with .Values.node.tls.secretName }}
+            - --tls-cert
+            - /tls/tls.crt
+            - --tls-key
+            - /tls/tls.key
+            {{- end }}
+            {{- with .Values.node.tls.clientCASecret }}
+            - --tls-client-ca
+            - /tls-client-ca/ca.crt
+            {{- end }}
           env:
-            # `arned status` reads ARNE_API; the probes use it.
+            # `arned status` reads ARNE_API; the plain-HTTP probes use it.
             - name: ARNE_API
               value: http://127.0.0.1:8080
           ports:
             - name: http
               containerPort: 8080
+          {{- if .Values.node.tls.secretName }}
+          # The certificate names the public host, not 127.0.0.1, so a TLS
+          # node is probed by connecting rather than by `arned status`.
+          readinessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          {{- else }}
           readinessProbe:
             exec:
               command: ["/usr/local/bin/arned", "status"]
@@ -50,12 +74,33 @@ spec:
               command: ["/usr/local/bin/arned", "status"]
             initialDelaySeconds: 30
             periodSeconds: 30
+          {{- end }}
           resources:
             {{- toYaml .Values.node.resources | nindent 12 }}
           volumeMounts:
             - name: data
               mountPath: /data
+            {{- if .Values.node.tls.secretName }}
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+            {{- end }}
+            {{- if .Values.node.tls.clientCASecret }}
+            - name: tls-client-ca
+              mountPath: /tls-client-ca
+              readOnly: true
+            {{- end }}
       volumes:
+        {{- with .Values.node.tls.secretName }}
+        - name: tls
+          secret:
+            secretName: {{ . }}
+        {{- end }}
+        {{- with .Values.node.tls.clientCASecret }}
+        - name: tls-client-ca
+          secret:
+            secretName: {{ . }}
+        {{- end }}
         - name: data
           {{- if .Values.node.persistence.enabled }}
           persistentVolumeClaim:

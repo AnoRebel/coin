@@ -1,0 +1,15 @@
+{{- if and .Values.ingress.enabled .Values.networkPolicy.enabled (not .Values.networkPolicy.apiFrom) }}
+WARNING: networkPolicy only admits traffic from this namespace. Add your
+ingress controller's namespace to networkPolicy.apiFrom, or the Ingress will
+not reach the node.
+{{- end }}
+The node API is at http{{ if .Values.node.tls.secretName }}s{{ end }}://{{ include "arne.fullname" . }}:{{ .Values.node.service.port }} inside the cluster.
+{{- if .Values.ingress.enabled }}
+Public URL: http{{ if .Values.ingress.tlsSecretName }}s{{ end }}://{{ .Values.ingress.host }}/
+{{- end }}
+{{- if .Values.connector.enabled }}
+Queue a pacs.008 payment:
+  kubectl exec -i deploy/{{ include "arne.fullname" . }}-connector -- arned connector enqueue --inbox /inbox < pacs008.xml
+Release a reconciled reservation:
+  kubectl exec deploy/{{ include "arne.fullname" . }}-connector -- arned connector release --state /inbox/limits.json --id <reservation>
+{{- end }}
