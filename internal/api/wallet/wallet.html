@@ -200,7 +200,7 @@
 </section>
 
 <section class="panel" id="shielded-card" hidden>
-<div class="panel-head"><h2>Private pool</h2><button id="shielded-refresh" class="btn ghost" type="button">Refresh</button></div>
+<div class="panel-head"><h2>Private pool</h2><div class="btn-row"><button id="shielded-merge" class="btn ghost" type="button" hidden>Merge notes</button><button id="shielded-refresh" class="btn ghost" type="button">Refresh</button></div></div>
 <p class="muted">A note in the pool hides its amount from the chain. This browser holds the key that reads and spends your notes; the node only stores them sealed.</p>
 
 <dl class="facts">
@@ -209,6 +209,7 @@
 <dt>Shielded</dt><dd id="shielded-balance">—</dd>
 </dl>
 <p class="hint muted">Give both keys to someone who wants to send you a private note. The owner key spends, the incoming key reads; keep them together.</p>
+<p id="merge-status" class="muted" role="status"></p>
 
 <div class="table-wrap" tabindex="0">
 <table class="data" id="shielded-notes-table">
@@ -639,6 +640,8 @@ function renderPool() {
   }
   $("shielded-notes-table").hidden = pool.notes.length === 0;
   show("shielded-empty", pool.notes.length === 0);
+  // Offer a merge only when some asset is split across several notes.
+  $("shielded-merge").hidden = !assets.some((asset) => spendableNotes(asset).length > 1);
 
   const options = [...new Set([
     arne.nativeAsset(state.status.network),
@@ -657,22 +660,71 @@ function renderPool() {
   }
 }
 
-// pickPoolNotes chooses unspent notes of one asset covering amount.
+// MAX_NOTES is the ledger's limit on inputs, and separately on outputs, per
+// shielded transaction.
+const MAX_NOTES = 8;
+
+// byAmount orders notes by amount, smallest first.
+const byAmount = (a, b) => {
+  const x = BigInt(a.amount), y = BigInt(b.amount);
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+
+function spendableNotes(asset) {
+  return pool.notes.filter((note) => !note.spent && note.asset === asset && note.amount !== null);
+}
+
+// pickPoolNotes covers amount with the largest notes first, so a payment uses
+// as few inputs as it can.
 function pickPoolNotes(asset, amount) {
+  const notes = spendableNotes(asset).sort(byAmount).reverse();
+  const symbol = assetInfo(asset).symbol;
+  const balance = notes.reduce((sum, note) => sum + BigInt(note.amount), 0n);
+  if (balance < amount) {
+    throw new Error(`not enough shielded ${symbol}: have ${formatAmount(asset, balance)}, need ${formatAmount(asset, amount)}`);
+  }
   const picked = [];
   let total = 0n;
-  for (const note of pool.notes) {
-    if (total >= amount) break;
-    if (note.spent || note.asset !== asset || note.amount === null) continue;
+  for (const note of notes.slice(0, MAX_NOTES)) {
     picked.push(note);
     total += BigInt(note.amount);
+    if (total >= amount) return { picked, total };
   }
-  const symbol = assetInfo(asset).symbol;
-  if (total < amount) {
-    throw new Error(`not enough shielded ${symbol}: have ${formatAmount(asset, total)}, need ${formatAmount(asset, amount)}`);
+  throw new Error(`one payment can use ${MAX_NOTES} notes, and your largest ${MAX_NOTES} hold ${formatAmount(asset, total)} ${symbol}. Press Merge notes, then try again.`);
+}
+
+// mergeNotes folds small notes into one per asset, up to MAX_NOTES per
+// transaction, smallest first, until each asset has a single note.
+async function mergeNotes() {
+  const button = $("shielded-merge");
+  button.disabled = true;
+  try {
+    const mod = await shieldedModule();
+    for (;;) {
+      const asset = [...new Set(pool.notes.map((note) => note.asset))]
+        .find((id) => spendableNotes(id).length > 1);
+      if (!asset) break;
+      const picked = spendableNotes(asset).sort(byAmount).slice(0, MAX_NOTES);
+      poolStatus("merge-status", `merging ${picked.length} ${assetInfo(asset).symbol} notes, building the proof in this browser…`);
+      const merged = {
+        asset, owner: pool.keys.owner, rcm: crypto.getRandomValues(new Uint8Array(32)),
+        amount: picked.reduce((sum, note) => sum + BigInt(note.amount), 0n),
+      };
+      const inputs = [];
+      for (const note of picked) inputs.push(await mod.spendInput(note, pool.keys.nk, mod.random));
+      const out = await mod.buildOutput(merged, pool.keys.incoming, null, mod.random);
+      await sendShielded("shielded_transfer", {
+        asset, inputs, outputs: [mod.outputPayload(out)],
+        net_r: await mod.netBlinding(picked, [merged]),
+      }, "merge-status", "merged.");
+      // If the notes list failed to reload, never pick these again.
+      for (const note of picked) note.spent = true;
+    }
+  } catch (error) {
+    poolStatus("merge-status", error.message, "bad");
+  } finally {
+    button.disabled = false;
   }
-  if (picked.length > 8) throw new Error("more than 8 notes needed; shield a larger amount first");
-  return { picked, total };
 }
 
 async function sendShielded(type, payload, statusId, okText) {
@@ -740,7 +792,6 @@ async function privateSubmit(event) {
       outputs.push({ asset, amount: total - amount, owner: pool.keys.owner, rcm: crypto.getRandomValues(new Uint8Array(32)) });
       recipients.push(pool.keys.incoming);
     }
-    if (picked.length + outputs.length > 8) throw new Error("too many notes in one transaction");
 
     const inputs = [];
     for (const note of picked) inputs.push(await mod.spendInput(note, pool.keys.nk, mod.random));
@@ -771,7 +822,6 @@ async function unshieldSubmit(event) {
     const outputs = total > amount
       ? [{ asset, amount: total - amount, owner: pool.keys.owner, rcm: crypto.getRandomValues(new Uint8Array(32)) }]
       : [];
-    if (picked.length + outputs.length > 8) throw new Error("too many notes in one transaction");
 
     const inputs = [];
     for (const note of picked) inputs.push(await mod.spendInput(note, pool.keys.nk, mod.random));
@@ -836,6 +886,7 @@ $("unbond").addEventListener("click", () => stakeTx("unbond"));
 $("shield-form").addEventListener("submit", shieldSubmit);
 $("private-form").addEventListener("submit", privateSubmit);
 $("unshield-form").addEventListener("submit", unshieldSubmit);
+$("shielded-merge").addEventListener("click", mergeNotes);
 $("shielded-refresh").addEventListener("click", () => {
   refreshPool().catch((error) => poolStatus("shield-status", error.message, "bad"));
 });

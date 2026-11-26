@@ -156,8 +156,8 @@ func payloadCompliance(m map[string]any) (map[string][]byte, error) {
 		return nil, nil
 	}
 	list, ok := raw.([]any)
-	if !ok || len(list) > maxShieldedItems {
-		return nil, txErr(CodeInvalidPayload, "compliance must be at most %d items", maxShieldedItems)
+	if !ok || len(list) > MaxShieldedItems {
+		return nil, txErr(CodeInvalidPayload, "compliance must be at most %d items", MaxShieldedItems)
 	}
 	out := make(map[string][]byte, len(list))
 	for i, item := range list {

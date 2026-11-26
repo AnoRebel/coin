@@ -682,8 +682,16 @@ machine and network; the node never sees your keys.
 
 Limits to know:
 
-- At most 8 inputs and 8 outputs per transaction, so a payment made of many
-  small notes needs several rounds.
+- One transaction spends at most 8 notes. Payments use your largest notes
+  first, so this only matters when a balance is spread over many small notes.
+  Then merge them first; each round folds up to 8 notes into one:
+
+  ```sh
+  arned shielded consolidate --mnemonic "$MNEMONIC" --asset arce:devnet
+  ```
+
+  In the browser wallet, press **Merge notes** on the private pool card. It
+  appears only when an asset is split across several notes.
 - Change comes back to you as a fresh note, so `notes` shows the new balance.
 - The pool hides value, not the fact that a note exists or that it was spent.
   The recipient's owner key is visible.

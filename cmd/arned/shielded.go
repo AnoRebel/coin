@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/anorebel/coin/internal/ledger"
 	"github.com/anorebel/coin/internal/protocol"
 	"github.com/anorebel/coin/internal/shielded"
 )
@@ -39,7 +40,7 @@ func shieldedCmd() *cobra.Command {
 		Use:   "shielded",
 		Short: "Move funds into, within, and out of the shielded pool",
 	}
-	cmd.AddCommand(shieldDepositCmd(), shieldSendCmd(), shieldWithdrawCmd(), shieldNotesCmd(), shieldScanCmd(), shieldKeysCmd())
+	cmd.AddCommand(shieldDepositCmd(), shieldSendCmd(), shieldWithdrawCmd(), shieldConsolidateCmd(), shieldNotesCmd(), shieldScanCmd(), shieldKeysCmd())
 	return cmd
 }
 
@@ -204,20 +205,59 @@ func shieldDepositCmd() *cobra.Command {
 
 // pickNotes selects unspent notes of one asset covering amount. It returns the
 // selected notes and their total.
+// pickNotes chooses unspent notes of one asset covering amount, largest first,
+// so a payment uses as few inputs as possible. When the largest notes that fit
+// in one transaction still fall short of a balance that would cover it, the
+// error says to consolidate rather than reporting a missing balance.
 func pickNotes(f *shieldedFile, asset string, amount uint64) ([]int, uint64, error) {
-	var idx []int
-	var total uint64
+	var candidates []int
+	var balance uint64
 	for i, n := range f.Notes {
-		if n.Spent || n.Asset != asset {
-			continue
-		}
-		idx = append(idx, i)
-		total += n.Amount
-		if total >= amount {
-			return idx, total, nil
+		if !n.Spent && n.Asset == asset {
+			candidates = append(candidates, i)
+			balance += n.Amount
 		}
 	}
-	return nil, total, fmt.Errorf("notes hold %d of %s, need %d", total, asset, amount)
+	if balance < amount {
+		return nil, balance, fmt.Errorf("notes hold %d of %s, need %d", balance, asset, amount)
+	}
+	sort.SliceStable(candidates, func(a, b int) bool {
+		return f.Notes[candidates[a]].Amount > f.Notes[candidates[b]].Amount
+	})
+	var total uint64
+	for n, i := range candidates {
+		if n == ledger.MaxShieldedItems {
+			break
+		}
+		total += f.Notes[i].Amount
+		if total >= amount {
+			return candidates[:n+1], total, nil
+		}
+	}
+	return nil, total, fmt.Errorf("the %d largest %s notes hold %d, need %d; merge notes first with `arned shielded consolidate --asset %s`",
+		ledger.MaxShieldedItems, asset, total, amount, asset)
+}
+
+// consolidationRound picks up to MaxShieldedItems of the smallest unspent
+// notes of one asset; merging the small ones first removes the most notes a
+// payment would otherwise need. It returns nil when there is nothing to merge.
+func consolidationRound(f *shieldedFile, asset string) []int {
+	var candidates []int
+	for i, n := range f.Notes {
+		if !n.Spent && n.Asset == asset {
+			candidates = append(candidates, i)
+		}
+	}
+	if len(candidates) < 2 {
+		return nil
+	}
+	sort.SliceStable(candidates, func(a, b int) bool {
+		return f.Notes[candidates[a]].Amount < f.Notes[candidates[b]].Amount
+	})
+	if len(candidates) > ledger.MaxShieldedItems {
+		candidates = candidates[:ledger.MaxShieldedItems]
+	}
+	return candidates
 }
 
 // spendable turns selected notes into inputs and the note values.
@@ -428,6 +468,75 @@ func shieldWithdrawCmd() *cobra.Command {
 	_ = cmd.MarkFlagRequired("asset")
 	_ = cmd.MarkFlagRequired("amount")
 	_ = cmd.MarkFlagRequired("to")
+	return cmd
+}
+
+// shieldConsolidateCmd merges small notes into one so later payments fit in a
+// single transaction. Each round is a private transfer to yourself that waits
+// for its receipt and saves the note file before the next one starts.
+func shieldConsolidateCmd() *cobra.Command {
+	var network, mnemonic, asset, file string
+	cmd := &cobra.Command{
+		Use:   "consolidate",
+		Short: "Merge small private notes into one so payments need fewer inputs",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			spend, err := shielded.NewSpendKey(shieldSeed(mnemonic))
+			if err != nil {
+				return err
+			}
+			file = noteFilePath(file, spend)
+			f, err := loadShieldedFile(file, network)
+			if err != nil {
+				return err
+			}
+			rounds := 0
+			for {
+				idx := consolidationRound(f, asset)
+				if idx == nil {
+					break
+				}
+				inputs, inputPayload, err := spendable(f, spend, idx)
+				if err != nil {
+					return err
+				}
+				merged := shielded.Note{Asset: asset, Owner: spend.Owner()}
+				for _, n := range inputs {
+					merged.Amount += n.Amount
+				}
+				if _, err := rand.Read(merged.Rcm[:]); err != nil {
+					return err
+				}
+				out, err := shielded.BuildOutput(merged, spend.IncomingKey().Public(), nil, rand.Reader)
+				if err != nil {
+					return err
+				}
+				payload := map[string]any{
+					"asset": asset, "inputs": inputPayload, "outputs": []any{outputMap(out)},
+					"net_r": shielded.NetBlinding(inputs, []shielded.Note{merged}),
+				}
+				if err := submitShielded(network, mnemonic, protocol.TxShieldedTransfer, payload, true); err != nil {
+					return fmt.Errorf("round %d: %w", rounds+1, err)
+				}
+				markSpent(f, idx)
+				f.Notes = append(f.Notes, noteFromOutput(merged, out))
+				if err := saveShieldedFile(file, f); err != nil {
+					return err
+				}
+				rounds++
+				fmt.Printf("merged %d notes into one (round %d)\n", len(idx), rounds)
+			}
+			if rounds == 0 {
+				fmt.Printf("nothing to merge: at most one unspent %s note\n", asset)
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&network, "network", "arne:devnet", "network id")
+	cmd.Flags().StringVar(&mnemonic, "mnemonic", "", "wallet mnemonic")
+	cmd.Flags().StringVar(&asset, "asset", "", "asset id")
+	cmd.Flags().StringVar(&file, "file", "", "note file path (default: per-wallet shielded-notes-<owner>.json)")
+	_ = cmd.MarkFlagRequired("mnemonic")
+	_ = cmd.MarkFlagRequired("asset")
 	return cmd
 }
 

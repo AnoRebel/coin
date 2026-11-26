@@ -1383,7 +1383,16 @@ arned shielded send     --mnemonic "$MNEMONIC" --asset arce:devnet --amount 4 \
   --to <owner key> --to-incoming <incoming key>
 arned shielded withdraw --mnemonic "$MNEMONIC" --asset arce:devnet --amount 3 \
   --to arce-devnet1...
+arned shielded consolidate --mnemonic "$MNEMONIC" --asset arce:devnet
 ```
+
+`send` and `withdraw` pick the largest unspent notes first and stop at
+`ledger.MaxShieldedItems` (8). When the eight largest notes cannot cover an
+amount the balance covers, they fail before building a proof and name
+`consolidate`, which repeatedly spends up to eight of the smallest notes into
+one self-addressed note, waiting for each receipt and saving the note file
+before the next round. The browser wallet does the same behind **Merge notes**
+and limits inputs and outputs separately, as the ledger does.
 
 `--to` is the recipient's 48-byte owner key and `--to-incoming` its 32-byte
 incoming key, both printed by `shielded keys`. `scan` pages

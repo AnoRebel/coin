@@ -8,9 +8,9 @@ import (
 	"github.com/anorebel/coin/internal/shielded"
 )
 
-// maxShieldedItems bounds inputs and outputs per transaction so one proof set
-// cannot dominate a block.
-const maxShieldedItems = 8
+// MaxShieldedItems bounds inputs, and separately outputs, per transaction so
+// one proof set cannot dominate a block. Wallets use it to plan note selection.
+const MaxShieldedItems = 8
 
 // poolStore adapts the journaled state to the shielded pool's Store interface,
 // so a failed transaction rolls the pool back with everything else.
@@ -162,7 +162,7 @@ func payloadMaps(m map[string]any, key string, max int) ([]map[string]any, error
 }
 
 func payloadOutputs(m map[string]any) ([]shielded.Output, error) {
-	items, err := payloadMaps(m, "outputs", maxShieldedItems)
+	items, err := payloadMaps(m, "outputs", MaxShieldedItems)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +198,7 @@ func payloadOutputs(m map[string]any) ([]shielded.Output, error) {
 }
 
 func payloadInputs(m map[string]any) ([]spendInput, error) {
-	items, err := payloadMaps(m, "inputs", maxShieldedItems)
+	items, err := payloadMaps(m, "inputs", MaxShieldedItems)
 	if err != nil {
 		return nil, err
 	}
