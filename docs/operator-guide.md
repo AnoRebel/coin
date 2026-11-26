@@ -577,8 +577,8 @@ read model only: if it is stopped the node logs a warning, keeps serving, and
 the indexer catches up when it returns. Override the dev password with
 `POSTGRES_PASSWORD=... docker compose ... up`.
 
-Named volumes hold the ledger and the database. The healthcheck calls
-`arned status`. Back up the volumes while the stack is stopped.
+Named volumes hold the ledger, chat state, and the database. The healthcheck
+calls `arned status`. Back up the volumes while the stack is stopped.
 
 The `connector` profile adds the ISO 20022 settlement connector, which polls
 `deploy/connector/inbox` for `pacs.008` XML files and pays each creditor from
