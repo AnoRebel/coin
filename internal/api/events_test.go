@@ -354,6 +354,9 @@ func TestQuietTransactionStreamHeartbeats(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer response.Body.Close()
+	if got := response.Header.Get("X-Accel-Buffering"); got != "no" {
+		t.Fatalf("X-Accel-Buffering = %q", got)
+	}
 
 	time.Sleep(200 * time.Millisecond)
 	if _, err := n.ProduceBlock(uint64(time.Now().Unix())); err != nil {

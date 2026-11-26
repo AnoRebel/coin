@@ -106,6 +106,7 @@ func (s *Server) events(c *echo.Context) error {
 		return apiErr(http.StatusInternalServerError, "UNSUPPORTED", "streaming unsupported")
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
+	sseHeaders(w.Header())
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)
@@ -143,6 +144,13 @@ func (s *Server) events(c *echo.Context) error {
 			lastWrite = time.Now()
 		}
 	}
+}
+
+// sseHeaders stops reverse proxies from buffering the stream. nginx holds a
+// response until its buffer fills unless told otherwise, which would delay
+// every event and make a healthy stream look stale.
+func sseHeaders(h http.Header) {
+	h.Set("X-Accel-Buffering", "no")
 }
 
 // heartbeatEvery spaces heartbeats well inside the 30 s a client waits before
@@ -253,6 +261,7 @@ func (s *Server) messageEvents(c *echo.Context) error {
 		return apiErr(http.StatusInternalServerError, "UNSUPPORTED", "streaming unsupported")
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
+	sseHeaders(w.Header())
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("Connection", "keep-alive")
 	w.WriteHeader(http.StatusOK)

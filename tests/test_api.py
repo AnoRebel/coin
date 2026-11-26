@@ -445,6 +445,7 @@ def test_quiet_transaction_stream_heartbeats(client: TestClient, setup, monkeypa
     timer.start()
     try:
         with client.stream("GET", "/v1/events?stream=transactions") as response:
+            assert response.headers["x-accel-buffering"] == "no"
             lines: list[str] = []
             for line in response.iter_lines():
                 if line:

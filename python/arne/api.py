@@ -35,6 +35,8 @@ IDEMPOTENCY_TTL = 24 * 3600
 # Heartbeats on the transaction stream, well inside the 30 s a client waits
 # before calling a stream stale.
 HEARTBEAT_EVERY = 10.0
+# Stops nginx-style proxies from buffering event streams.
+_SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 IDEMPOTENCY_LIMIT = 10_000
 _IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _PROPOSAL_ID = re.compile(r"[0-9a-f]{32}")
@@ -684,7 +686,9 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             finally:
                 cancel()
 
-        return StreamingResponse(stream_events(), media_type="text/event-stream")
+        return StreamingResponse(
+            stream_events(), media_type="text/event-stream", headers=_SSE_HEADERS
+        )
 
     @app.get("/v1/events")
     def events(
@@ -808,7 +812,9 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             finally:
                 node.unsubscribe(queue)
 
-        return StreamingResponse(generate(), media_type="text/event-stream")
+        return StreamingResponse(
+            generate(), media_type="text/event-stream", headers=_SSE_HEADERS
+        )
 
     # --- channels ---
 
