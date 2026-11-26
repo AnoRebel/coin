@@ -204,6 +204,21 @@ arne-range-proof-v3 = {
   "s1": [ 64*64 scalar ],
 }
 
+; Threshold proof (off-chain): the v3 ring construction over
+; sum(cv_i) -/+ bound*G under the arne-threshold-v1 domains, plus a Schnorr
+; signature by the notes' spend key. Both are bound to a statement over the
+; network, direction, bound, context, owner, and cvs.
+arne-threshold-proof-v1 = {
+  "v": 1,
+  "bits": 64,
+  "cs": [ 64*64 g1 ],
+  "e": scalar,
+  "s0": [ 64*64 scalar ],
+  "s1": [ 64*64 scalar ],
+  "owner_r": g1,
+  "owner_s": scalar,
+}
+
 ; Range proof, circuit 2: per-bit OR proofs. Verify only; new proofs use v3.
 arne-range-proof-v2 = {
   "v": 2,

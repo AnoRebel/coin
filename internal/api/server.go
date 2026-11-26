@@ -2,6 +2,7 @@
 package api
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -170,6 +171,7 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 
 	e.POST("/v1/transactions", s.submitTx, s.require("write"), s.workspaceAction(workspace.ActionPaymentWrite))
 	e.POST("/v1/transactions/simulate", s.simulateTx, s.workspaceAction(workspace.ActionPaymentRead))
+	e.POST("/v1/shielded/threshold/verify", s.verifyThreshold)
 	e.POST("/v1/blocks/produce", s.produceBlock, s.require("admin"), s.idempotent)
 	e.POST("/v1/faucet", s.faucet, s.require("write"), s.idempotent)
 	e.POST("/v1/channels/:channel/messages", s.publishMessage, s.require("write"), s.workspaceAction(workspace.ActionChannelWrite), s.idempotent)
@@ -990,6 +992,80 @@ func (s *Server) shieldedNote(c *echo.Context) error {
 		"cv": rec.CV.String(), "d": hex.EncodeToString(rec.D), "enc": hex.EncodeToString(rec.Enc),
 		"spent": pool.SpentNote(cm), "nullifier_base": shielded.NullifierBase(cm).String(),
 	})
+}
+
+// verifyThreshold checks a threshold proof against what the chain holds for
+// the notes: each value commitment and the owner key. An auditor never has to
+// trust values the prover supplies. It reads state and changes nothing.
+func (s *Server) verifyThreshold(c *echo.Context) error {
+	body, err := readBody(c)
+	if err != nil {
+		return err
+	}
+	var req struct {
+		Commitments []string `json:"commitments"`
+		Direction   string   `json:"direction"`
+		Bound       uint64   `json:"bound"`
+		Context     string   `json:"context"`
+		Proof       string   `json:"proof"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "body must be {commitments, direction, bound, context, proof}")
+	}
+	if len(req.Commitments) == 0 || len(req.Commitments) > shielded.MaxThresholdNotes {
+		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", fmt.Sprintf("commitments must list 1 to %d notes", shielded.MaxThresholdNotes))
+	}
+	proof, err := hex.DecodeString(req.Proof)
+	if err != nil {
+		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "proof must be hex")
+	}
+	pool := s.node.State().ShieldedPool()
+	cvs := make([]shielded.Point, len(req.Commitments))
+	var asset string
+	var owner shielded.Point
+	out := map[string]any{"direction": req.Direction, "bound": req.Bound, "context": req.Context, "valid": false}
+	for i, raw := range req.Commitments {
+		b, err := hex.DecodeString(raw)
+		if err != nil {
+			return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "commitments must be hex")
+		}
+		cm, err := shielded.ParsePoint(b)
+		if err != nil {
+			return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "invalid commitment")
+		}
+		rec, ok := pool.Note(cm)
+		if !ok {
+			return apiErr(http.StatusNotFound, "UNKNOWN_NOTE", "note "+cm.String()+" not found")
+		}
+		if i == 0 {
+			asset, owner = rec.Asset, rec.Owner
+		}
+		out["asset"] = asset
+		switch {
+		case rec.Asset != asset:
+			out["reason"] = "the notes hold different assets"
+			return c.JSON(http.StatusOK, out)
+		case rec.Owner != owner:
+			out["reason"] = "the notes have different owners"
+			return c.JSON(http.StatusOK, out)
+		case pool.SpentNote(cm):
+			// A spent note no longer counts toward what the owner holds.
+			out["reason"] = "note " + cm.String() + " is spent"
+			return c.JSON(http.StatusOK, out)
+		}
+		cvs[i] = rec.CV
+	}
+	claim := shielded.ThresholdClaim{
+		Network: s.node.Status().Network, Direction: req.Direction, Bound: req.Bound, Context: []byte(req.Context),
+	}
+	if err := shielded.VerifyThreshold(cvs, owner, claim, proof); err != nil {
+		out["reason"] = strings.TrimPrefix(err.Error(), "shielded: threshold proof: ")
+		return c.JSON(http.StatusOK, out)
+	}
+	out["valid"] = true
+	return c.JSON(http.StatusOK, out)
 }
 
 func (s *Server) getEscrow(c *echo.Context) error {

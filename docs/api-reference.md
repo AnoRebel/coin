@@ -210,11 +210,21 @@ consortium name).
 | GET | `/v1/shielded/circuits` | `height` | Every committed circuit, or the highest circuit active at `height` as `{"circuit":…}` |
 | GET | `/v1/shielded/circuits/{version}` | — | One committed circuit, or `404 UNKNOWN_CIRCUIT` |
 | GET | `/v1/shielded/policy` | — | The committed shielded-transfer policy and the version active now, or `{"policy":null}` |
+| POST | `/v1/shielded/threshold/verify` | — | Check that notes hold at least or at most an amount, without learning it |
 
 A commitment is a 48-byte compressed G1 point in lowercase hex. The note record
 returns `commitment`, `asset`, `owner`, `cv`, `d`, `enc` (hex), and `spent`. The
 list takes `owner` as a 48-byte point and returns `notes` plus `next_cursor`
 (empty on the last page); pass it back as `after`.
+
+`/threshold/verify` takes `{commitments, direction, bound, context, proof}`:
+up to 16 note commitments (hex, in the order the proof was made for),
+`direction` `at_least` or `at_most`, `bound` in base units, and `proof` hex
+from `arned shielded prove-threshold`. The node reads each note's `cv` and owner
+from the chain and binds its own network. It answers `200` with `valid` and,
+when false, a `reason`: notes with different owners or assets, a spent note, or
+a proof that does not show the claim. Totals are never returned. An unknown
+note is `404 UNKNOWN_NOTE`.
 
 A circuit record returns `version`, `digest`, `activated_at`, and
 `deprecated_at` (0 when still current). The digest is the verification-key

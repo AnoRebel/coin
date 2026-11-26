@@ -66,13 +66,35 @@ func CommitValue(amount uint64, rnd io.Reader) (Value, error) {
 // and a simulated response per bit) so the Go, Python, and browser provers
 // produce identical bytes from the same stream.
 func commitValue(amount uint64, blind *bls12381.Scalar, rnd io.Reader) (Value, error) {
+	cv, proof, err := proveRings(rangeV3, amount, blind, rnd)
+	if err != nil {
+		return Value{}, err
+	}
+	return Value{Commitment: pointBytes(cv), Proof: proof, Blinding: scalarBytes(blind)}, nil
+}
+
+// transcript separates the statements the ring prover is used for. The value
+// commitment's range proof (circuit v3) has no statement bytes, so its
+// challenges are exactly the original ones; a threshold proof binds its
+// bound, direction, and context through statement.
+type transcript struct {
+	domain, ringDomain string
+	version            uint64
+	statement          []byte
+}
+
+var rangeV3 = transcript{domain: rangeV3Domain, ringDomain: rangeV3RingDomain, version: RangeVersion}
+
+// proveRings proves that cv = amount*G + blind*H opens to a value in
+// [0, 2^64) and returns cv and the encoded proof.
+func proveRings(t transcript, amount uint64, blind *bls12381.Scalar, rnd io.Reader) (*bls12381.G1, []byte, error) {
 	bits := RangeBits
 	rs := make([]*bls12381.Scalar, bits)
 	sum := new(bls12381.Scalar)
 	for i := 0; i < bits-1; i++ {
 		r, err := randomScalar(rnd)
 		if err != nil {
-			return Value{}, err
+			return nil, nil, err
 		}
 		rs[i] = r
 		sum = addScalars(sum, r)
@@ -98,17 +120,17 @@ func commitValue(amount uint64, blind *bls12381.Scalar, rnd io.Reader) (Value, e
 	for i := 0; i < bits; i++ {
 		k, err := randomScalar(rnd)
 		if err != nil {
-			return Value{}, err
+			return nil, nil, err
 		}
 		fake, err := randomScalar(rnd)
 		if err != nil {
-			return Value{}, err
+			return nil, nil, err
 		}
 		nonces[i] = k
 		if (amount>>uint(i))&1 == 0 {
 			// The real key is on member 0; simulate member 1 from member 0's
 			// commitment, so the ring's last point is s1*H - e1*(C - 2^i*G).
-			e1 := ringChallenge(cv, i, cs[i], mulPoint(k, hGenerator))
+			e1 := ringChallenge(t, cv, i, cs[i], mulPoint(k, hGenerator))
 			s1s[i] = fake
 			lasts[i] = subPoints(mulPoint(fake, hGenerator), mulPoint(e1, subPoints(cs[i], bitGenerators[i])))
 		} else {
@@ -119,19 +141,19 @@ func commitValue(amount uint64, blind *bls12381.Scalar, rnd io.Reader) (Value, e
 		}
 	}
 
-	e := borromeanChallenge(cv, cs, lasts)
+	e := borromeanChallenge(t, cv, cs, lasts)
 	for i := 0; i < bits; i++ {
 		if (amount>>uint(i))&1 == 0 {
 			s0s[i] = addScalars(nonces[i], mulScalars(e, rs[i]))
 		} else {
 			r0 := subPoints(mulPoint(s0s[i], hGenerator), mulPoint(e, cs[i]))
-			e1 := ringChallenge(cv, i, cs[i], r0)
+			e1 := ringChallenge(t, cv, i, cs[i], r0)
 			s1s[i] = addScalars(nonces[i], mulScalars(e1, rs[i]))
 		}
 	}
 
 	proof, err := protocol.Encode(map[string]any{
-		"v":    uint64(RangeVersion),
+		"v":    t.version,
 		"bits": uint64(bits),
 		"cs":   pointsToAny(cs),
 		"e":    scalarBytes(e),
@@ -139,9 +161,9 @@ func commitValue(amount uint64, blind *bls12381.Scalar, rnd io.Reader) (Value, e
 		"s1":   scalarsToAny(s1s),
 	})
 	if err != nil {
-		return Value{}, err
+		return nil, nil, err
 	}
-	return Value{Commitment: pointBytes(cv), Proof: proof, Blinding: scalarBytes(blind)}, nil
+	return cv, proof, nil
 }
 
 // VerifyValue checks a proof against the circuit version it claims. Callers
@@ -174,7 +196,7 @@ func VerifyValueAt(v Value, version uint64) error {
 	case Version:
 		return verifyRangeV2(m, cv)
 	case RangeVersion:
-		return verifyRangeV3(m, cv)
+		return verifyRings(rangeV3, m, cv)
 	}
 	return fmt.Errorf("%w: unsupported version %d", ErrRange, version)
 }
@@ -190,10 +212,10 @@ func proofBits(m map[string]any, fields int) (int, error) {
 	return int(bits), nil
 }
 
-// verifyRangeV3 recomputes each ring from the shared challenge and checks that
+// verifyRings recomputes each ring from the shared challenge and checks that
 // the rings close on it, then that the bit commitments sum to cv. Scalars must
 // be canonical so a proof has exactly one encoding.
-func verifyRangeV3(m map[string]any, cv *bls12381.G1) error {
+func verifyRings(t transcript, m map[string]any, cv *bls12381.G1) error {
 	bits, err := proofBits(m, 6)
 	if err != nil {
 		return err
@@ -219,14 +241,14 @@ func verifyRangeV3(m map[string]any, cv *bls12381.G1) error {
 	lasts := make([]*bls12381.G1, bits)
 	for i := 0; i < bits; i++ {
 		r0 := subPoints(mulPoint(s0s[i], hGenerator), mulPoint(e, cs[i]))
-		e1 := ringChallenge(cv, i, cs[i], r0)
+		e1 := ringChallenge(t, cv, i, cs[i], r0)
 		lasts[i] = subPoints(mulPoint(s1s[i], hGenerator), mulPoint(e1, subPoints(cs[i], bitGenerators[i])))
 		sum = addPoints(sum, cs[i])
 	}
 	if !sum.IsEqual(cv) {
 		return fmt.Errorf("%w: commitment mismatch", ErrRange)
 	}
-	if !bytes.Equal(scalarBytes(borromeanChallenge(cv, cs, lasts)), scalarBytes(e)) {
+	if !bytes.Equal(scalarBytes(borromeanChallenge(t, cv, cs, lasts)), scalarBytes(e)) {
 		return fmt.Errorf("%w: challenge mismatch", ErrRange)
 	}
 	return nil
@@ -279,13 +301,14 @@ func verifyRangeV2(m map[string]any, cv *bls12381.G1) error {
 
 // borromeanChallenge is the shared ring challenge. It binds the value
 // commitment and every bit commitment, so no bit can be swapped afterwards.
-func borromeanChallenge(cv *bls12381.G1, cs, lasts []*bls12381.G1) *bls12381.Scalar {
+func borromeanChallenge(t transcript, cv *bls12381.G1, cs, lasts []*bls12381.G1) *bls12381.Scalar {
 	var ver, n [8]byte
-	binary.BigEndian.PutUint64(ver[:], RangeVersion)
+	binary.BigEndian.PutUint64(ver[:], t.version)
 	binary.BigEndian.PutUint64(n[:], uint64(len(cs)))
 	h := sha256.New()
-	h.Write([]byte(rangeV3Domain))
+	h.Write([]byte(t.domain))
 	h.Write(ver[:])
+	h.Write(t.statement)
 	h.Write(pointBytes(cv))
 	h.Write(n[:])
 	for _, c := range cs {
@@ -298,13 +321,14 @@ func borromeanChallenge(cv *bls12381.G1, cs, lasts []*bls12381.G1) *bls12381.Sca
 }
 
 // ringChallenge links member 0 of ring index to member 1.
-func ringChallenge(cv *bls12381.G1, index int, c, r0 *bls12381.G1) *bls12381.Scalar {
+func ringChallenge(t transcript, cv *bls12381.G1, index int, c, r0 *bls12381.G1) *bls12381.Scalar {
 	var ver, idx [8]byte
-	binary.BigEndian.PutUint64(ver[:], RangeVersion)
+	binary.BigEndian.PutUint64(ver[:], t.version)
 	binary.BigEndian.PutUint64(idx[:], uint64(index))
 	h := sha256.New()
-	h.Write([]byte(rangeV3RingDomain))
+	h.Write([]byte(t.ringDomain))
 	h.Write(ver[:])
+	h.Write(t.statement)
 	h.Write(pointBytes(cv))
 	h.Write(idx[:])
 	h.Write(pointBytes(c))

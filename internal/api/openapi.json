@@ -3621,6 +3621,47 @@
           }
         }
       }
+    },
+    "/v1/shielded/threshold/verify": {
+      "post": {
+        "tags": [
+          "Shielded"
+        ],
+        "summary": "Check that notes hold at least or at most an amount",
+        "description": "Verifies a threshold proof made by the notes' owner (`arned shielded prove-threshold`) against the value commitments and owner key the chain holds for the notes, on this node's network. The response says whether the total meets the claim and never reveals it. The proof is bound to the network, direction, bound, notes, owner, and context, so ask the prover to use a context you chose, such as your name and a fresh nonce. A spent note makes the claim invalid. Read-only.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ThresholdVerifyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Checked. `valid` is false with a `reason` when the proof does not show the claim.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThresholdVerifyResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4701,6 +4742,81 @@
           "next_cursor": {
             "type": "string",
             "description": "Pass as `cursor` for older entries; absent on the last page."
+          }
+        }
+      },
+      "ThresholdVerifyRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commitments",
+          "direction",
+          "bound",
+          "context",
+          "proof"
+        ],
+        "properties": {
+          "commitments": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 16,
+            "items": {
+              "type": "string"
+            },
+            "description": "Commitments (hex) of the notes whose total the claim is about, in the order the proof was made for. They must share one owner and one asset and be unspent."
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "at_least",
+              "at_most"
+            ]
+          },
+          "bound": {
+            "type": "integer",
+            "format": "uint64",
+            "description": "Bound in the asset's base units."
+          },
+          "context": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "The context the proof was made for."
+          },
+          "proof": {
+            "type": "string",
+            "description": "Threshold proof, hex."
+          }
+        }
+      },
+      "ThresholdVerifyResult": {
+        "type": "object",
+        "required": [
+          "direction",
+          "bound",
+          "context",
+          "valid"
+        ],
+        "properties": {
+          "asset": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "bound": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "context": {
+            "type": "string"
+          },
+          "valid": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why the proof failed; absent when valid."
           }
         }
       }

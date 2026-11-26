@@ -40,7 +40,8 @@ func shieldedCmd() *cobra.Command {
 		Use:   "shielded",
 		Short: "Move funds into, within, and out of the shielded pool",
 	}
-	cmd.AddCommand(shieldDepositCmd(), shieldSendCmd(), shieldWithdrawCmd(), shieldConsolidateCmd(), shieldNotesCmd(), shieldScanCmd(), shieldKeysCmd())
+	cmd.AddCommand(shieldDepositCmd(), shieldSendCmd(), shieldWithdrawCmd(), shieldConsolidateCmd(), shieldNotesCmd(), shieldScanCmd(), shieldKeysCmd(),
+		shieldProveThresholdCmd(), shieldVerifyThresholdCmd())
 	return cmd
 }
 

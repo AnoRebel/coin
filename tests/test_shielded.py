@@ -357,3 +357,48 @@ def test_range_v3_rejects_non_canonical_scalar(data):
     with pytest.raises(shielded.ShieldedError, match="non-canonical"):
         shielded.verify_value_at(commitment, cbor.encode(m), shielded.RANGE_VERSION)
     assert len(proof) < 7700
+
+
+def _threshold_inputs(data, case):
+    spend = shielded.SpendKey(bytes.fromhex(data["owner_seed"]))
+    notes = [
+        shielded.Note(n["asset"], n["amount"], bytes.fromhex(n["owner"]), bytes.fromhex(n["rcm"]))
+        for n in (data["notes"][i] for i in case["notes"])
+    ]
+    return spend, notes, [bytes.fromhex(c) for c in case["cvs"]]
+
+
+def test_threshold_proofs_match_go(data):
+    for case in data["thresholds"]:
+        spend, notes, cvs = _threshold_inputs(data, case)
+        context = case["context"].encode()
+        claim = (case["network"], case["direction"], case["bound"], context)
+        proof = shielded.prove_threshold(spend, notes, *claim, Stream(case["rng"]))
+        assert proof.hex() == case["proof"]
+        shielded.verify_threshold(cvs, spend.owner(), *claim, proof)
+        other = "at_most" if case["direction"] == "at_least" else "at_least"
+        stranger = shielded.SpendKey(bytes.fromhex(data["other_seed"])).owner()
+        for cvs_, owner, args in (
+            (cvs, spend.owner(), (case["network"], case["direction"], case["bound"] + 1, context)),
+            (cvs, spend.owner(), (case["network"], case["direction"], case["bound"], context + b"!")),
+            (cvs, spend.owner(), (case["network"], other, case["bound"], context)),
+            (cvs, spend.owner(), ("arne:testnet", case["direction"], case["bound"], context)),
+            (cvs[1:], spend.owner(), claim),
+            (cvs, stranger, claim),
+        ):
+            with pytest.raises(shielded.ShieldedError):
+                shielded.verify_threshold(cvs_, owner, *args, proof)
+
+
+def test_threshold_refuses_false_claims_and_other_keys(data):
+    case = data["thresholds"][0]
+    spend, notes, _ = _threshold_inputs(data, case)
+    total = sum(n.amount for n in notes)
+    for direction, bound in (("at_least", total + 1), ("at_most", total - 1)):
+        with pytest.raises(shielded.ShieldedError):
+            shielded.prove_threshold(spend, notes, "arne:mainnet", direction, bound, b"c", Stream("x"))
+    stranger = shielded.SpendKey(bytes.fromhex(data["other_seed"]))
+    with pytest.raises(shielded.ShieldedError):
+        shielded.prove_threshold(stranger, notes, "arne:mainnet", "at_least", 1, b"c", Stream("x"))
+    with pytest.raises(shielded.ShieldedError):
+        shielded.prove_threshold(spend, [notes[1], notes[1]], "arne:mainnet", "at_least", 1, b"c", Stream("x"))

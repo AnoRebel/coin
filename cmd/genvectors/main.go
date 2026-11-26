@@ -871,8 +871,46 @@ func shieldedVectors() map[string]any {
 		panic("forged spend accepted")
 	}
 
+	// Threshold proofs over notes 0 and 1 (0 + 1,000,000 units of one asset,
+	// one owner). The prover is deterministic for a given stream, so Python
+	// must reproduce the bytes.
+	thresholdCVs := make([]any, 2)
+	cvPoints := make([]shielded.Point, 2)
+	for i := range cvPoints {
+		v, err := notes[i].ValueCommitment(detStream("arne-threshold-cv"))
+		if err != nil {
+			panic(err)
+		}
+		if cvPoints[i], err = shielded.ParsePoint(v.Commitment); err != nil {
+			panic(err)
+		}
+		thresholdCVs[i] = cvPoints[i].String()
+	}
+	thresholds := make([]any, 0, 4)
+	for i, claim := range []shielded.ThresholdClaim{
+		{Network: "arne:mainnet", Direction: shielded.AtLeast, Bound: 1_000_000, Context: []byte("audit:vector:equal")},
+		{Network: "arne:mainnet", Direction: shielded.AtLeast, Bound: 250_000, Context: []byte("audit:vector:above")},
+		{Network: "arne:mainnet", Direction: shielded.AtMost, Bound: 1_000_000, Context: []byte("audit:vector:equal")},
+		{Network: "arne:mainnet", Direction: shielded.AtMost, Bound: 5_000_000, Context: []byte("audit:vector:below")},
+	} {
+		prefix := fmt.Sprintf("arne-threshold-%d", i)
+		proof, err := shielded.ProveThreshold(spend, notes[:2], claim, detStream(prefix))
+		if err != nil {
+			panic(err)
+		}
+		if err := shielded.VerifyThreshold(cvPoints, spend.Owner(), claim, proof); err != nil {
+			panic(err)
+		}
+		thresholds = append(thresholds, map[string]any{
+			"notes": []any{0, 1}, "cvs": thresholdCVs, "network": claim.Network,
+			"direction": claim.Direction, "bound": claim.Bound,
+			"context": string(claim.Context), "rng": prefix, "proof": hex.EncodeToString(proof),
+		})
+	}
+
 	h, asset, owner := shielded.Generators()
 	return map[string]any{
+		"thresholds":   thresholds,
 		"owner_seed":   hex.EncodeToString(ownerSeed[:]),
 		"other_seed":   hex.EncodeToString(otherSeed[:]),
 		"auditor_seed": hex.EncodeToString(auditorSeed[:]),

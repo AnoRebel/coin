@@ -33,6 +33,7 @@ def load(name: str):
 
 def encodings(shielded: dict, frozen: dict) -> list[tuple[str, str]]:
     cases = [("arne-range-proof-v3", v["proof"]) for v in shielded["values"]]
+    cases += [("arne-threshold-proof-v1", t["proof"]) for t in shielded["thresholds"]]
     cases += [("arne-range-proof-v2", v["proof"]) for v in frozen["values"]]
     cases += [("arne-nullifier-proof", p["proof"]) for p in shielded["spend_proofs"]]
     cases.append(("arne-note-envelope", shielded["sealed"]["envelope"]))
@@ -69,12 +70,14 @@ def main() -> None:
     for rule, raw in (
         ("arne-range-proof-v2", shielded["values"][0]["proof"]),
         ("arne-range-proof-v3", frozen["values"][0]["proof"]),
+        ("arne-range-proof-v3", shielded["thresholds"][0]["proof"]),
+        ("arne-threshold-proof-v1", shielded["values"][0]["proof"]),
     ):
         try:
             check(rule, bytes.fromhex(raw))
         except pycddl.ValidationError:
             continue
-        sys.exit(f"{rule} accepted the other version's proof")
+        sys.exit(f"{rule} accepted another proof format")
 
     found: dict[str, int] = {}
     payloads(load("ledger.json"), found)

@@ -720,6 +720,39 @@ Limits to know:
 The pool's per-asset reserves are public at `GET /v1/shielded/reserves`, and a
 single note record is at `GET /v1/shielded/notes/{commitment}`.
 
+### Prove an amount without revealing it
+
+An auditor, lender, or counterparty sometimes needs to know that your private
+balance is at least (or at most) some amount, not the amount itself. Ask them
+for a context, such as their name and a fresh number, then prove it over every
+unspent note of the asset:
+
+```sh
+arned shielded prove-threshold --mnemonic "$MNEMONIC" --asset arce:devnet \
+  --at-least 12 --context "acme-audit:4821" > proof.json
+```
+
+Send them `proof.json`. It names your notes and holds the proof, not the
+amounts. They check it against the chain with the bound and context they asked
+for:
+
+```sh
+arned shielded verify-threshold --proof proof.json --at-least 12 \
+  --context "acme-audit:4821"
+# valid: the 2 notes hold at least 12.00000000 ARCE in total
+```
+
+- The proof shows only that the claim holds. It fails for any other bound,
+  context, set of notes, or network, so it can't be passed on to someone else.
+- Only the notes' owner can make it: it is signed with your spend key, which a
+  sender of the notes doesn't have. It doesn't reveal anything that would let
+  the verifier see when you later spend the notes.
+- If you spend one of the notes, the proof stops counting.
+- You can't prove a claim that isn't true: the command refuses.
+- Use `--at-most` for an upper bound, and `--note <commitment>` (repeatable)
+  to prove about specific notes instead of a whole asset. One proof covers up
+  to 16 notes; merge them first if you have more. A proof is about 7.5 KiB.
+
 ## 16. Governance
 
 ARCE holders with bonded stake can propose, vote on, and execute parameter,

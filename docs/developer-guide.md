@@ -1238,6 +1238,45 @@ Notes, envelopes, and nullifier proofs are unchanged and still use version 2.
 1.2 KiB) need an audit first. Amounts are `uint64` base units, so 64 bits is
 the full range.
 
+### Threshold proofs
+
+`shielded.ProveThreshold` and `VerifyThreshold` (Python: `prove_threshold`,
+`verify_threshold`) reuse the ring prover to show that the total `V` of one to
+16 notes with one owner and one asset is at least or at most a bound `t`,
+without revealing it. The owner knows each `v_i` and value blinding `r_i`, so
+with `cv = sum(cv_i)` and `R = sum(r_i)`:
+
+```text
+at_least:  D = cv - t*G = (V - t)*G + R*H
+at_most:   D = t*G - cv = (t - V)*G - R*H
+```
+
+A 64-bit range proof over `D` exists only when the gap is non-negative. Each
+on-chain `cv_i` carries its own 64-bit proof and at most 16 are summed, so `V`
+stays far below the group order and the subtraction cannot wrap.
+
+Knowing a note's opening is not ownership: the sender knows it too. The proof
+therefore adds a Schnorr signature by the spend key `nk` over the statement,
+checked against the owner key the chain stores with the notes:
+
+```text
+statement = SHA-256("arne-threshold-v1-statement" ||
+                    cbor({network, direction, bound, context, owner, cvs}))
+ring:   domains "arne-threshold-v1" / "-ring", version 1, statement after the version
+owner:  c = SHA-256("arne-threshold-v1-owner" || statement || owner || R)
+        s = k + c*nk;  verify s*G == R + c*owner
+```
+
+The signature reveals no nullifier, so the verifier cannot tell later when the
+notes are spent. A proof is the ring proof's `{v, bits, cs, e, s0, s1}` plus
+`owner_r` and `owner_s` (about 7.5 KiB). The ring is checked first, so any
+mismatch in the claim, notes, or network fails with one reason. The value
+range proof passes an empty statement, which keeps its bytes unchanged.
+Verifiers must take `cv_i` and the owner from the chain, as
+`POST /v1/shielded/threshold/verify` does, and that endpoint also refuses
+spent notes. `spec/vectors/shielded.json` has deterministic `thresholds`
+cases that Go and Python reproduce byte for byte.
+
 Nullifiers are group elements:
 
 ```text

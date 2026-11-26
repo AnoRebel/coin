@@ -285,11 +285,27 @@ def _challenge(version: int, cv, index: int, c, a0, a1) -> int:
     )
 
 
-def _ring_challenge(cv, index: int, c, r0) -> int:
+@dataclass(frozen=True)
+class _Transcript:
+    """Separates the statements the ring prover is used for. The value range
+    proof (circuit v3) has no statement bytes, so its challenges are the
+    original ones; a threshold proof binds its claim through statement."""
+
+    domain: bytes
+    ring_domain: bytes
+    version: int
+    statement: bytes = b""
+
+
+_RANGE_V3 = _Transcript(RANGE_V3_DOMAIN, RANGE_V3_RING_DOMAIN, RANGE_VERSION)
+
+
+def _ring_challenge(t: _Transcript, cv, index: int, c, r0) -> int:
     return _scalar(
         _sha(
-            RANGE_V3_RING_DOMAIN,
-            RANGE_VERSION.to_bytes(8, "big"),
+            t.ring_domain,
+            t.version.to_bytes(8, "big"),
+            t.statement,
             _point_bytes(cv),
             index.to_bytes(8, "big"),
             _point_bytes(c),
@@ -298,11 +314,12 @@ def _ring_challenge(cv, index: int, c, r0) -> int:
     )
 
 
-def _borromean_challenge(cv, cs, lasts) -> int:
+def _borromean_challenge(t: _Transcript, cv, cs, lasts) -> int:
     return _scalar(
         _sha(
-            RANGE_V3_DOMAIN,
-            RANGE_VERSION.to_bytes(8, "big"),
+            t.domain,
+            t.version.to_bytes(8, "big"),
+            t.statement,
             _point_bytes(cv),
             len(cs).to_bytes(8, "big"),
             *[_point_bytes(c) for c in cs],
@@ -322,9 +339,15 @@ def commit_value(amount: int, rnd=None, blind: int | None = None) -> tuple[bytes
     """
     if amount < 0 or amount > 0xFFFFFFFFFFFFFFFF:
         raise ShieldedError("amount out of range")
-    bits = RANGE_BITS
     if blind is None:
         blind = _scalar(_read(rnd, 32))
+    cv, proof = _prove_rings(_RANGE_V3, amount, blind, rnd)
+    return _point_bytes(cv), proof, _scalar_bytes(blind)
+
+
+def _prove_rings(t: _Transcript, amount: int, blind: int, rnd):
+    """Prove cv = amount*G + blind*H opens to [0, 2^64); return (cv, proof)."""
+    bits = RANGE_BITS
     rs = []
     total = 0
     for _ in range(bits - 1):
@@ -349,7 +372,7 @@ def commit_value(amount: int, rnd=None, blind: int | None = None) -> tuple[bytes
         fake = _scalar(_read(rnd, 32))
         nonces.append(k)
         if (amount >> i) & 1 == 0:
-            e1 = _ring_challenge(cv, i, cs[i], multiply(H_GENERATOR, k))
+            e1 = _ring_challenge(t, cv, i, cs[i], multiply(H_GENERATOR, k))
             s1s[i] = fake
             lasts.append(
                 _sub(multiply(H_GENERATOR, fake), multiply(_sub(cs[i], BIT_GENERATORS[i]), e1))
@@ -358,18 +381,18 @@ def commit_value(amount: int, rnd=None, blind: int | None = None) -> tuple[bytes
             s0s[i] = fake
             lasts.append(multiply(H_GENERATOR, k))
 
-    e = _borromean_challenge(cv, cs, lasts)
+    e = _borromean_challenge(t, cv, cs, lasts)
     for i in range(bits):
         if (amount >> i) & 1 == 0:
             s0s[i] = (nonces[i] + e * rs[i]) % curve_order
         else:
             r0 = _sub(multiply(H_GENERATOR, s0s[i]), multiply(cs[i], e))
-            e1 = _ring_challenge(cv, i, cs[i], r0)
+            e1 = _ring_challenge(t, cv, i, cs[i], r0)
             s1s[i] = (nonces[i] + e1 * rs[i]) % curve_order
 
     proof = cbor.encode(
         {
-            "v": RANGE_VERSION,
+            "v": t.version,
             "bits": bits,
             "cs": [_point_bytes(c) for c in cs],
             "e": _scalar_bytes(e),
@@ -377,7 +400,7 @@ def commit_value(amount: int, rnd=None, blind: int | None = None) -> tuple[bytes
             "s1": [_scalar_bytes(x) for x in s1s],
         }
     )
-    return _point_bytes(cv), proof, _scalar_bytes(blind)
+    return cv, proof
 
 
 def verify_value(commitment: bytes, proof: bytes) -> None:
@@ -409,7 +432,7 @@ def verify_value_at(commitment: bytes, proof: bytes, version: int) -> None:
     if version == VERSION:
         _verify_range_v2(m, cv)
     elif version == RANGE_VERSION:
-        _verify_range_v3(m, cv)
+        _verify_rings(_RANGE_V3, m, cv)
     else:
         raise ShieldedError("range proof version")
 
@@ -442,7 +465,7 @@ def _canonical_scalar(raw) -> int:
     return value
 
 
-def _verify_range_v3(m: dict, cv) -> None:
+def _verify_rings(t: _Transcript, m: dict, cv) -> None:
     bits = _range_bits(m, {"v", "bits", "cs", "e", "s0", "s1"})
     cs_raw, s0_raw, s1_raw = _range_lists(m, ("cs", "s0", "s1"), bits)
     cs = [_point_from_bytes(raw) for raw in cs_raw]
@@ -453,15 +476,163 @@ def _verify_range_v3(m: dict, cv) -> None:
     lasts = []
     for i in range(bits):
         r0 = _sub(multiply(H_GENERATOR, s0s[i]), multiply(cs[i], e))
-        e1 = _ring_challenge(cv, i, cs[i], r0)
+        e1 = _ring_challenge(t, cv, i, cs[i], r0)
         lasts.append(
             _sub(multiply(H_GENERATOR, s1s[i]), multiply(_sub(cs[i], BIT_GENERATORS[i]), e1))
         )
         total = add(total, cs[i])
     if _point_bytes(total) != _point_bytes(cv):
         raise ShieldedError("range proof commitment")
-    if _borromean_challenge(cv, cs, lasts) != e:
+    if _borromean_challenge(t, cv, cs, lasts) != e:
         raise ShieldedError("range proof challenge")
+
+
+# --- threshold proofs -------------------------------------------------------
+#
+# A note owner proves the total V of one or more notes is at least, or at
+# most, a bound t without revealing V: a ring proof that sum(cv_i) - t*G (or
+# t*G - sum(cv_i)) opens to a value in [0, 2^64), plus a Schnorr signature by
+# the spend key showing ownership. Every challenge hashes a statement naming
+# the network, direction, bound, verifier context, owner, and each cv_i.
+# Mirrors internal/shielded/threshold.go byte for byte.
+
+THRESHOLD_VERSION = 1
+THRESHOLD_DOMAIN = b"arne-threshold-v1"
+THRESHOLD_RING_DOMAIN = b"arne-threshold-v1-ring"
+THRESHOLD_STATEMENT_DOMAIN = b"arne-threshold-v1-statement"
+THRESHOLD_OWNER_DOMAIN = b"arne-threshold-v1-owner"
+AT_LEAST = "at_least"
+AT_MOST = "at_most"
+MAX_THRESHOLD_CONTEXT = 256
+MAX_THRESHOLD_NOTES = 16
+_U64 = 0xFFFFFFFFFFFFFFFF
+
+
+def _threshold_claim(network: str, direction: str, bound: int, context: bytes) -> None:
+    if not network:
+        raise ShieldedError("threshold proof: network is required")
+    if direction not in (AT_LEAST, AT_MOST):
+        raise ShieldedError(f"threshold proof: direction must be {AT_LEAST} or {AT_MOST}")
+    if not 0 <= bound <= _U64:
+        raise ShieldedError("threshold proof: bound out of range")
+    if not 0 < len(context) <= MAX_THRESHOLD_CONTEXT:
+        raise ShieldedError(
+            f"threshold proof: context must be 1 to {MAX_THRESHOLD_CONTEXT} bytes"
+        )
+
+
+def _threshold_note_set(cvs: list[bytes]) -> None:
+    if not 0 < len(cvs) <= MAX_THRESHOLD_NOTES:
+        raise ShieldedError(f"threshold proof: 1 to {MAX_THRESHOLD_NOTES} notes")
+    if len(set(cvs)) != len(cvs):
+        raise ShieldedError("threshold proof: a note is listed twice")
+
+
+def _threshold_statement(
+    network: str, direction: str, bound: int, context: bytes, owner: bytes, cvs: list[bytes]
+) -> bytes:
+    return _sha(
+        THRESHOLD_STATEMENT_DOMAIN,
+        cbor.encode({
+            "network": network, "direction": direction, "bound": bound,
+            "context": bytes(context), "owner": owner, "cvs": list(cvs),
+        }),
+    )
+
+
+def _owner_challenge(statement: bytes, owner: bytes, r) -> int:
+    return _scalar(_sha(THRESHOLD_OWNER_DOMAIN, statement, owner, _point_bytes(r)))
+
+
+def _shifted(direction: str, bound: int, cv):
+    t_g = multiply(G1, bound)
+    return _sub(cv, t_g) if direction == AT_LEAST else _sub(t_g, cv)
+
+
+def prove_threshold(
+    spend: SpendKey, notes: list[Note], network: str, direction: str, bound: int,
+    context: bytes, rnd=None,
+) -> bytes:
+    """Prove a claim about notes the spend key owns; refuse a false one."""
+    _threshold_claim(network, direction, bound, context)
+    owner = spend.owner()
+    cvs: list[bytes] = []
+    cv, blind, total = Z1, 0, 0
+    for note in notes:
+        if note.owner != owner:
+            raise ShieldedError("threshold proof: a note belongs to another key")
+        if note.asset != notes[0].asset:
+            raise ShieldedError("threshold proof: notes must share one asset")
+        total += note.amount
+        if total > _U64:
+            raise ShieldedError("threshold proof: total does not fit in 64 bits")
+        r = cv_blind(note.rcm)
+        one = add(multiply(G1, note.amount), multiply(H_GENERATOR, r))
+        cvs.append(_point_bytes(one))
+        cv = add(cv, one)
+        blind += r
+    _threshold_note_set(cvs)
+    if direction == AT_LEAST and total >= bound:
+        gap = total - bound
+    elif direction == AT_MOST and total <= bound:
+        gap, blind = bound - total, -blind
+    else:
+        raise ShieldedError("threshold proof: the notes do not satisfy the claim")
+    statement = _threshold_statement(network, direction, bound, context, owner, cvs)
+    t = _Transcript(THRESHOLD_DOMAIN, THRESHOLD_RING_DOMAIN, THRESHOLD_VERSION, statement)
+    d, ring = _prove_rings(t, gap, blind % curve_order, rnd)
+    if _point_bytes(d) != _point_bytes(_shifted(direction, bound, cv)):
+        raise ShieldedError("threshold proof: internal commitment mismatch")
+    k = _scalar(_read(rnd, 32))
+    r_point = multiply(G1, k)
+    s = (k + _owner_challenge(statement, owner, r_point) * spend.nullifier_key) % curve_order
+    m = cbor.decode_map(ring)
+    m["owner_r"] = _point_bytes(r_point)
+    m["owner_s"] = _scalar_bytes(s)
+    return cbor.encode(m)
+
+
+def verify_threshold(
+    cvs: list[bytes], owner: bytes, network: str, direction: str, bound: int,
+    context: bytes, proof: bytes,
+) -> None:
+    """Raise ShieldedError unless proof shows the claim for the notes whose
+    value commitments and owner key, read from the chain, are cvs and owner."""
+    _threshold_claim(network, direction, bound, context)
+    cvs = [bytes(c) for c in cvs]
+    _threshold_note_set(cvs)
+    cv = Z1
+    for raw in cvs:
+        cv = add(cv, _point_from_bytes(raw))
+    owner_point = _point_from_bytes(owner)
+    try:
+        m = cbor.decode_map(proof)
+    except cbor.CBORError as exc:
+        raise ShieldedError(f"threshold proof: {exc}") from exc
+    if len(m) != 8:
+        raise ShieldedError("threshold proof: fields")
+    if m.get("v") != THRESHOLD_VERSION:
+        raise ShieldedError("threshold proof: version")
+    if m.get("bits") != RANGE_BITS:
+        raise ShieldedError("threshold proof: bit width")
+    try:
+        r_point = _point_from_bytes(bytes(m["owner_r"]))
+        s = _canonical_scalar(m["owner_s"])
+    except (KeyError, TypeError, ShieldedError) as exc:
+        raise ShieldedError("threshold proof: owner signature") from exc
+    statement = _threshold_statement(network, direction, bound, context, owner, cvs)
+    ring = {key: m[key] for key in ("v", "bits", "cs", "e", "s0", "s1")}
+    t = _Transcript(THRESHOLD_DOMAIN, THRESHOLD_RING_DOMAIN, THRESHOLD_VERSION, statement)
+    try:
+        _verify_rings(t, ring, _shifted(direction, bound, cv))
+    except ShieldedError as exc:
+        raise ShieldedError(
+            "threshold proof: it does not show this claim for these notes on this network"
+        ) from exc
+    left = multiply(G1, s)
+    right = add(r_point, multiply(owner_point, _owner_challenge(statement, owner, r_point)))
+    if _point_bytes(left) != _point_bytes(right):
+        raise ShieldedError("threshold proof: not signed by the notes' owner")
 
 
 def _verify_range_v2(m: dict, cv) -> None:
