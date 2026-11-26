@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,7 +74,7 @@ func TestWatchInboxSettlesOnceAndFilesByOutcome(t *testing.T) {
 		}
 		return settle.Result{Hash: "ab"}, nil
 	}
-	report := func(_ string, _ time.Duration, err error) {
+	report := func(_ string, _ settle.Result, _ time.Duration, err error) {
 		if err != nil {
 			failures++
 		}
@@ -185,5 +187,50 @@ func TestConnectorReleaseFreesExposure(t *testing.T) {
 	bad.SilenceUsage, bad.SilenceErrors = true, true
 	if err := bad.Execute(); err == nil {
 		t.Fatal("accepted a path as a reservation ID")
+	}
+}
+
+func TestConnectorEnqueue(t *testing.T) {
+	inbox := t.TempDir()
+	raw, err := os.ReadFile("../../spec/vectors/iso20022/pacs008.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(stdin []byte) error {
+		cmd := enqueueCmd()
+		cmd.SetArgs([]string{"--inbox", inbox})
+		cmd.SetIn(bytes.NewReader(stdin))
+		cmd.SilenceUsage, cmd.SilenceErrors = true, true
+		return cmd.Execute()
+	}
+	if err := run(raw); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(inbox)
+	if len(entries) != 1 || filepath.Ext(entries[0].Name()) != ".xml" {
+		t.Fatalf("inbox = %v", entries)
+	}
+	name := entries[0].Name()
+	if err := run(raw); err == nil || !strings.Contains(err.Error(), "already queued") {
+		t.Fatalf("second enqueue: %v", err)
+	}
+	// Once settled, the same message is still recognised.
+	if err := os.MkdirAll(filepath.Join(inbox, "done"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(inbox, name), filepath.Join(inbox, "done", name)); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(raw); err == nil || !strings.Contains(err.Error(), "in done/") {
+		t.Fatalf("after settlement: %v", err)
+	}
+	if err := run([]byte("<not-a-payment/>")); err == nil || !strings.Contains(err.Error(), "not a valid pacs.008") {
+		t.Fatalf("garbage: %v", err)
+	}
+	entries, _ = os.ReadDir(inbox)
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			t.Fatalf("temp file left behind: %s", e.Name())
+		}
 	}
 }

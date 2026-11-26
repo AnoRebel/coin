@@ -181,6 +181,23 @@ export ARNE_API=http://127.0.0.1:8080
   --network arne:devnet --max-fee 10000 --metrics-listen 127.0.0.1:9464
 ```
 
+Queue a message with `enqueue` rather than copying it in. It checks that the
+file is a valid `pacs.008`, writes it under a hidden name and renames it into
+place, so the connector never reads half a file, and it names the file by its
+content hash, so the same message queued twice is refused rather than paid
+twice:
+
+```sh
+arned connector enqueue --inbox /srv/connector/inbox --file pacs008.xml
+```
+
+When another system drops files (an SFTP upload, for example), have it write
+under a name that does not end in `.xml` and rename the file when the upload
+completes; the connector only picks up `*.xml`.
+
+Each settled file is logged with its end-to-end ID, amount, recipient,
+transaction hash, and reservation ID; failures go to standard error.
+
 The process serves its own Prometheus endpoint, because the connector holds its
 own state and is not part of the node:
 
@@ -236,12 +253,22 @@ CONNECTOR_MNEMONIC='...' docker compose -f deploy/docker-compose.yml \
 It maps TZS onto the devnet's native asset, so
 `spec/vectors/iso20022/pacs008.xml` settles from the devnet faucet (account
 index 1, 10,000 ARCE).
-Replace the mapping and the account table for a real deployment. Drop a `pacs.008` file into `deploy/connector/inbox` and it moves to
-`done/` or `failed/` after one attempt.
+Replace the mapping and the account table for a real deployment. Queue a payment from the host:
+
+```sh
+docker compose -f deploy/docker-compose.yml exec -T connector \
+  arned connector enqueue --inbox /inbox < spec/vectors/iso20022/pacs008.xml
+```
+
+It moves to `done/` or `failed/` after one attempt.
 
 For Kubernetes, `deploy/helm/arne` deploys the node and, with
 `connector.enabled=true`, one connector replica, its config, and an inbox
-volume. The mnemonic comes from a Secret, so it never lands in the chart:
+volume. The mnemonic comes from a Secret, so it never lands in the chart.
+Queue payments with `kubectl exec -i deploy/arne-arne-connector -- arned
+connector enqueue --inbox /inbox < pacs008.xml`; the image has no shell or
+`tar`, so `kubectl cp` does not work. See `deploy/helm/arne/README.md` for TLS,
+the Ingress, network policies, and the disruption budget.
 
 ```sh
 kubectl create secret generic arne-connector --from-literal=mnemonic='...'

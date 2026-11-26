@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/signal"
@@ -20,6 +23,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/anorebel/coin/internal/connector"
+	"github.com/anorebel/coin/internal/connector/iso20022"
 	"github.com/anorebel/coin/internal/connector/limits"
 	"github.com/anorebel/coin/internal/connector/settle"
 	"github.com/anorebel/coin/sdk/go/arne"
@@ -77,7 +81,7 @@ func connectorCmd() *cobra.Command {
 	}
 	negotiate.Flags().StringVar(&file, "file", "", "handshake JSON file")
 	_ = negotiate.MarkFlagRequired("file")
-	cmd.AddCommand(negotiate, settleCmd(), runCmd(), releaseCmd())
+	cmd.AddCommand(negotiate, settleCmd(), runCmd(), enqueueCmd(), releaseCmd())
 	return cmd
 }
 
@@ -230,6 +234,92 @@ func saveLimits(book *limits.Book, path string) error {
 		return err
 	}
 	return os.Rename(temp.Name(), path)
+}
+
+// enqueueCmd puts one pacs.008 into a connector inbox safely: it checks the
+// message parses, writes it under a hidden name, and renames it into place, so
+// `connector run` never reads a half-written file. The name is the content
+// hash, so queueing the same message twice is reported instead of paid twice.
+func enqueueCmd() *cobra.Command {
+	var inbox, file string
+	cmd := &cobra.Command{
+		Use:   "enqueue",
+		Short: "Queue a pacs.008 file (or stdin) into a connector inbox",
+		Example: "  arned connector enqueue --inbox /inbox --file pacs008.xml\n" +
+			"  kubectl exec -i deploy/arne-arne-connector -- arned connector enqueue --inbox /inbox < pacs008.xml",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var raw []byte
+			var err error
+			if file == "" || file == "-" {
+				raw, err = io.ReadAll(io.LimitReader(cmd.InOrStdin(), maxEnqueue+1))
+			} else {
+				raw, err = os.ReadFile(file)
+			}
+			if err != nil {
+				return err
+			}
+			if len(raw) > maxEnqueue {
+				return fmt.Errorf("connector: message is larger than %d bytes", maxEnqueue)
+			}
+			transfer, err := iso20022.ParsePacs008(raw)
+			if err != nil {
+				return fmt.Errorf("connector: not a valid pacs.008: %w", err)
+			}
+			name, err := enqueue(inbox, raw)
+			if err != nil {
+				return err
+			}
+			return printJSON(map[string]any{"queued": name, "end_to_end_id": transfer.EndToEndID})
+		},
+	}
+	cmd.Flags().StringVar(&inbox, "inbox", "", "connector inbox directory")
+	cmd.Flags().StringVar(&file, "file", "", "pacs.008 file (default: read stdin)")
+	_ = cmd.MarkFlagRequired("inbox")
+	return cmd
+}
+
+// maxEnqueue bounds one queued message; a pacs.008 is a few kilobytes.
+const maxEnqueue = 1 << 20
+
+// enqueue writes raw into inbox atomically under its content hash and refuses
+// a message the inbox has already seen, settled, or failed.
+func enqueue(inbox string, raw []byte) (string, error) {
+	sum := sha256.Sum256(raw)
+	name := hex.EncodeToString(sum[:8]) + ".xml"
+	for _, dir := range []string{"", "done", "failed"} {
+		if _, err := os.Stat(filepath.Join(inbox, dir, name)); err == nil {
+			where := "queued"
+			if dir != "" {
+				where = "in " + dir + "/"
+			}
+			return "", fmt.Errorf("connector: this message is already %s as %s", where, name)
+		}
+	}
+	temp, err := os.CreateTemp(inbox, ".enqueue-*")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(temp.Name())
+	if _, err := temp.Write(raw); err != nil {
+		temp.Close()
+		return "", err
+	}
+	if err := temp.Sync(); err != nil {
+		temp.Close()
+		return "", err
+	}
+	if err := temp.Close(); err != nil {
+		return "", err
+	}
+	// Link instead of rename so two concurrent enqueues of one message cannot
+	// both succeed: the second link fails on the existing name.
+	if err := os.Link(temp.Name(), filepath.Join(inbox, name)); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return "", fmt.Errorf("connector: this message is already queued as %s", name)
+		}
+		return "", err
+	}
+	return name, nil
 }
 
 // releaseCmd frees reservations once their payments are reconciled. With the
@@ -385,12 +475,17 @@ func runCmd() *cobra.Command {
 					updateExposure()
 				}
 			}
-			return watchInbox(ctx, inbox, interval, pass, pipeline.Settle, func(name string, elapsed time.Duration, err error) {
+			return watchInbox(ctx, inbox, interval, pass, pipeline.Settle, func(name string, paid settle.Result, elapsed time.Duration, err error) {
 				latency.Observe(elapsed.Seconds())
 				result := "settled"
 				if err != nil {
 					result = "failed"
 					fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+				} else {
+					// The reservation is what `connector release` takes once the
+					// external leg reconciles.
+					fmt.Printf("%s: settled %s %d %s to %s, tx %s, reservation %s\n",
+						name, paid.EndToEndID, paid.Amount, paid.Asset, paid.To, paid.Hash, paid.Reservation)
 				}
 				settled.WithLabelValues(result).Inc()
 				updateExposure()
@@ -414,7 +509,7 @@ func runCmd() *cobra.Command {
 
 // watchInbox settles each *.xml file once and moves it to done/ or failed/ so a
 // restart cannot pay the same file twice. Files are processed in name order.
-func watchInbox(ctx context.Context, dir string, interval time.Duration, pass func(), settle func(context.Context, []byte) (settle.Result, error), report func(string, time.Duration, error)) error {
+func watchInbox(ctx context.Context, dir string, interval time.Duration, pass func(), pay func(context.Context, []byte) (settle.Result, error), report func(string, settle.Result, time.Duration, error)) error {
 	for _, sub := range []string{"done", "failed"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
 			return err
@@ -435,10 +530,11 @@ func watchInbox(ctx context.Context, dir string, interval time.Duration, pass fu
 			path := filepath.Join(dir, entry.Name())
 			raw, err := os.ReadFile(path)
 			started := time.Now()
+			var result settle.Result
 			if err == nil {
-				_, err = settle(ctx, raw)
+				result, err = pay(ctx, raw)
 			}
-			report(entry.Name(), time.Since(started), err)
+			report(entry.Name(), result, time.Since(started), err)
 			target := "done"
 			if err != nil {
 				target = "failed"
