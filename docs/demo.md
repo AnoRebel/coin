@@ -190,9 +190,10 @@ arned channel read --channel team --after 0 --limit 50
 ```
 
 Publishing the same `client-id` twice returns the stored message with
-`"duplicate": true` instead of creating a second one. The devnet keeps
-channels in memory; `arned start` writes them under `<home>/state/channels`.
-Channels are not end-to-end encrypted.
+`"duplicate": true` instead of creating a second one. `arned devnet` writes
+channels under `<data-dir>/state/channels` and `arned start` under
+`<home>/state/channels`; `--ephemeral` keeps them in memory. Channels are not
+end-to-end encrypted.
 
 ## 10. Governance
 

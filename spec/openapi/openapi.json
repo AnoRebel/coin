@@ -3389,7 +3389,7 @@
           "Messaging"
         ],
         "summary": "Store the channel group document",
-        "description": "Stores a public document built by a member's client. The document must be for this channel, start at epoch 0, and seal the epoch secret to every member. The node holds no private key. `arned start` stores documents under `<home>/state/groups`; `arned devnet` keeps them in memory.",
+        "description": "Stores a public document built by a member's client. The document must be for this channel, start at epoch 0, and seal the epoch secret to every member. The node holds no private key. `arned start` stores documents under `<home>/state/groups` and `arned devnet` under `<data-dir>/state/groups`; `--ephemeral` keeps them in memory.",
         "parameters": [
           {
             "name": "channel",

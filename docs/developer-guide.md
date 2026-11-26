@@ -1092,8 +1092,8 @@ document for a fresh joiner.
   external counterparty. When a workspace identity is present, the commit
   signer must match it.
 - `shortcut:` the wire format is ARNE-specific; adopting RFC 9420 would replace
-  it. `arned start` stores documents under `<home>/state/groups`; a devnet
-  restart drops them.
+  it. `arned start` stores documents under `<home>/state/groups` and `arned devnet`
+  under `<data-dir>/state/groups`; `--ephemeral` keeps them in memory.
 - Python exposes the same group core in `python/arne/mls.py` (`new`, `join`,
   `commit`, `apply`, `seal`, `open`, plus `document`, `state`, `restore`,
   `verify_commit`, and the base64 JSON converters), the same three HTTP routes,

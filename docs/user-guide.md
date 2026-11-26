@@ -588,8 +588,9 @@ The workspace page is **not end-to-end encrypted**: the browser passphrase
 seals messages in the tab, but every member shares the same key and the node
 still sees sender, order, and size. The channel group mode below is different:
 keys and epoch secrets stay on each member's machine, so the node cannot read
-the messages. A node started with `arned start` keeps the channel log and group
-documents under its home; `arned devnet` keeps both in memory.
+the messages. `arned start` keeps the channel log and group documents under its
+home and `arned devnet` under its data directory; `--ephemeral` keeps both in
+memory.
 
 ### Encrypted channel groups
 
@@ -628,8 +629,9 @@ arned channel group show --channel team
 A removed member keeps the epochs it already saw, so old messages stay readable;
 removal protects later epochs only. `update` replaces a member's key and rotates
 the epoch. The group is not RFC 9420 on the wire. `arned start` keeps group
-documents under its home, so they survive a restart; `arned devnet` keeps them in
-memory. Use the workspace passphrase for the chat page.
+documents under its home and `arned devnet` under its data directory, so they
+survive a restart; `--ephemeral` keeps them in memory. Use the workspace
+passphrase for the chat page.
 
 `commit` actions are `add`, `remove`, and `update`; `update` rotates one
 member's keys. Messages sealed before a commit stay readable, so removal

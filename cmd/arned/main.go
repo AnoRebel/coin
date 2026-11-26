@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -236,7 +237,14 @@ func devnetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			messages, err := channel.New(channel.Config{Retention: 24 * time.Hour})
+			messagesCfg := channel.Config{Retention: 24 * time.Hour}
+			groupDir := ""
+			if !noPersist {
+				stateDir := filepath.Join(dataDir, "state")
+				messagesCfg.Dir = filepath.Join(stateDir, "channels")
+				groupDir = filepath.Join(stateDir, "groups")
+			}
+			messages, err := channel.New(messagesCfg)
 			if err != nil {
 				return err
 			}
@@ -250,7 +258,7 @@ func devnetCmd() *cobra.Command {
 			apiCfg := api.Config{
 				Devnet: true, RateLimit: rateLimit, OIDC: oidc, AdminMTLS: auth.adminMTLS(),
 				APIKeys: apiKeys, Workspace: ws, AuditGrants: grants, AllowedOrigins: allowedOrigins,
-				Messages: messages, Log: logger, Shared: shared,
+				Messages: messages, GroupDir: groupDir, Log: logger, Shared: shared,
 				Metrics: metrics.New(metrics.Options{
 					Height:         func() uint64 { return n.Status().Height },
 					LastBlockTime:  func() uint64 { return n.Status().Time },

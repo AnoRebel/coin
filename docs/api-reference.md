@@ -489,8 +489,9 @@ no node route for it.
 | 403 | `BAD_SIGNATURE` | The commit signature does not verify |
 | 400 | `INVALID_GROUP` | Malformed document, member, or group state |
 
-`arned start` stores group documents under `<home>/state/groups`, so they
-survive a restart. `arned devnet` keeps them in memory.
+`arned start` stores group documents under `<home>/state/groups` and
+`arned devnet` under `<data-dir>/state/groups`, so they survive a restart.
+`--ephemeral` keeps them in memory.
 
 ### Events
 
