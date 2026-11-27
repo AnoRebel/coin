@@ -13,6 +13,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # The python branch must carry this exact source commit before the
+      # release goes out; CI syncs it on every push to main, so wait for it.
+      - name: Tag the python branch at the same source commit
+        run: |
+          for attempt in $(seq 40); do
+            git fetch --quiet origin python:refs/heads/python || true
+            if python3 -I scripts/python_branch.py tag "${GITHUB_REF_NAME}"; then
+              git push origin "python/${GITHUB_REF_NAME}"
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "the python branch never received ${GITHUB_REF_NAME}" >&2
+          exit 1
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod

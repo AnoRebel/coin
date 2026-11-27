@@ -791,6 +791,36 @@ expired transactions. After every transaction it compares the state root and
 the success flag, error code, and fee. A divergence fails the build. The test
 skips when `uv` is absent; CI's conformance job runs it after `uv sync`.
 
+## The python branch
+
+All development happens on `main`, which holds both nodes. The `python` branch
+publishes the Python node on its own: `python/`, the Python tests, the Rust
+crypto core it loads, `spec/`, the packaging files, and a README and CI
+workflow from `scripts/python-branch/`. No Go code is on it.
+
+`scripts/python_branch.py` builds the branch tree from a `main` commit object
+with git plumbing, never from the working tree, so one source commit always
+gives the same tree. Each branch commit carries a `Source-Commit:` trailer,
+and its author and dates are copied from the source, so syncing twice adds
+nothing.
+
+```sh
+make python-branch          # sync: commit main's tree onto python
+make check-python-branch    # fail on a hand edit, or if main has moved on
+python3 -I scripts/python_branch.py export /tmp/py   # write the tree to a directory
+```
+
+- CI's `python-branch` job syncs and pushes the branch after every push to
+  `main`. The branch's own CI builds the crypto core and runs ruff and the
+  Python suite on the branch tree alone, then checks that the tree is exactly
+  what its source commit generates and that the source is on `main`.
+- A change to `main` that touches only Go files leaves the branch tree as it
+  is; no commit is made.
+- Releases tag the same source twice. The release workflow waits until the
+  branch carries the commit tagged `vX.Y.Z`, then tags it `python/vX.Y.Z`
+  (`scripts/python_branch.py tag vX.Y.Z`). It refuses if the branch commit
+  differs from what that tag generates.
+
 ## Python performance floors
 
 `make bench-python` (or `uv run python -m arne.bench`) measures block

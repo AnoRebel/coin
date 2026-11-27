@@ -14,6 +14,7 @@ compares.
 
     scripts/python_branch.py sync [--source main] [--branch python]
     scripts/python_branch.py check [--branch python] [--main main]
+    scripts/python_branch.py tag vX.Y.Z [--branch python]
     scripts/python_branch.py export DIR [--source main]
 
 Only the standard library is used.
@@ -159,9 +160,40 @@ def check(args: argparse.Namespace) -> int:
     for problem in problems:
         print("drift:", problem, file=sys.stderr)
     if not problems:
-        print(f"{args.branch} {tip[:12]} matches {source[:12]}"
-              + (f" and is current with {args.main}" if main else ""))
+        note = ""
+        if main is not None:
+            note = (f" (on {args.main}; not compared for freshness)" if args.allow_behind
+                    else f" and is current with {args.main}")
+        print(f"{args.branch} {tip[:12]} matches {source[:12]}{note}")
     return 1 if problems else 0
+
+
+def release_tag(args: argparse.Namespace) -> int:
+    """Tag the branch commit generated from the commit main's release tag
+    points at, so both tags name one source."""
+    source = resolve(args.tag)
+    if source is None:
+        sys.exit(f"no tag {args.tag}")
+    target = None
+    for commit in git("rev-list", f"refs/heads/{args.branch}").splitlines():
+        if source_of(commit) == source:
+            target = commit
+            break
+    if target is None:
+        sys.exit(f"{args.branch} has no commit generated from {args.tag} ({source[:12]}); "
+                 "release a commit that CI has synced")
+    if build_tree(source) != git("rev-parse", f"{target}^{{tree}}"):
+        sys.exit(f"{args.branch} commit {target[:12]} differs from what {args.tag} generates")
+    name = f"{args.branch}/{args.tag}"
+    existing = resolve(name)
+    if existing is not None:
+        if existing != target:
+            sys.exit(f"{name} exists and points at {existing[:12]}, not {target[:12]}")
+        print(f"{name} already points at {target[:12]}")
+        return 0
+    git("tag", "-a", name, target, "-m", f"Python node {args.tag}\n\n{TRAILER} {source}")
+    print(f"{name} -> {target[:12]} (source {source[:12]})")
+    return 0
 
 
 def export(args: argparse.Namespace) -> int:
@@ -189,11 +221,15 @@ def main() -> int:
                    help="require the source commit to be on this ref and the branch current with it")
     p.add_argument("--allow-behind", action="store_true",
                    help="accept a branch that main has moved past (the sync job is pending)")
+    p = sub.add_parser("tag", help="tag the branch commit generated from a main release tag")
+    p.add_argument("tag", help="the main release tag, e.g. v0.2.0")
+    p.add_argument("--branch", default="python")
     p = sub.add_parser("export", help="write the tree for --source into DIR")
     p.add_argument("dir")
     p.add_argument("--source", default="main")
     args = parser.parse_args()
-    return {"sync": sync, "check": check, "export": export}[args.command](args)
+    commands = {"sync": sync, "check": check, "tag": release_tag, "export": export}
+    return commands[args.command](args)
 
 
 if __name__ == "__main__":

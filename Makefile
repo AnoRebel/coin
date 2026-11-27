@@ -3,7 +3,7 @@ UV ?= uv
 BIN := bin/arned
 PKG := ./...
 
-.PHONY: all build install dev devnet test test-go test-py test-js test-cddl check-helm check-compose test-mixed test-key-rotation test-wasm test-crypto crypto conformance lint fmt generate clean
+.PHONY: all build install dev devnet test test-go test-py test-js test-cddl check-helm check-compose python-branch check-python-branch test-mixed test-key-rotation test-wasm test-crypto crypto conformance lint fmt generate clean
 
 all: lint test
 
@@ -46,6 +46,14 @@ check-helm:
 # Builds the images and brings the compose stack up on fresh volumes.
 check-compose:
 	scripts/compose_smoke.sh
+
+# The generated `python` branch: publish main's Python node to it, or check
+# that it was not edited by hand and is current with main.
+python-branch:
+	python3 -I scripts/python_branch.py sync
+
+check-python-branch:
+	python3 -I scripts/python_branch.py check
 
 # A Python and a Go validator, each its own process, must run one chain.
 test-mixed:

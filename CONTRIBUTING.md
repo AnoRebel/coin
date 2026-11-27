@@ -39,6 +39,8 @@ or the embedded/spec OpenAPI copies are stale; CI runs it on every push.
 - Transactions must stay deterministic: no wall-clock, randomness, or map-order
   dependence in state transitions.
 - Do not commit secrets, mnemonics, or devnet key material.
+- Do not edit the `python` branch. It is generated from `main` (see
+  `docs/developer-guide.md`, "The python branch"); change `main` instead.
 - New user-visible behaviour needs a doc update in `docs/`.
 
 ## Commits
