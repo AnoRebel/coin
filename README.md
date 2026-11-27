@@ -20,7 +20,13 @@ fails if its tree differs from what `main` generates.
 | `spec/` | Shared wire formats, OpenAPI, protobuf, and conformance vectors |
 | `Dockerfile.python` | The container image |
 
-## Run it
+## Install it
+
+```sh
+uv tool install arne    # from PyPI; Linux and macOS wheels include the crypto core
+```
+
+## Run it from this branch
 
 ```sh
 uv sync

@@ -4,8 +4,8 @@ Mirrors internal/crypto/core. Build the library first::
 
     cd crypto/core && cargo build --release
 
-Set ``ARNE_CRYPTO_LIB`` to the library path if it is not in the default build
-directory. Every primitive is deterministic and checked against spec/vectors.
+Platform wheels from PyPI bundle the library in ``arne/_native``. Set
+``ARNE_CRYPTO_LIB`` to use another build. Every primitive is deterministic and checked against spec/vectors.
 """
 
 from __future__ import annotations
@@ -87,8 +87,14 @@ def library_path() -> Path:
     override = os.environ.get("ARNE_CRYPTO_LIB")
     if override:
         return Path(override)
+    names = ("libarne_crypto.so", "libarne_crypto.dylib", "arne_crypto.dll")
+    # Platform wheels from PyPI carry the library inside the package.
+    for name in names:
+        candidate = Path(__file__).resolve().parent / "_native" / name
+        if candidate.exists():
+            return candidate
     root = Path(__file__).resolve().parents[2]
-    for name in ("libarne_crypto.so", "libarne_crypto.dylib", "arne_crypto.dll"):
+    for name in names:
         candidate = root / "crypto" / "core" / "target" / "release" / name
         if candidate.exists():
             return candidate
