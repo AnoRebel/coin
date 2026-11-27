@@ -48,3 +48,4 @@ legacy/
 
 # Local planning workspace; not part of the public repository.
 openspec/
+wheelhouse/

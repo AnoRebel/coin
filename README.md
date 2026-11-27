@@ -1,5 +1,15 @@
 # AnoRebelCoin (ARCE) / AnoRebelNetwork (ARNE)
 
+[![CI](https://github.com/AnoRebel/coin/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AnoRebel/coin/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/AnoRebel/coin?include_prereleases&sort=semver)](https://github.com/AnoRebel/coin/releases)
+[![Go Reference](https://pkg.go.dev/badge/github.com/anorebel/coin.svg)](https://pkg.go.dev/github.com/anorebel/coin)
+[![PyPI](https://img.shields.io/pypi/v/arne?label=PyPI)](https://pypi.org/project/arne/)
+[![Python](https://img.shields.io/badge/python-3.14-3776ab)](https://pypi.org/project/arne/)
+[![Images](https://img.shields.io/badge/ghcr.io-anorebel%2Fcoin-2496ed?logo=docker&logoColor=white)](https://github.com/AnoRebel/coin/pkgs/container/coin)
+[![Helm](https://img.shields.io/badge/helm-charts%2Farne-0f1689?logo=helm)](https://github.com/AnoRebel/coin/pkgs/container/charts%2Farne)
+[![Docs](https://img.shields.io/badge/docs-coin.anorebel.net-10b981)](https://coin.anorebel.net)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
 A production-oriented, currency-agnostic settlement and team-communication
 network. ARCE is the native fee and staking asset; ARNE is the network and
 protocol. Any team, business, or consortium can register and move its own
@@ -50,15 +60,23 @@ Python package (see the [operator guide](docs/operator-guide.md#release-artifact
 for verification):
 
 ```sh
+go install github.com/anorebel/coin/cmd/arned@latest                  # Go node and CLI
+uv tool install arne                                                  # Python node and CLI (PyPI)
 docker run --rm -p 8080:8080 ghcr.io/anorebel/coin:<version>          # Go node devnet
 docker run --rm -p 8081:8081 ghcr.io/anorebel/coin-python:<version>   # Python node devnet
 helm install arne oci://ghcr.io/anorebel/charts/arne --version <version>
 ```
 
-Binaries for Linux and macOS (amd64, arm64) and the Python wheel are on the
-[releases page](https://github.com/AnoRebel/coin/releases). The Python node
-alone is published on the generated
+Binaries for Linux and macOS (amd64, arm64) and the Python wheels are on the
+[releases page](https://github.com/AnoRebel/coin/releases). The PyPI wheels for
+Linux and macOS include the Rust crypto core. The Go SDK and package docs are on
+[pkg.go.dev](https://pkg.go.dev/github.com/anorebel/coin/sdk/go/arne). The
+Python node alone is published on the generated
 [`python` branch](https://github.com/AnoRebel/coin/tree/python).
+
+Nothing is signed with a stored key. Binaries, wheels, and images carry keyless
+Sigstore signatures and GitHub build attestations tied to the release workflow,
+and PyPI files carry trusted-publishing attestations.
 
 ## Quickstart (Go node)
 

@@ -64,6 +64,16 @@ jobs:
       - run: uv run ruff check python tests
       - run: uv run pytest tests -q
 
+  # The platform wheel PyPI gets: built from the sdist in manylinux, then
+  # installed clean with BLS and ML-DSA exercised; metadata checked as PyPI does.
+  python-wheel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+      - run: make python-wheel
+      - run: uv build --sdist --wheel --out-dir wheelhouse && uvx twine check --strict wheelhouse/*
+
   drift:
     runs-on: ubuntu-latest
     steps:

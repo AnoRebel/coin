@@ -714,7 +714,12 @@ Both SDKs are thin clients over the REST surface: they build, sign, and submit
 the same canonical transactions the node accepts. Wallets derive from a BIP-39
 mnemonic at `m/44'/9999'/0'/0/index` and are bound to one network.
 
-Go, from `sdk/go/arne`:
+Go, from `sdk/go/arne` (reference on
+[pkg.go.dev](https://pkg.go.dev/github.com/anorebel/coin/sdk/go/arne)):
+
+```sh
+go get github.com/anorebel/coin/sdk/go/arne@latest
+```
 
 ```go
 ctx := context.Background()
@@ -732,7 +737,12 @@ hash, err := payer.Send(ctx, client, arne.TxTransfer, arne.Payment{
 receipt, err := client.WaitReceipt(ctx, hash)
 ```
 
-Python, from `arne.sdk`:
+Python, from `arne.sdk` in the `arne` package on
+[PyPI](https://pypi.org/project/arne/):
+
+```sh
+uv add arne        # or: pip install arne
+```
 
 ```python
 from arne import types

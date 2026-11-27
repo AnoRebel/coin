@@ -3,7 +3,7 @@ UV ?= uv
 BIN := bin/arned
 PKG := ./...
 
-.PHONY: all build install dev devnet proto test test-go test-py test-js test-cddl check-helm check-compose python-branch check-python-branch launch-check compat-matrix test-mixed test-key-rotation test-wasm test-crypto crypto conformance lint fmt generate clean
+.PHONY: all build install dev devnet proto test test-go test-py test-js test-cddl check-helm check-compose python-branch check-python-branch launch-check compat-matrix python-wheel test-mixed test-key-rotation test-wasm test-crypto crypto conformance lint fmt generate clean
 
 all: lint test
 
@@ -128,6 +128,10 @@ check-openapi:
 # Go/Python compatibility identifiers must agree; CI runs this.
 compat:
 	./scripts/compat-smoke.sh
+
+# A PyPI platform wheel with the crypto core, built and tested in wheelhouse/.
+python-wheel:
+	./scripts/python_wheel.sh wheelhouse
 
 # The per-release matrix matches both nodes and docs/compatibility.md.
 compat-matrix:

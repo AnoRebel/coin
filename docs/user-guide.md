@@ -8,12 +8,16 @@ All commands exist in both nodes:
 - Python: `uv run arne ...`
 
 `arned` is the node binary. Download it from the
-[releases page](https://github.com/AnoRebel/coin/releases), run it in Docker
+[releases page](https://github.com/AnoRebel/coin/releases), install it with
+`go install github.com/anorebel/coin/cmd/arned@latest`, run it in Docker
 (`docker run ghcr.io/anorebel/coin:<version> --help`), or from a checkout
 install it with `make install`, or build it with `make build` and add `bin/`
 to your `PATH`. Working from a checkout without
 installing, run `go run ./cmd/arned` in place of `arned`. Run `arned --help`
 for the command list and `arned <command> --help` for any single command.
+
+The Python node installs from PyPI with `uv tool install arne` (or `pipx
+install arne`) and is then just `arne`.
 
 Examples show the Go form; replace with `uv run arne` for Python. The Python CLI
 adds `--wait` to `faucet`, and `proof --key` for arbitrary state keys.

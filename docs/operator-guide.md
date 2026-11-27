@@ -1096,11 +1096,76 @@ deliveries.
 3. `make compat-matrix launch-check`. From `1.0.0` on, the launch checklist must
    be complete.
 4. Commit, push, and wait for CI, which also syncs the `python` branch.
-5. `git tag -s v1.2.3 && git push origin v1.2.3`. The release and image
-   workflows do the rest: binaries, checksums, SBOM, signatures, images, the
-   chart, `python/v1.2.3`, and PyPI if enabled. The release refuses to publish
+5. `git tag -s v1.2.3 && git push origin v1.2.3` (a signed tag needs the
+   release owner's signing key; see below). The release and image workflows do
+   the rest: binaries, checksums, SBOM, signatures, images, the chart, platform
+   wheels, `python/v1.2.3`, the Go module on pkg.go.dev, and PyPI if enabled. The release refuses to publish
    if a version disagrees, the matrix lacks the tag, a claimed pair fails, or
    the python branch never receives the commit.
+
+### Signing: what holds a key
+
+No signing key is stored in the repository, in CI secrets, or on a build
+machine. Every artifact signature is keyless: at release time GitHub issues the
+workflow a short-lived OIDC token, Sigstore's Fulcio exchanges it for a
+certificate valid for about ten minutes that names the exact workflow and tag,
+and the signature is recorded in the public Rekor transparency log. A verifier
+checks that identity instead of a public key.
+
+| What | Signed by | Verify with |
+| --- | --- | --- |
+| `checksums.txt` (covers binaries, pure wheel, sdist, SBOM) | cosign, identity `release.yml@refs/tags/v*` | `cosign verify-blob` (below) |
+| Binaries, platform wheels, sdist | GitHub build attestation (SLSA provenance, Sigstore) | `gh attestation verify FILE --owner AnoRebel` |
+| Container images | cosign, identity `images.yml@refs/tags/v*`, plus SBOM and provenance attestations | `cosign verify`, `gh attestation verify oci://...` |
+| PyPI files | PEP 740 attestations from trusted publishing | PyPI shows each file's provenance on its page |
+| Go module | the checksum database `sum.golang.org` records its hash on first fetch | automatic in `go get` |
+| Git tag `vX.Y.Z` | the release owner's own key, if `git tag -s` | `git tag -v vX.Y.Z` |
+
+The only key a person holds is the one for signing tags, and it is optional:
+the artifacts' trust comes from the workflow identity, not the tag. To sign
+tags with an SSH key that GitHub shows as verified:
+
+```sh
+git config --global gpg.format ssh
+git config --global user.signingkey ~/.ssh/id_ed25519.pub
+git config --global tag.gpgSign true
+gh ssh-key add ~/.ssh/id_ed25519.pub --type signing
+```
+
+Without a signing key, use `git tag -a` instead of `git tag -s`.
+
+### One-time publishing setup
+
+PyPI uses trusted publishing, so there is no API token to store or rotate:
+
+1. On [pypi.org](https://pypi.org/manage/account/publishing/), add a pending
+   publisher: project `arne`, owner `AnoRebel`, repository `coin`, workflow
+   `release.yml`, environment `pypi`. The first upload creates the project.
+2. In the repository settings, create the `pypi` environment. Restrict it to
+   tags `v*` and add a required reviewer if a person should approve each
+   upload.
+3. Set the repository variable `PYPI_PUBLISH` to `true`
+   (`gh variable set PYPI_PUBLISH --body true`).
+4. Optional dry run: repeat steps 1 and 2 on
+   [test.pypi.org](https://test.pypi.org/manage/account/publishing/) with
+   environment `testpypi`, and set `TESTPYPI_PUBLISH=true`. Every tag then
+   also goes to TestPyPI. For a dry run before the first real upload, leave
+   `PYPI_PUBLISH` unset and tag a pre-release such as `v0.2.0-rc.1`.
+
+PyPI versions are permanent: a deleted version can never be uploaded again, so
+publish pre-releases to TestPyPI first.
+
+Go needs no setup. When the repository is public, the release workflow fetches
+the new version through `proxy.golang.org`; pkg.go.dev indexes it within
+minutes, rendering the package docs and the README. `go get` and `go install`
+work for any tag even without that step. Module versions are permanent too:
+once the proxy has served `v1.2.3`, moving the tag changes nothing for users;
+release `v1.2.4` instead, and `retract` the bad version in `go.mod`.
+
+GHCR packages start private: after the first release, set `coin`,
+`coin-python`, and `charts/arne` to public in the package settings.
+
+### What a release builds
 
 Tagged releases are built by `.github/workflows/release.yml`:
 
@@ -1110,8 +1175,13 @@ scripts/release.sh v1.2.3 dist --check  # rebuild and compare checksums
 ```
 
 Each release contains `arne-<version>-<os>-<arch>.tar.gz` for linux/darwin
-amd64/arm64, a Python wheel and sdist under `python/`, `checksums.txt`, and
-`sbom.spdx.json` (SPDX 2.3, all Go modules). The release workflow first runs
+amd64/arm64, the pure Python wheel and sdist, `checksums.txt`, and
+`sbom.spdx.json` (SPDX 2.3, all Go modules). Platform wheels with the Rust
+crypto core follow from a separate job: manylinux_2_28 x86_64 and aarch64, and
+macOS 11+ arm64 and x86_64. Each is built from the sdist by
+`scripts/python_wheel.sh` and installed in a clean environment where BLS and
+ML-DSA must work before it is attached (`make python-wheel` runs the Linux
+build locally). The release workflow first runs
 `make compat` so the Go and Python protocol, transaction, and schema versions
 match.
 
@@ -1129,8 +1199,8 @@ A release also publishes:
 | Python node image | `ghcr.io/anorebel/coin-python:<version>` (same tags) |
 | Helm chart | `oci://ghcr.io/anorebel/charts/arne`, version `<version>` |
 | Python branch tag | `python/v<version>`, at the same source commit |
-| Go module | `go get github.com/anorebel/coin@v<version>` |
-| Python package on PyPI | `arne`, only when the repository variable `PYPI_PUBLISH` is `true` and PyPI trusted publishing is set up for `release.yml` in the `pypi` environment |
+| Go module and docs | `go install github.com/anorebel/coin/cmd/arned@v<version>`; docs at [pkg.go.dev](https://pkg.go.dev/github.com/anorebel/coin) |
+| Python package on PyPI | `arne`: platform wheels, the pure wheel, and the sdist, when `PYPI_PUBLISH` is `true` (setup above) |
 
 Every push to `main` also publishes `:edge` and `:sha-<short>` images for
 testing; pin a version for anything else. Images carry an SBOM and SLSA
@@ -1147,9 +1217,7 @@ cosign verify ghcr.io/anorebel/coin:<version> \
 gh attestation verify oci://ghcr.io/anorebel/coin:<version> --owner AnoRebel
 ```
 
-GHCR packages start private. After the first release, set `coin`,
-`coin-python`, and `charts/arne` to public in the package settings so they can
-be pulled without logging in. Builds use `-trimpath`, no VCS stamping, sorted archive entries, fixed
+Builds use `-trimpath`, no VCS stamping, sorted archive entries, fixed
 mtimes, and `SOURCE_DATE_EPOCH=0`, so the same toolchains reproduce the same
 checksums. Building locally needs `uv`.
 
@@ -1162,7 +1230,8 @@ cosign verify-blob \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   checksums.txt
 sha256sum -c checksums.txt
-uv pip install "python/arne-${VERSION#v}-py3-none-any.whl"
+gh attestation verify arne-*.whl --owner AnoRebel  # wheels and binaries
+uv pip install "arne-${VERSION#v}-py3-none-any.whl"
 scripts/release.sh "$VERSION" rebuild --check   # compare with your own build
 jq -r '.packages[].name' sbom.spdx.json | sort > /tmp/sbom.txt
 go list -m all | awk '{print $1}' | sort | diff /tmp/sbom.txt -   # SBOM completeness
@@ -1171,8 +1240,7 @@ go list -m all | awk '{print $1}' | sort | diff /tmp/sbom.txt -   # SBOM complet
 `arned version` reports the release, protocol, transaction, and schema
 versions; add `--json` for scripts, and `scripts/compat-smoke.sh` compares them
 with the Python app. See [Compatibility](compatibility.md) for the matrix and
-the upgrade order. Keys are signed keylessly with the workflow identity; no
-long-lived signing key exists.
+the upgrade order.
 
 ## Upgrades
 
