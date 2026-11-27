@@ -189,6 +189,7 @@ live in `apps/docs` and read `docs/` directly.
 - [Operator guide](docs/operator-guide.md) — deployment, storage, hardening
 - [Security, privacy, compliance](docs/security.md)
 - [Tokenomics](docs/tokenomics.md)
+- [Launch checklist](docs/launch-checklist.md) — what stands between this code and a network with real value
 
 ## License
 

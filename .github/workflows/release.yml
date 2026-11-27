@@ -46,12 +46,29 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
+      # From v1.0.0 a release needs the launch checklist complete.
+      - name: Launch checklist
+        run: python3 -I scripts/launch_check.py --release-tag "${GITHUB_REF_NAME}"
       - name: Check Go/Python compatibility identifiers
         run: uv sync --extra dev && make compat
       - name: Build artifacts, checksums, and SBOM
         run: scripts/release.sh "${GITHUB_REF_NAME}" dist
       - name: Rebuild and compare checksums
         run: scripts/release.sh "${GITHUB_REF_NAME}" dist --check
+      # The matrix must list this release, and every earlier release it claims
+      # to interoperate with must finalize blocks with it on one network.
+      - name: Compatibility matrix
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 -I scripts/compat_matrix.py release-check "${GITHUB_REF_NAME}"
+          mkdir -p pair/new && tar -xzf "dist/arne-${GITHUB_REF_NAME}-linux-amd64.tar.gz" -C pair/new
+          for peer in $(python3 -c "import json,sys; v=sys.argv[1].removeprefix('v'); print(' '.join(next(r['interoperates_with'] for r in json.load(open('spec/compatibility.json'))['releases'] if r['version']==v)))" "${GITHUB_REF_NAME}"); do
+            mkdir -p "pair/$peer"
+            gh release download "v$peer" --pattern "arne-v$peer-linux-amd64.tar.gz" --dir "pair/$peer"
+            tar -xzf "pair/$peer/arne-v$peer-linux-amd64.tar.gz" -C "pair/$peer"
+            scripts/compat_pair.sh "pair/$peer/arned" pair/new/arned
+          done
       - uses: sigstore/cosign-installer@v4.1.4
       - name: Sign checksums keylessly
         run: cosign sign-blob --yes --bundle dist/checksums.txt.bundle dist/checksums.txt

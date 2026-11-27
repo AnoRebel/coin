@@ -10,5 +10,7 @@ sed -i "s/^\tversion = \".*\"$/\tversion = \"$new\"/" cmd/arned/main.go
 sed -i "s/^version: .*/version: $new/; s/^appVersion: .*/appVersion: \"$new\"/" deploy/helm/arne/Chart.yaml
 sed -i "0,/^  tag: \".*\"$/s//  tag: \"$new\"/" deploy/helm/arne/values.yaml
 sed -i "s/^| Release | \`.*\` |$/| Release | \`$new\` |/" docs/compatibility.md
+sed -i "s/^__version__ = \".*\"$/__version__ = \"$new\"/" python/arne/__init__.py
 uv lock --quiet
-echo "version $new; review with: git diff"
+python3 -I scripts/compat_matrix.py add-release "$new" >/dev/null
+echo "version $new; review with: git diff (fill in the notes in spec/compatibility.json)"

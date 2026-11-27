@@ -13,6 +13,7 @@ Published at <https://coin.anorebel.net>. Start where you fit:
 | Deploy, back up, monitor, upgrade | [operator-guide.md](operator-guide.md) |
 | Review the threat model and compliance stance | [security.md](security.md) |
 | Understand ARCE supply and fees | [tokenomics.md](tokenomics.md) |
+| See what must be done before launch | [launch-checklist.md](launch-checklist.md) |
 
 ## Honesty rule
 

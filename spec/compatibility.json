@@ -1,0 +1,15 @@
+{
+  "_comment": "One entry per release. scripts/compat_matrix.py keeps the newest entry in step with the binaries and renders docs/compatibility.md from this file. interoperates_with lists earlier releases a validator of this release was run with on one network (scripts/compat_pair.sh); leave it empty until that run passes.",
+  "releases": [
+    {
+      "version": "0.1.0",
+      "protocol": "arne/1",
+      "tx_version": 1,
+      "schema_version": 2,
+      "rest_api": "v1",
+      "grpc_api": "arne.v1",
+      "interoperates_with": [],
+      "notes": "First release. Pre-release consensus changes (fees on failed transactions, consensus key records at InitChain) kept protocol arne/1, so builds from before this release do not share a network with it."
+    }
+  ]
+}

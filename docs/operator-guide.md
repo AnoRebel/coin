@@ -1085,6 +1085,23 @@ deliveries.
 
 ## Release artifacts and verification
 
+### Cutting a release
+
+1. On an up-to-date `main` with CI green: `scripts/bump_version.sh 1.2.3`. It
+   sets the version in all seven places and adds a `spec/compatibility.json`
+   entry from the binaries.
+2. Write the entry's `notes`. To claim the release interoperates with an
+   earlier one, run `scripts/compat_pair.sh OLD_BINARY NEW_BINARY` first, then
+   list the earlier version in `interoperates_with`.
+3. `make compat-matrix launch-check`. From `1.0.0` on, the launch checklist must
+   be complete.
+4. Commit, push, and wait for CI, which also syncs the `python` branch.
+5. `git tag -s v1.2.3 && git push origin v1.2.3`. The release and image
+   workflows do the rest: binaries, checksums, SBOM, signatures, images, the
+   chart, `python/v1.2.3`, and PyPI if enabled. The release refuses to publish
+   if a version disagrees, the matrix lacks the tag, a claimed pair fails, or
+   the python branch never receives the commit.
+
 Tagged releases are built by `.github/workflows/release.yml`:
 
 ```sh

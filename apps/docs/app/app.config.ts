@@ -109,6 +109,12 @@ export default defineAppConfig({
         title: "Security",
         description: "The threat model, compliance stance and how to report a problem.",
       },
+      {
+        slug: "launch-checklist",
+        group: "run",
+        title: "Launch checklist",
+        description: "What must be owned, done and evidenced before a network holds real value.",
+      },
     ],
   },
 });

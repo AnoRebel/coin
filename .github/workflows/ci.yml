@@ -78,6 +78,8 @@ jobs:
           enable-cache: true
       - run: uv sync --extra dev
       - run: make check-generated
+      # The checklist must stay well formed; open items do not fail CI.
+      - run: make launch-check
 
   conformance:
     runs-on: ubuntu-latest
@@ -149,6 +151,7 @@ jobs:
       - run: uv sync --extra dev
       - run: make check-openapi
       - run: make compat
+      - run: make compat-matrix
 
   security:
     runs-on: ubuntu-latest
