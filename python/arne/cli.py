@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import re
+import secrets
 import sys
 import threading
 import time
@@ -188,8 +189,9 @@ def cmd_serve(args: argparse.Namespace) -> int:
     # Ephemeral nodes keep chat state in memory; a data directory keeps the
     # channel log and group documents across restarts.
     state_dir = None if args.ephemeral else Path(args.data_dir) / "state"
+    peer_secret = secrets.token_hex(32)
     app = create_app(node, ApiConfig(
-        devnet=True, rate_limit=args.rate_limit,
+        devnet=True, rate_limit=args.rate_limit, peer_secret=peer_secret,
         api_keys=parse_api_keys(args.api_key),
         allowed_origins=args.allow_origin,
         workspace=workspace,
@@ -221,11 +223,29 @@ def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
     host, _, port = args.listen.rpartition(":")
+    grpc_server = start_grpc(args.grpc_listen, host, port, peer_secret)
     try:
         uvicorn.run(app, host=host or "127.0.0.1", port=int(port), log_level=args.log_level)
     finally:
+        if grpc_server is not None:
+            grpc_server.stop(grace=2)
         node.close_webhooks()
     return 0
+
+
+def start_grpc(listen: str, api_host: str, api_port: str, peer_secret: str):
+    """Serve NodeService on listen, forwarding to this process's REST API."""
+    if not listen:
+        return None
+    from .grpcapi.server import build_server
+
+    local = api_host if api_host not in ("", "0.0.0.0", "::", "[::]") else "127.0.0.1"
+    server = build_server(f"http://{local}:{api_port}", peer_secret=peer_secret)
+    if server.add_insecure_port(listen) == 0:
+        raise ValueError(f"grpc: cannot listen on {listen}")
+    server.start()
+    print(f"grpc:     {listen} (reflection and health enabled)")
+    return server
 
 
 # --- wallet ---
@@ -1080,6 +1100,7 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--webhook-key", default="", help="hex Ed25519 seed for webhooks")
     serve.add_argument("--workspace", default="", help="workspace roles file (enables role enforcement)")
     serve.add_argument("--audit-grants", default="", help="auditor grants file (requires --workspace)")
+    serve.add_argument("--grpc-listen", default="", help="also serve the API over gRPC, e.g. 127.0.0.1:9091")
     serve.set_defaults(func=cmd_serve)
 
     devnet = sub.add_parser("devnet", help="alias for serve with devnet settings")
@@ -1098,6 +1119,7 @@ def build_parser() -> argparse.ArgumentParser:
     devnet.add_argument("--webhook-key", default="", help="hex Ed25519 seed for webhooks")
     devnet.add_argument("--workspace", default="", help="workspace roles file (enables role enforcement)")
     devnet.add_argument("--audit-grants", default="", help="auditor grants file (requires --workspace)")
+    devnet.add_argument("--grpc-listen", default="", help="also serve the API over gRPC, e.g. 127.0.0.1:9091")
     devnet.set_defaults(func=cmd_serve)
 
     wallet = sub.add_parser("wallet", help="offline key management")

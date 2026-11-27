@@ -22,6 +22,7 @@ import base64
 import json
 import logging
 import os
+import secrets
 import socket
 import sys
 import threading
@@ -253,7 +254,7 @@ def cometbft_broadcaster(rpc: str):
     return submit
 
 
-def serve_api(app: App, listen: str, rpc: str) -> None:
+def serve_api(app: App, listen: str, rpc: str, grpc_listen: str = "") -> None:
     """Serve the REST API in a background thread from the consensus ledger."""
     import uvicorn
 
@@ -265,7 +266,8 @@ def serve_api(app: App, listen: str, rpc: str) -> None:
     # Bind here, in the main thread: a port that is taken must stop the
     # validator at start-up rather than leave it signing with no API.
     sock = socket.create_server((host or "127.0.0.1", int(port)))
-    api = create_app(app.node, ApiConfig(devnet=app.node.cfg.devnet))
+    peer_secret = secrets.token_hex(32)
+    api = create_app(app.node, ApiConfig(devnet=app.node.cfg.devnet, peer_secret=peer_secret))
     # Logs go to stderr: stdout carries the bridge protocol.
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
     config = uvicorn.Config(api, log_level="warning", access_log=False, log_config=None)
@@ -273,6 +275,14 @@ def serve_api(app: App, listen: str, rpc: str) -> None:
     threading.Thread(
         target=server.run, kwargs={"sockets": [sock]}, name="arne-api", daemon=True
     ).start()
+    if grpc_listen:
+        from .grpcapi.server import build_server
+
+        api_host, api_port = sock.getsockname()[:2]
+        grpc_server = build_server(f"http://{api_host}:{api_port}", peer_secret=peer_secret)
+        if grpc_server.add_insecure_port(grpc_listen) == 0:
+            raise OSError(f"grpc: cannot listen on {grpc_listen}")
+        grpc_server.start()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -283,6 +293,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--cometbft-rpc", default="", help="CometBFT RPC address the API submits through"
     )
+    parser.add_argument("--grpc-listen", default="", help="also serve the API over gRPC")
     args = parser.parse_args(argv)
 
     # The bridge owns the real stdout. Point fd 1 at stderr so a stray print
@@ -303,7 +314,7 @@ def main(argv: list[str] | None = None) -> int:
         faucet = keypair_from_mnemonic(phrase, "", 0, 0, 1, genesis.network)
     app = App(genesis, store, faucet)
     if args.listen:
-        serve_api(app, args.listen, args.cometbft_rpc)
+        serve_api(app, args.listen, args.cometbft_rpc, args.grpc_listen)
     serve(app, sys.stdin.buffer, bridge)
     return 0
 
