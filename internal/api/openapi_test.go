@@ -215,3 +215,34 @@ func TestProtectedOperationsDeclareSecurity(t *testing.T) {
 		t.Fatal("public reads must not require a credential")
 	}
 }
+
+// TestEveryOperationHasAnOperationID: operation IDs name the gRPC methods
+// generated from this document, so each must exist and be unique.
+func TestEveryOperationHasAnOperationID(t *testing.T) {
+	raw, err := os.ReadFile("openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Paths map[string]map[string]struct {
+			OperationID string `json:"operationId"`
+		} `json:"paths"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for path, ops := range doc.Paths {
+		for method, op := range ops {
+			where := strings.ToUpper(method) + " " + path
+			if op.OperationID == "" {
+				t.Errorf("%s has no operationId", where)
+				continue
+			}
+			if other, dup := seen[op.OperationID]; dup {
+				t.Errorf("%s and %s share operationId %s", where, other, op.OperationID)
+			}
+			seen[op.OperationID] = where
+		}
+	}
+}

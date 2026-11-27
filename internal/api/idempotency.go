@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -290,7 +291,7 @@ func (s *Server) idempotent(next echo.HandlerFunc) echo.HandlerFunc {
 			c.Request().Body = io.NopCloser(bytes.NewReader(body))
 		}
 
-		fingerprint := sha256.Sum256([]byte(c.Request().Method + "\x00" + c.Request().URL.Path + "\x00" + string(body)))
+		fingerprint := sha256.Sum256([]byte(c.Request().Method + "\x00" + c.Request().URL.Path + "\x00" + string(canonicalBody(body))))
 		scope := sha256.Sum256([]byte(rateKey(c) + "\x00" + key))
 		now := time.Now()
 		ctx := c.Request().Context()
@@ -339,4 +340,26 @@ func (s *Server) idempotent(next echo.HandlerFunc) echo.HandlerFunc {
 		}, now)
 		return nil
 	}
+}
+
+// canonicalBody is the form a JSON body is fingerprinted in: key order and
+// whitespace do not change the request, so a retry that re-encodes the same
+// object (as the gRPC API does) is still the same request. Anything that is
+// not a JSON object or array is fingerprinted as sent.
+func canonicalBody(body []byte) []byte {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 || (trimmed[0] != '{' && trimmed[0] != '[') {
+		return body
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil || dec.More() {
+		return body
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return body
+	}
+	return out
 }

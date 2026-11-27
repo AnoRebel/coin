@@ -16,6 +16,11 @@ node:
   service:
     type: ClusterIP
     port: 8080
+  # The same API over gRPC (arne.v1.NodeService, with reflection and the
+  # standard health service). It shares the node's TLS settings.
+  grpc:
+    enabled: false
+    port: 9090
   persistence:
     enabled: true
     size: 10Gi

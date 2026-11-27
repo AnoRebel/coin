@@ -78,6 +78,7 @@ func startCmd() *cobra.Command {
 		channelRetention time.Duration
 		appCmd           string
 		signerAddr       string
+		grpcAddr         string
 		auth             authOptions
 	)
 	cmd := &cobra.Command{
@@ -181,7 +182,7 @@ func startCmd() *cobra.Command {
 				return runExternalApp(externalApp{
 					cfg: cfg, command: appCmd, network: appGenesis.Network, chain: appGenesis.Chain,
 					home: home, apiAddr: apiAddr, rpcAddr: rpcAddr, mnemonic: mnemonic,
-					otlpEndpoint: otlpEndpoint, created: created, signerAddr: signerAddr,
+					otlpEndpoint: otlpEndpoint, created: created, signerAddr: signerAddr, grpcAddr: grpcAddr,
 				})
 			}
 
@@ -388,6 +389,11 @@ func startCmd() *cobra.Command {
 				return err
 			}
 			srv := api.New(n, apiCfg)
+			stopGRPC, err := auth.serveGRPC(srv, grpcAddr)
+			if err != nil {
+				return err
+			}
+			defer stopGRPC()
 			go func() {
 				if err := auth.serve(srv, apiAddr); err != nil && !errors.Is(err, io.EOF) {
 					fmt.Fprintln(os.Stderr, "api:", err)
@@ -444,6 +450,7 @@ func startCmd() *cobra.Command {
 	cmd.Flags().StringVar(&signerAddr, "priv-validator-laddr", "", "listen for `arned signer run` here (unix:///path or tcp://127.0.0.1:port) instead of reading a consensus key from --home")
 	cmd.Flags().StringVar(&appCmd, "app-cmd", "", "run the ledger in this external ABCI bridge command instead of in-process, e.g. \"uv run python -m arne.abci\" for a Python validator; it also serves the API on --listen")
 	auth.register(cmd)
+	cmd.Flags().StringVar(&grpcAddr, "grpc-listen", "", "also serve the API over gRPC on this address, e.g. 127.0.0.1:9090 (empty disables)")
 	return cmd
 }
 

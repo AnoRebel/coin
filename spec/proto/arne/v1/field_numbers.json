@@ -1,0 +1,625 @@
+{
+  "_comment": "Field numbers assigned by cmd/genproto. Never edit or reuse a number.",
+  "fields": {
+    "Account": {
+      "address": 1,
+      "auth": 2,
+      "balances": 3,
+      "exists": 4,
+      "nonce": 5
+    },
+    "AccountTx": {
+      "code": 1,
+      "error": 2,
+      "events": 3,
+      "fee": 4,
+      "fee_asset": 5,
+      "hash": 6,
+      "height": 7,
+      "index": 8,
+      "signer": 9,
+      "success": 10,
+      "time": 11
+    },
+    "AccountTxPage": {
+      "items": 1,
+      "next_cursor": 2
+    },
+    "Asset": {
+      "burned": 1,
+      "class": 2,
+      "decimals": 3,
+      "id": 4,
+      "issuer": 5,
+      "max_supply": 6,
+      "metadata": 7,
+      "name": 8,
+      "policy": 9,
+      "registered": 10,
+      "supply": 11,
+      "symbol": 12
+    },
+    "AssetPage": {
+      "items": 1,
+      "next_cursor": 2
+    },
+    "AuditGrant": {
+      "assets": 1,
+      "auditor": 2,
+      "from": 3,
+      "id": 4,
+      "purpose": 5,
+      "until": 6
+    },
+    "AuditGrantEvent": {
+      "action": 1,
+      "asset": 2,
+      "auditor": 3,
+      "grant": 4,
+      "purpose": 5,
+      "result": 6,
+      "seq": 7,
+      "time": 8
+    },
+    "AuditGrantEventPage": {
+      "items": 1
+    },
+    "AuditGrantPage": {
+      "items": 1
+    },
+    "Block": {
+      "cursor": 1,
+      "hash": 2,
+      "height": 3,
+      "prev_root": 4,
+      "proposer": 5,
+      "state_root": 6,
+      "time": 7,
+      "tx_hashes": 8,
+      "tx_root": 9
+    },
+    "BlockPage": {
+      "items": 1,
+      "next_cursor": 2
+    },
+    "ChannelFile": {
+      "hash": 1,
+      "name": 2,
+      "pointer": 3,
+      "size": 4
+    },
+    "ChannelGroup": {
+      "epoch": 1,
+      "group": 2,
+      "members": 3,
+      "v": 4,
+      "wrapped": 5
+    },
+    "ChannelGroupCommit": {
+      "commit": 1
+    },
+    "ChannelGroupCommitBody": {
+      "action": 1,
+      "base_epoch": 2,
+      "epoch": 3,
+      "group": 4,
+      "identity": 5,
+      "members": 6,
+      "sig": 7,
+      "signer": 8,
+      "v": 9,
+      "wrapped": 10
+    },
+    "ChannelGroupMember": {
+      "id": 1,
+      "identity": 2,
+      "key": 3
+    },
+    "ChannelMessage": {
+      "channel": 1,
+      "ciphertext": 2,
+      "client_id": 3,
+      "file": 4,
+      "id": 5,
+      "kind": 6,
+      "notice": 7,
+      "payment": 8,
+      "sender": 9,
+      "seq": 10,
+      "system": 11,
+      "text": 12,
+      "time": 13
+    },
+    "ChannelMessagePage": {
+      "items": 1,
+      "next_cursor": 2
+    },
+    "ChannelMessageRequest": {
+      "ciphertext": 1,
+      "client_id": 2,
+      "file": 3,
+      "kind": 4,
+      "notice": 5,
+      "payment": 6,
+      "sender": 7,
+      "text": 8
+    },
+    "ChannelPublishResult": {
+      "duplicate": 1,
+      "message": 2
+    },
+    "Circuit": {
+      "activated_at": 1,
+      "deprecated_at": 2,
+      "digest": 3,
+      "version": 4
+    },
+    "CommitChannelGroupRequest": {
+      "body": 1,
+      "channel": 2
+    },
+    "CreateAuditGrantRequest": {
+      "body": 1
+    },
+    "CreateChannelGroupRequest": {
+      "body": 1,
+      "channel": 2
+    },
+    "Error": {
+      "error": 1
+    },
+    "Error.Error": {
+      "code": 1,
+      "message": 2
+    },
+    "Escrow": {
+      "amount": 1,
+      "arbiter": 2,
+      "asset": 3,
+      "beneficiary": 4,
+      "created_at": 5,
+      "id": 6,
+      "payer": 7,
+      "status": 8,
+      "timeout": 9
+    },
+    "EventData": {
+      "channel": 1,
+      "earliest": 2,
+      "hash": 3,
+      "height": 4,
+      "index": 5,
+      "message": 6,
+      "proposer": 7,
+      "receipt": 8,
+      "stream": 9,
+      "time": 10,
+      "tx_hashes": 11,
+      "type": 12
+    },
+    "GetAccountProofRequest": {
+      "address": 1,
+      "asset": 2
+    },
+    "GetAccountRequest": {
+      "address": 1
+    },
+    "GetAllowanceRequest": {
+      "asset": 1,
+      "owner": 2,
+      "spender": 3
+    },
+    "GetAllowanceResponse": {
+      "asset": 1,
+      "expires_at": 2,
+      "owner": 3,
+      "remaining": 4,
+      "spender": 5
+    },
+    "GetAssetRequest": {
+      "id": 1
+    },
+    "GetBlockRequest": {
+      "height": 1
+    },
+    "GetChannelGroupRequest": {
+      "channel": 1
+    },
+    "GetEscrowRequest": {
+      "id": 1
+    },
+    "GetIntentRequest": {
+      "id": 1
+    },
+    "GetProofRequest": {
+      "path": 1
+    },
+    "GetProposalRequest": {
+      "id": 1
+    },
+    "GetShieldedCircuitRequest": {
+      "version": 1
+    },
+    "GetShieldedCircuitResponse": {
+      "circuit": 1
+    },
+    "GetShieldedNoteRequest": {
+      "commitment": 1
+    },
+    "GetShieldedNoteResponse": {
+      "asset": 1,
+      "commitment": 2,
+      "cv": 3,
+      "d": 4,
+      "enc": 5,
+      "nullifier_base": 6,
+      "owner": 7,
+      "spent": 8
+    },
+    "GetShieldedPolicyResponse": {
+      "active": 1,
+      "policy": 2
+    },
+    "GetStakingAccountRequest": {
+      "address": 1
+    },
+    "GetSubscriptionRequest": {
+      "id": 1
+    },
+    "GetSupplyRequest": {
+      "asset": 1
+    },
+    "GetSupplyResponse": {
+      "asset": 1,
+      "burned": 2,
+      "supply": 3
+    },
+    "GetTransactionRequest": {
+      "hash": 1
+    },
+    "GetTransactionStatusRequest": {
+      "hash": 1
+    },
+    "GetTransferRequest": {
+      "hash": 1
+    },
+    "GetWebhookKeyResponse": {
+      "algorithm": 1,
+      "public_key": 2
+    },
+    "GovernanceParams": {
+      "constitutional_threshold_bps": 1,
+      "constitutional_timelock": 2,
+      "deposit_period": 3,
+      "max_actions": 4,
+      "max_voter_bps": 5,
+      "min_deposit": 6,
+      "quorum_bps": 7,
+      "threshold_bps": 8,
+      "timelock": 9,
+      "voting_period": 10
+    },
+    "GrantRequest": {
+      "assets": 1,
+      "auditor": 2,
+      "from": 3,
+      "purpose": 4,
+      "until": 5
+    },
+    "Health": {
+      "height": 1,
+      "status": 2
+    },
+    "Intent": {
+      "amount": 1,
+      "asset": 2,
+      "created_at": 3,
+      "expires_at": 4,
+      "id": 5,
+      "memo": 6,
+      "paid_at": 7,
+      "payee": 8,
+      "payer": 9,
+      "reference": 10,
+      "status": 11,
+      "tx_hash": 12
+    },
+    "ListAccountTransactionsRequest": {
+      "address": 1,
+      "cursor": 2,
+      "limit": 3
+    },
+    "ListAssetsRequest": {
+      "class": 1,
+      "cursor": 2,
+      "issuer": 3,
+      "limit": 4,
+      "order": 5
+    },
+    "ListAuditGrantLogRequest": {
+      "after": 1,
+      "limit": 2
+    },
+    "ListBlocksRequest": {
+      "cursor": 1,
+      "limit": 2,
+      "order": 3,
+      "proposer": 4,
+      "sort": 5
+    },
+    "ListChannelMessagesRequest": {
+      "after": 1,
+      "channel": 2,
+      "limit": 3
+    },
+    "ListProposalsRequest": {
+      "cursor": 1,
+      "limit": 2,
+      "order": 3,
+      "status": 4
+    },
+    "ListShieldedCircuitsRequest": {
+      "height": 1
+    },
+    "ListShieldedCircuitsResponse": {
+      "circuit": 1,
+      "circuits": 2
+    },
+    "ListShieldedNotesRequest": {
+      "after": 1,
+      "limit": 2,
+      "owner": 3
+    },
+    "ListShieldedNotesResponse": {
+      "next_cursor": 1,
+      "notes": 2
+    },
+    "ListShieldedNotesResponse.Note": {
+      "asset": 1,
+      "commitment": 2,
+      "cv": 3,
+      "d": 4,
+      "enc": 5,
+      "nullifier_base": 6,
+      "owner": 7,
+      "spent": 8
+    },
+    "ListShieldedReservesResponse": {
+      "reserves": 1
+    },
+    "ListShieldedReservesResponse.Reserve": {
+      "amount": 1,
+      "asset": 2
+    },
+    "ListWorkspaceAuditRequest": {
+      "after": 1,
+      "limit": 2
+    },
+    "LogLevel": {
+      "level": 1
+    },
+    "Proof": {
+      "depth": 4,
+      "included": 5,
+      "key": 1,
+      "siblings": 2,
+      "terminal": 6,
+      "value": 3
+    },
+    "Proposal": {
+      "abstain": 1,
+      "actions": 2,
+      "activation_height": 3,
+      "attributed": 4,
+      "created_at": 5,
+      "deposit": 6,
+      "execution_error": 7,
+      "id": 8,
+      "kind": 9,
+      "network": 10,
+      "no": 11,
+      "nonce": 12,
+      "proposer": 13,
+      "refunded": 14,
+      "status": 15,
+      "timelock_end": 16,
+      "title": 17,
+      "total_power": 18,
+      "votes": 19,
+      "voting_end": 20,
+      "voting_start": 21,
+      "yes": 22
+    },
+    "ProposalAction": {
+      "params": 1,
+      "type": 2
+    },
+    "ProposalPage": {
+      "cursor": 1,
+      "items": 2
+    },
+    "ProposalVote": {
+      "at": 1,
+      "delegators": 2,
+      "option": 3,
+      "role": 4,
+      "weight": 5
+    },
+    "PublishChannelMessageRequest": {
+      "body": 1,
+      "channel": 2
+    },
+    "Receipt": {
+      "code": 1,
+      "error": 2,
+      "events": 3,
+      "fee": 4,
+      "fee_asset": 5,
+      "hash": 6,
+      "height": 7,
+      "success": 8
+    },
+    "ReceiptEvent": {
+      "attrs": 1,
+      "type": 2
+    },
+    "RemoveWorkspaceMemberRequest": {
+      "id": 1
+    },
+    "RequestFaucetRequest": {
+      "body": 1
+    },
+    "RequestFaucetRequest.Body": {
+      "address": 1
+    },
+    "RequestFaucetResponse": {
+      "hash": 1
+    },
+    "RevokeAuditGrantRequest": {
+      "id": 1
+    },
+    "SetLogLevelRequest": {
+      "body": 1
+    },
+    "SetWorkspaceMemberRequest": {
+      "body": 1,
+      "id": 2
+    },
+    "SetWorkspaceMemberRequest.Body": {
+      "role": 1
+    },
+    "SimulateTransactionRequest": {
+      "tx": 1
+    },
+    "Stake": {
+      "address": 1,
+      "delegation": 2,
+      "stake": 3,
+      "unbonding": 4
+    },
+    "Stake.UnbondingItem": {
+      "amount": 1,
+      "release": 2
+    },
+    "Status": {
+      "chain": 1,
+      "devnet": 2,
+      "halted": 3,
+      "height": 4,
+      "mempool": 5,
+      "network": 6,
+      "protocol_version": 7,
+      "state_root": 8,
+      "time": 9
+    },
+    "StreamEventsRequest": {
+      "channel": 1,
+      "from": 2,
+      "stream": 3
+    },
+    "StreamEventsResponse": {
+      "data": 1,
+      "event": 2,
+      "id": 3
+    },
+    "SubmitResult": {
+      "hash": 1,
+      "receipt": 2,
+      "status": 3
+    },
+    "SubmitTransactionRequest": {
+      "tx": 1
+    },
+    "Subscription": {
+      "amount_per_period": 1,
+      "asset": 2,
+      "cancelled_at": 3,
+      "charged_period": 4,
+      "charged_total": 5,
+      "created_at": 6,
+      "expires_at": 7,
+      "id": 8,
+      "payee": 9,
+      "payer": 10,
+      "period": 11,
+      "period_start": 12,
+      "status": 13,
+      "total_cap": 14
+    },
+    "ThresholdVerifyRequest": {
+      "bound": 1,
+      "commitments": 2,
+      "context": 3,
+      "direction": 4,
+      "proof": 5
+    },
+    "ThresholdVerifyResult": {
+      "asset": 1,
+      "bound": 2,
+      "context": 3,
+      "direction": 4,
+      "reason": 5,
+      "valid": 6
+    },
+    "Transfer": {
+      "amount": 1,
+      "asset": 2,
+      "from": 3,
+      "hash": 4,
+      "refund_of": 5,
+      "refundable": 6,
+      "refunded": 7,
+      "to": 8
+    },
+    "TxWrapper": {
+      "tx": 1
+    },
+    "Validator": {
+      "address": 1,
+      "proposer_priority": 2,
+      "pub_key": 3,
+      "pub_key_type": 4,
+      "voting_power": 5
+    },
+    "ValidatorSet": {
+      "height": 1,
+      "items": 2,
+      "total": 3
+    },
+    "VerifyThresholdProofRequest": {
+      "body": 1
+    },
+    "Version": {
+      "api": 1,
+      "cbor": 2,
+      "protocol": 3,
+      "state": 4,
+      "tx_version": 5
+    },
+    "WorkspaceAuditEntry": {
+      "action": 1,
+      "actor": 2,
+      "detail": 3,
+      "result": 4,
+      "seq": 5,
+      "target": 6,
+      "time": 7
+    },
+    "WorkspaceAuditPage": {
+      "items": 1
+    },
+    "WorkspaceMember": {
+      "id": 1,
+      "role": 2
+    },
+    "WorkspaceMemberPage": {
+      "items": 1
+    },
+    "WorkspaceSelf": {
+      "actor": 1,
+      "permissions": 2,
+      "role": 3
+    }
+  },
+  "reserved": {}
+}

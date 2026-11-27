@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Set the release version everywhere scripts/release.sh checks it:
+#   scripts/bump_version.sh 0.2.0
+set -euo pipefail
+new="${1:?usage: scripts/bump_version.sh X.Y.Z}"
+[[ "$new" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "not a semantic version: $new" >&2; exit 1; }
+cd "$(dirname "$0")/.."
+sed -i "0,/^version = \".*\"$/s//version = \"$new\"/" pyproject.toml
+sed -i "s/^\tversion = \".*\"$/\tversion = \"$new\"/" cmd/arned/main.go
+sed -i "s/^version: .*/version: $new/; s/^appVersion: .*/appVersion: \"$new\"/" deploy/helm/arne/Chart.yaml
+sed -i "0,/^  tag: \".*\"$/s//  tag: \"$new\"/" deploy/helm/arne/values.yaml
+sed -i "s/^| Release | \`.*\` |$/| Release | \`$new\` |/" docs/compatibility.md
+uv lock --quiet
+echo "version $new; review with: git diff"

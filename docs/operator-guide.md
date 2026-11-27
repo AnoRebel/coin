@@ -44,6 +44,7 @@ Flags:
 | --- | --- | --- |
 | `--network` | `arne:devnet` | `arne:mainnet`, `arne:testnet`, `arne:devnet`, `arne:consortium/<name>` |
 | `--listen` | `127.0.0.1:8080` | REST/JSON-RPC/SSE listen address |
+| `--grpc-listen` | none | Also serve the API over gRPC here, e.g. `127.0.0.1:9090`; uses the same TLS flags |
 | `--data-dir` | `.arne-devnet` | Pebble directory |
 | `--mnemonic` | generated | Deterministic funder/faucet derivation; keep secret |
 | `--block-interval` | `2s` | Idle block interval (blocks are also produced when the mempool is non-empty) |
@@ -819,6 +820,28 @@ of assuming it:
   status) and `timedatectl`. A node whose clock is wrong must be fixed at the
   host, not by restarting consensus in a loop.
 
+## gRPC
+
+`--grpc-listen` serves the whole `/v1` API over gRPC as `arne.v1.NodeService`
+(see the API reference). It works on `arned devnet`, `arned start` (including
+a Python validator started with `--app-cmd`, which passes it on), and the
+Python `arne devnet`, `arne serve`, and `arne.abci`.
+
+- Each RPC runs the REST handler, so API keys, OIDC, workspace roles, rate
+  limits, and idempotency need no separate setup.
+- With `--tls-cert`/`--tls-key` the gRPC listener uses TLS. With
+  `--tls-client-ca` it requires client certificates, which grant admin as over
+  REST. The Python node's gRPC listener is plaintext; put it behind a TLS
+  proxy or keep it on loopback.
+- Health checks use the standard `grpc.health.v1.Health` service, for example
+  `grpc_health_probe -addr=127.0.0.1:9090`. Reflection is on, so `grpcurl`
+  needs no proto file.
+- Compose publishes gRPC on 9090 (devnet node), 9091 (Python), and 9092
+  (validator). In Helm, set `node.grpc.enabled=true` (port `node.grpc.port`,
+  default 9090). The Service then carries a `grpc` port with
+  `appProtocol: grpc` and the NetworkPolicy admits it from the same sources as
+  the API.
+
 ## Health and monitoring
 
 - `GET /v1/health` → `200 ok` or `503 halted`.
@@ -1071,10 +1094,45 @@ scripts/release.sh v1.2.3 dist --check  # rebuild and compare checksums
 
 Each release contains `arne-<version>-<os>-<arch>.tar.gz` for linux/darwin
 amd64/arm64, a Python wheel and sdist under `python/`, `checksums.txt`, and
-`sbom.spdx.json` (SPDX 2.3, all Go modules). The tag, without a leading `v`,
-must equal the `pyproject.toml` version; the release workflow first runs
+`sbom.spdx.json` (SPDX 2.3, all Go modules). The release workflow first runs
 `make compat` so the Go and Python protocol, transaction, and schema versions
-match. Builds use `-trimpath`, no VCS stamping, sorted archive entries, fixed
+match.
+
+The tag, without its leading `v`, must equal the version in `pyproject.toml`,
+`python/arne/__init__.py`, `cmd/arned/main.go`, the Helm chart (`version`,
+`appVersion`, `image.tag`), and `docs/compatibility.md`.
+`scripts/bump_version.sh 1.2.3` sets all of them, and `scripts/release.sh`
+refuses a tag that disagrees with any.
+
+A release also publishes:
+
+| What | Where |
+| --- | --- |
+| Go node image (linux/amd64, linux/arm64) | `ghcr.io/anorebel/coin:<version>`, `:<major>.<minor>`, `:<major>` |
+| Python node image | `ghcr.io/anorebel/coin-python:<version>` (same tags) |
+| Helm chart | `oci://ghcr.io/anorebel/charts/arne`, version `<version>` |
+| Python branch tag | `python/v<version>`, at the same source commit |
+| Go module | `go get github.com/anorebel/coin@v<version>` |
+| Python package on PyPI | `arne`, only when the repository variable `PYPI_PUBLISH` is `true` and PyPI trusted publishing is set up for `release.yml` in the `pypi` environment |
+
+Every push to `main` also publishes `:edge` and `:sha-<short>` images for
+testing; pin a version for anything else. Images carry an SBOM and SLSA
+provenance and are signed keylessly. The Python image includes the Rust crypto
+core, so BLS and ML-DSA work inside it.
+
+```sh
+docker run --rm -p 8080:8080 -p 9090:9090 ghcr.io/anorebel/coin:<version> \
+  devnet --listen 0.0.0.0:8080 --grpc-listen 0.0.0.0:9090 --data-dir /data
+helm install arne oci://ghcr.io/anorebel/charts/arne --version <version>
+cosign verify ghcr.io/anorebel/coin:<version> \
+  --certificate-identity-regexp 'https://github.com/AnoRebel/coin/.github/workflows/images.yml@refs/tags/v.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/anorebel/coin:<version> --owner AnoRebel
+```
+
+GHCR packages start private. After the first release, set `coin`,
+`coin-python`, and `charts/arne` to public in the package settings so they can
+be pulled without logging in. Builds use `-trimpath`, no VCS stamping, sorted archive entries, fixed
 mtimes, and `SOURCE_DATE_EPOCH=0`, so the same toolchains reproduce the same
 checksums. Building locally needs `uv`.
 

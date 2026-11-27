@@ -10,6 +10,7 @@ import asyncio
 import base64
 import binascii
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -98,6 +99,23 @@ class ApiConfig:
     audit_grants: access.Registry | None = None
     channels: messaging.Store | None = None
     groups_dir: str = ""
+    # Shared with this process's gRPC server (arne.grpcapi), which forwards
+    # each call over loopback. Only a request carrying this secret may name
+    # the real caller in X-Arne-Peer, so rate limits stay per caller.
+    peer_secret: str = ""
+
+
+def _canonical_body(body: bytes) -> bytes:
+    """The form a JSON body is fingerprinted in for idempotency: key order and
+    whitespace do not change a request (mirrors canonicalBody in Go)."""
+    stripped = body.strip()
+    if not stripped or stripped[:1] not in (b"{", b"["):
+        return body
+    try:
+        value = json.loads(stripped)
+    except ValueError:
+        return body
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
 def error_response(status: int, code: str, message: str) -> JSONResponse:
@@ -297,7 +315,8 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
         if len(body) > MAX_BODY:
             return error_response(413, "BODY_TOO_LARGE", "request body above 2 MiB")
         fingerprint = hashlib.sha256(
-            request.method.encode() + b"\0" + request.url.path.encode() + b"\0" + body
+            request.method.encode() + b"\0" + request.url.path.encode() + b"\0"
+            + _canonical_body(body)
         ).digest()
         scope = hashlib.sha256(
             request.headers.get("authorization", "").encode() + b"\0" + key.encode()
@@ -421,6 +440,10 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
     def rate_check(request: Request) -> None:
         if limiter is not None:
             client = request.client.host if request.client else "unknown"
+            forwarded = request.headers.get("x-arne-peer")
+            secret = request.headers.get("x-arne-peer-secret", "")
+            if forwarded and config.peer_secret and hmac.compare_digest(secret, config.peer_secret):
+                client = forwarded
             if not limiter.allow(client):
                 raise ApiError(429, "RATE_LIMITED", "too many requests")
 

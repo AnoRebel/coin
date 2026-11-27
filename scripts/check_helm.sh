@@ -14,6 +14,7 @@ cases=(
   "--set connector.enabled=true --set connector.mnemonic=test"
   "--set node.tls.secretName=arne-tls --set node.tls.clientCASecret=arne-ca --set node.podDisruptionBudget.enabled=true --set ingress.enabled=true --set ingress.host=coin.example.net --set ingress.tlsSecretName=web-tls --set connector.enabled=true --set connector.existingSecret=arne-connector --set connector.caSecret=arne-node-ca"
   "--set networkPolicy.enabled=false --set node.persistence.enabled=false"
+  "--set node.grpc.enabled=true --set node.grpc.port=9443 --set node.tls.secretName=arne-tls"
 )
 
 for i in "${!cases[@]}"; do

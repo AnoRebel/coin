@@ -35,6 +35,8 @@ Point the SDKs and CLI at that address for local work.
 | --- | --- |
 | `cmd/arned` | Canonical node, devnet runner, wallet/payment CLI |
 | `cmd/genvectors` | Regenerates `spec/vectors/*.json` from Go |
+| `cmd/genproto` | Generates `spec/proto/arne/v1/node.proto` and the gRPC route tables from the OpenAPI document |
+| `internal/grpcapi` | gRPC `NodeService`: each RPC runs its REST handler in-process |
 | `internal/protocol` | CBOR, types, addresses, keys, signing |
 | `internal/smt` | 256-bit sparse Merkle tree and proofs |
 | `internal/ledger` | Params, state, execution, fees, blocks, genesis |
@@ -790,6 +792,53 @@ and subscriptions, including underfunded, stale-nonce, unknown-asset, and
 expired transactions. After every transaction it compares the state root and
 the success flag, error code, and fee. A divergence fails the build. The test
 skips when `uv` is absent; CI's conformance job runs it after `uv sync`.
+
+## gRPC
+
+The gRPC API is generated, not written by hand, so it cannot drift from REST:
+
+```sh
+make proto    # OpenAPI -> node.proto + route tables -> buf lint -> Go and Python code
+```
+
+1. `cmd/genproto` reads `spec/openapi/openapi.json`. Each operation becomes an
+   RPC named after its `operationId`. Path and query parameters become request
+   fields, header parameters become metadata, a JSON body becomes `body`, and a
+   CBOR body becomes `bytes tx`. Component schemas become messages, with
+   `allOf` and `oneOf` merged, `additionalProperties` as maps, and scalars as
+   proto3 `optional` so presence matches the JSON. A component with no
+   properties is an error: describe its fields instead.
+2. Field numbers live in `spec/proto/arne/v1/field_numbers.json`. A new field
+   takes the next free number in name order; a field that leaves the schema is
+   `reserved`. Never edit the file by hand.
+3. It also writes the method-to-route tables, `internal/grpcapi/routes_gen.go`
+   and `python/arne/grpcapi/routes.py`.
+4. `buf lint` checks the proto (`buf.yaml`). Pinned `protoc-gen-go` and
+   `protoc-gen-go-grpc` write `internal/grpcapi/arnev1`, and `grpcio-tools`
+   writes `python/arne/v1`.
+
+At runtime, `grpcapi.Register` builds the service from the route table. Each
+call turns the request message into an `http.Request` and runs the Echo
+handler in-process. Integers are sent as JSON numbers, since protojson would
+quote 64-bit values. The caller's address and TLS state are kept, so rate
+limits and admin mTLS behave as over REST. The reply is decoded with
+`protojson` strictly: a field the handler returns that the schema lacks is an
+`INTERNAL` error, not a silent drop. The Python server (`arne.grpcapi.server`)
+does the same over its own REST listener on loopback. A per-process secret
+lets it name the real caller for rate limiting (`ApiConfig.peer_secret`).
+
+`TestGRPCParityWithREST` calls all 52 RPCs and the event stream on a node with
+every feature on, both ways. Reads must match field for field. Writes are
+compared by sending the REST call with an `Idempotency-Key` and the gRPC call
+with the same key, which must replay the stored reply. Every REST reply must
+also decode strictly and re-encode to the same JSON. The test fails if a route
+has no case. `tests/test_grpc_parity.py` does the same against the Python
+node. Writing these tests found and fixed several OpenAPI gaps: untyped
+schemas for escrows, intents, subscriptions, transfers, workspace, and audit
+grants; a free-form `Status`; three missing `Proof` fields; wrong `204`/`201`
+codes; and undocumented `after`/`limit` on the grant log.
+
+`make check-generated` regenerates everything and fails on any diff.
 
 ## The python branch
 

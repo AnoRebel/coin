@@ -10,6 +10,8 @@ Protocol `arne/1`, API `v1`, transaction version `1`.
 - Content types: `application/json`, `application/cbor`
 - Errors: `{"error": {"code": "...", "message": "..."}}`
 - Auth: `Authorization: Bearer <key or JWT>` on protected operations; reads are public
+- gRPC: the same API as `arne.v1.NodeService` when the node runs with
+  `--grpc-listen` (see [gRPC](#grpc))
 
 Every node also serves a read-only HTML explorer at `/explorer` (and `/`
 redirects to it) and a self-custody wallet at `/wallet`. Neither is part of this
@@ -631,7 +633,9 @@ submission, faucet calls, block production, workspace membership changes, and
 auditor-grant creation or revocation. `/rpc` has its own request ids; a retry is
 only safe if the JSON-RPC method is itself idempotent.
 
-- Retry the same method, path, and body with the same key. A replay returns the
+- Retry the same method, path, and body with the same key. A JSON body counts
+  as the same when only key order or whitespace differ, so a REST call and a
+  gRPC call (which re-encodes the body) can share a key. A replay returns the
   original status, headers, and body with `Idempotent-Replay: true` and does not
   run the handler again.
 - Reusing a key for a different method, path, or body in the same credential
@@ -846,6 +850,52 @@ found, `-32602` invalid params, `-32000` ledger rejection (with `data` = ledger
 code), `-32004` block/transaction not found, `-32005` block pruned (message
 includes the oldest available height), `-32603` internal.
 
+## gRPC
+
+Run a node with `--grpc-listen 127.0.0.1:9090` (Go: `arned devnet`, `arned
+start`; Python: `arne devnet`, `arne serve`, `arne.abci`) to serve the API over
+gRPC as well. The contract is `spec/proto/arne/v1/node.proto`.
+
+- One RPC per REST operation, named after its `operationId`: `GetStatus`,
+  `ListBlocks`, `SubmitTransaction`, `ListAccountTransactions`,
+  `VerifyThresholdProof`, and so on, 52 in all. Only `/rpc` (JSON-RPC is its
+  own protocol) and `/v1/openapi.json` have no RPC; gRPC server reflection
+  describes the service instead.
+- Path and query parameters are request fields, a JSON body is the `body`
+  field, and a transaction is raw canonical CBOR in `tx`. Responses are the
+  same objects as the REST JSON, field for field. Scalar fields use proto3
+  `optional`, so a field the REST reply omits is unset, not zero.
+- Each RPC runs the REST handler for its route. Authentication, workspace
+  roles, rate limits, idempotency, and validation are the REST ones. Send
+  headers as metadata: `authorization`, `idempotency-key`, `last-event-id`,
+  `traceparent`. Reply headers such as `idempotent-replay` and `retry-after`
+  come back as header metadata.
+- `StreamEvents` is server-streaming: one message per event-stream frame with
+  `id`, `event`, and a typed `data`.
+- Errors map HTTP statuses to gRPC codes (400 `INVALID_ARGUMENT`, 401
+  `UNAUTHENTICATED`, 403 `PERMISSION_DENIED`, 404 `NOT_FOUND`, 409 `ABORTED`,
+  429 `RESOURCE_EXHAUSTED`, 503 `UNAVAILABLE`, otherwise `INTERNAL`). The REST
+  error code is the `google.rpc.ErrorInfo` reason, with domain `arne.network`
+  and the HTTP status in its metadata.
+- The listener uses the API's TLS settings (`--tls-cert`, `--tls-key`,
+  `--tls-client-ca`), so a client certificate that is the admin credential
+  over REST is the admin credential over gRPC. The standard health service
+  (`grpc.health.v1.Health`) and reflection are always on.
+- Field numbers are recorded in `spec/proto/arne/v1/field_numbers.json` and
+  never reused, so a field added to the REST API never renumbers an existing
+  one.
+
+```sh
+grpcurl -plaintext 127.0.0.1:9090 list arne.v1.NodeService
+grpcurl -plaintext -d '{"address":"arce-devnet1..."}' \
+  127.0.0.1:9090 arne.v1.NodeService/GetAccount
+grpcurl -plaintext -H 'authorization: Bearer <key>' -d '{"stream":"transactions"}' \
+  127.0.0.1:9090 arne.v1.NodeService/StreamEvents
+```
+
+Generated clients: Go `github.com/anorebel/coin/internal/grpcapi/arnev1` (or
+generate your own from the proto), Python `arne.v1.node_pb2_grpc`.
+
 ## Error codes
 
 Branch on `code`.
@@ -916,6 +966,8 @@ on every `check_tx`; proposal building keeps the same nonce rule.
 
 ## Not implemented
 
-Idempotency for JSON-RPC writes, WebSocket, contract APIs, and shielded APIs.
-Channel writes do accept `Idempotency-Key`. Streaming is SSE only; there is no
-WebSocket endpoint.
+Idempotency for JSON-RPC writes, WebSocket, and contract APIs. Channel writes
+do accept `Idempotency-Key`. Streaming is SSE, or a server stream over gRPC;
+there is no WebSocket endpoint. The Python node does not serve the shielded-pool
+routes, `/v1/validators`, `/v1/staking/accounts/{address}`, or
+`/v1/admin/log-level`, over REST or gRPC; those answer `NOT_FOUND` there.

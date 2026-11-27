@@ -62,6 +62,7 @@
   "paths": {
     "/v1/openapi.json": {
       "get": {
+        "operationId": "getOpenAPI",
         "tags": [
           "System"
         ],
@@ -92,6 +93,7 @@
     },
     "/v1/health": {
       "get": {
+        "operationId": "getHealth",
         "tags": [
           "System"
         ],
@@ -132,6 +134,7 @@
     },
     "/v1/version": {
       "get": {
+        "operationId": "getVersion",
         "tags": [
           "System"
         ],
@@ -162,6 +165,7 @@
     },
     "/v1/status": {
       "get": {
+        "operationId": "getStatus",
         "tags": [
           "System"
         ],
@@ -192,6 +196,7 @@
     },
     "/v1/assets": {
       "get": {
+        "operationId": "listAssets",
         "tags": [
           "Assets"
         ],
@@ -275,6 +280,7 @@
     },
     "/v1/assets/{id}": {
       "get": {
+        "operationId": "getAsset",
         "tags": [
           "Assets"
         ],
@@ -326,6 +332,7 @@
     },
     "/v1/supply/{asset}": {
       "get": {
+        "operationId": "getSupply",
         "tags": [
           "Assets"
         ],
@@ -390,6 +397,7 @@
     },
     "/v1/shielded/reserves": {
       "get": {
+        "operationId": "listShieldedReserves",
         "tags": [
           "Shielded"
         ],
@@ -447,6 +455,7 @@
     },
     "/v1/shielded/notes": {
       "get": {
+        "operationId": "listShieldedNotes",
         "tags": [
           "Shielded"
         ],
@@ -556,6 +565,7 @@
     },
     "/v1/shielded/notes/{commitment}": {
       "get": {
+        "operationId": "getShieldedNote",
         "tags": [
           "Shielded"
         ],
@@ -634,6 +644,7 @@
     },
     "/v1/shielded/circuits": {
       "get": {
+        "operationId": "listShieldedCircuits",
         "tags": [
           "Shielded"
         ],
@@ -718,6 +729,7 @@
     },
     "/v1/shielded/circuits/{version}": {
       "get": {
+        "operationId": "getShieldedCircuit",
         "tags": [
           "Shielded"
         ],
@@ -786,6 +798,7 @@
     },
     "/v1/shielded/policy": {
       "get": {
+        "operationId": "getShieldedPolicy",
         "tags": [
           "Shielded"
         ],
@@ -850,6 +863,7 @@
     },
     "/v1/accounts/{address}": {
       "get": {
+        "operationId": "getAccount",
         "tags": [
           "Accounts"
         ],
@@ -891,6 +905,7 @@
     },
     "/v1/accounts/{address}/proof": {
       "get": {
+        "operationId": "getAccountProof",
         "tags": [
           "Accounts"
         ],
@@ -941,6 +956,7 @@
     },
     "/v1/proofs/{path}": {
       "get": {
+        "operationId": "getProof",
         "tags": [
           "Accounts"
         ],
@@ -983,6 +999,7 @@
     },
     "/v1/blocks": {
       "get": {
+        "operationId": "listBlocks",
         "tags": [
           "Blocks"
         ],
@@ -1069,6 +1086,7 @@
     },
     "/v1/blocks/{height}": {
       "get": {
+        "operationId": "getBlock",
         "tags": [
           "Blocks"
         ],
@@ -1131,6 +1149,7 @@
     },
     "/v1/transactions/{hash}": {
       "get": {
+        "operationId": "getTransaction",
         "tags": [
           "Transactions"
         ],
@@ -1182,6 +1201,7 @@
     },
     "/v1/transactions/{hash}/status": {
       "get": {
+        "operationId": "getTransactionStatus",
         "tags": [
           "Transactions"
         ],
@@ -1235,6 +1255,7 @@
     },
     "/v1/transactions": {
       "post": {
+        "operationId": "submitTransaction",
         "tags": [
           "Transactions"
         ],
@@ -1328,6 +1349,7 @@
     },
     "/v1/transactions/simulate": {
       "post": {
+        "operationId": "simulateTransaction",
         "tags": [
           "Transactions"
         ],
@@ -1375,6 +1397,7 @@
     },
     "/v1/blocks/produce": {
       "post": {
+        "operationId": "produceBlock",
         "tags": [
           "Blocks"
         ],
@@ -1467,6 +1490,7 @@
     },
     "/v1/faucet": {
       "post": {
+        "operationId": "requestFaucet",
         "tags": [
           "Accounts"
         ],
@@ -1588,6 +1612,7 @@
     },
     "/v1/escrows/{id}": {
       "get": {
+        "operationId": "getEscrow",
         "tags": [
           "Payments"
         ],
@@ -1609,7 +1634,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/Escrow"
                 }
               }
             }
@@ -1649,6 +1674,7 @@
     },
     "/v1/intents/{id}": {
       "get": {
+        "operationId": "getIntent",
         "tags": [
           "Payments"
         ],
@@ -1670,7 +1696,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/Intent"
                 }
               }
             }
@@ -1710,6 +1736,7 @@
     },
     "/v1/transfers/{hash}": {
       "get": {
+        "operationId": "getTransfer",
         "tags": [
           "Payments"
         ],
@@ -1731,7 +1758,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/Transfer"
                 }
               }
             }
@@ -1771,6 +1798,7 @@
     },
     "/v1/subscriptions/{id}": {
       "get": {
+        "operationId": "getSubscription",
         "tags": [
           "Subscriptions"
         ],
@@ -1792,7 +1820,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/Subscription"
                 }
               }
             }
@@ -1832,6 +1860,7 @@
     },
     "/v1/allowances/{owner}/{spender}/{asset}": {
       "get": {
+        "operationId": "getAllowance",
         "tags": [
           "Payments"
         ],
@@ -1910,6 +1939,7 @@
     },
     "/v1/events": {
       "get": {
+        "operationId": "streamEvents",
         "tags": [
           "Events"
         ],
@@ -1962,11 +1992,14 @@
         ],
         "responses": {
           "200": {
-            "description": "Event stream of `block`, `transaction`, or `message` events, optionally preceded by `cursor_expired`.",
+            "description": "Event stream of `block`, `transaction`, `message`, or `heartbeat` events, optionally preceded by `cursor_expired`. Each frame's `data` is JSON shaped like `EventData`.",
             "content": {
               "text/event-stream": {
                 "schema": {
                   "type": "string"
+                },
+                "x-arne-event-data": {
+                  "$ref": "#/components/schemas/EventData"
                 }
               }
             }
@@ -1986,6 +2019,7 @@
     },
     "/v1/webhooks/key": {
       "get": {
+        "operationId": "getWebhookKey",
         "tags": [
           "Events"
         ],
@@ -2037,6 +2071,7 @@
     },
     "/v1/admin/log-level": {
       "put": {
+        "operationId": "setLogLevel",
         "tags": [
           "Operations"
         ],
@@ -2046,21 +2081,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "type": "object",
-                "required": [
-                  "level"
-                ],
-                "properties": {
-                  "level": {
-                    "type": "string",
-                    "enum": [
-                      "debug",
-                      "info",
-                      "warn",
-                      "error"
-                    ]
-                  }
-                }
+                "$ref": "#/components/schemas/LogLevel"
               }
             }
           }
@@ -2071,7 +2092,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/LogLevel"
                 }
               }
             }
@@ -2121,6 +2142,7 @@
     },
     "/v1/workspace": {
       "get": {
+        "operationId": "getWorkspace",
         "tags": [
           "Workspace"
         ],
@@ -2131,7 +2153,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/WorkspaceSelf"
                 }
               }
             }
@@ -2176,6 +2198,7 @@
     },
     "/v1/workspace/members": {
       "get": {
+        "operationId": "listWorkspaceMembers",
         "tags": [
           "Workspace"
         ],
@@ -2186,7 +2209,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/WorkspaceMemberPage"
                 }
               }
             }
@@ -2231,6 +2254,7 @@
     },
     "/v1/workspace/members/{id}": {
       "put": {
+        "operationId": "setWorkspaceMember",
         "tags": [
           "Workspace"
         ],
@@ -2287,7 +2311,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/WorkspaceMember"
                 }
               }
             }
@@ -2360,6 +2384,7 @@
         ]
       },
       "delete": {
+        "operationId": "removeWorkspaceMember",
         "tags": [
           "Workspace"
         ],
@@ -2387,12 +2412,15 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Success",
+          "204": {
+            "description": "Removed; no body."
+          },
+          "401": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -2427,27 +2455,17 @@
               }
             }
           },
-          "default": {
-            "description": "Error envelope; `code` is stable and `message` is human readable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error envelope; `code` is stable and `message` is human readable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "503": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
             "description": "Error envelope; `code` is stable and `message` is human readable.",
             "content": {
               "application/json": {
@@ -2467,6 +2485,7 @@
     },
     "/v1/workspace/audit": {
       "get": {
+        "operationId": "listWorkspaceAudit",
         "tags": [
           "Workspace"
         ],
@@ -2499,7 +2518,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/WorkspaceAuditPage"
                 }
               }
             }
@@ -2544,6 +2563,7 @@
     },
     "/v1/audit/grants": {
       "get": {
+        "operationId": "listAuditGrants",
         "tags": [
           "Audit"
         ],
@@ -2554,7 +2574,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/AuditGrantPage"
                 }
               }
             }
@@ -2597,6 +2617,7 @@
         ]
       },
       "post": {
+        "operationId": "createAuditGrant",
         "tags": [
           "Audit"
         ],
@@ -2612,12 +2633,22 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "Success",
+          "201": {
+            "description": "Created.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/AuditGrant"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -2642,27 +2673,17 @@
               }
             }
           },
-          "default": {
-            "description": "Error envelope; `code` is stable and `message` is human readable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Error envelope; `code` is stable and `message` is human readable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "503": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
             "description": "Error envelope; `code` is stable and `message` is human readable.",
             "content": {
               "application/json": {
@@ -2695,6 +2716,7 @@
     },
     "/v1/audit/grants/{id}": {
       "delete": {
+        "operationId": "revokeAuditGrant",
         "tags": [
           "Audit"
         ],
@@ -2722,12 +2744,15 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "Success",
+          "204": {
+            "description": "Revoked; no body."
+          },
+          "401": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/Error"
                 }
               }
             }
@@ -2743,26 +2768,6 @@
             }
           },
           "404": {
-            "description": "Error envelope; `code` is stable and `message` is human readable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error envelope; `code` is stable and `message` is human readable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "401": {
             "description": "Error envelope; `code` is stable and `message` is human readable.",
             "content": {
               "application/json": {
@@ -2791,6 +2796,16 @@
                 }
               }
             }
+          },
+          "default": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2802,6 +2817,7 @@
     },
     "/v1/audit/grants/log": {
       "get": {
+        "operationId": "listAuditGrantLog",
         "tags": [
           "Audit"
         ],
@@ -2812,7 +2828,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object"
+                  "$ref": "#/components/schemas/AuditGrantEventPage"
                 }
               }
             }
@@ -2852,11 +2868,34 @@
           {
             "bearerAuth": []
           }
+        ],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "description": "Return records after this sequence number.",
+            "schema": {
+              "type": "integer",
+              "format": "uint64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "description": "Page size. Default 100.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
         ]
       }
     },
     "/rpc": {
       "post": {
+        "operationId": "jsonRPC",
         "tags": [
           "RPC"
         ],
@@ -2908,6 +2947,7 @@
     },
     "/v1/channels/{channel}/messages": {
       "get": {
+        "operationId": "listChannelMessages",
         "tags": [
           "Messaging"
         ],
@@ -2987,6 +3027,7 @@
         }
       },
       "post": {
+        "operationId": "publishChannelMessage",
         "tags": [
           "Messaging"
         ],
@@ -3077,6 +3118,7 @@
     },
     "/v1/governance/params": {
       "get": {
+        "operationId": "getGovernanceParams",
         "tags": [
           "Governance"
         ],
@@ -3108,6 +3150,7 @@
     },
     "/v1/governance/proposals": {
       "get": {
+        "operationId": "listProposals",
         "tags": [
           "Governance"
         ],
@@ -3193,6 +3236,7 @@
     },
     "/v1/governance/proposals/{id}": {
       "get": {
+        "operationId": "getProposal",
         "tags": [
           "Governance"
         ],
@@ -3244,6 +3288,7 @@
     },
     "/v1/validators": {
       "get": {
+        "operationId": "listValidators",
         "tags": [
           "Validators"
         ],
@@ -3285,6 +3330,7 @@
     },
     "/v1/staking/accounts/{address}": {
       "get": {
+        "operationId": "getStakingAccount",
         "tags": [
           "Staking"
         ],
@@ -3327,6 +3373,7 @@
     },
     "/v1/channels/{channel}/group": {
       "get": {
+        "operationId": "getChannelGroup",
         "tags": [
           "Messaging"
         ],
@@ -3387,6 +3434,7 @@
         }
       },
       "post": {
+        "operationId": "createChannelGroup",
         "tags": [
           "Messaging"
         ],
@@ -3469,6 +3517,7 @@
     },
     "/v1/channels/{channel}/group/commits": {
       "post": {
+        "operationId": "commitChannelGroup",
         "tags": [
           "Messaging"
         ],
@@ -3561,6 +3610,7 @@
     },
     "/v1/accounts/{address}/transactions": {
       "get": {
+        "operationId": "listAccountTransactions",
         "tags": [
           "Accounts"
         ],
@@ -3624,6 +3674,7 @@
     },
     "/v1/shielded/threshold/verify": {
       "post": {
+        "operationId": "verifyThresholdProof",
         "tags": [
           "Shielded"
         ],
@@ -3829,7 +3880,52 @@
       },
       "Status": {
         "type": "object",
-        "additionalProperties": true
+        "required": [
+          "network",
+          "chain",
+          "height",
+          "state_root",
+          "time",
+          "mempool",
+          "devnet",
+          "protocol_version"
+        ],
+        "properties": {
+          "network": {
+            "type": "string"
+          },
+          "chain": {
+            "type": "string"
+          },
+          "height": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "state_root": {
+            "type": "string",
+            "description": "Hex state root after the last committed block."
+          },
+          "time": {
+            "type": "integer",
+            "format": "uint64",
+            "description": "Last block time, Unix seconds."
+          },
+          "mempool": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Pending transactions."
+          },
+          "halted": {
+            "type": "string",
+            "description": "Why the node stopped executing blocks; absent while healthy."
+          },
+          "devnet": {
+            "type": "boolean"
+          },
+          "protocol_version": {
+            "type": "string"
+          }
+        }
       },
       "Asset": {
         "type": "object",
@@ -4006,8 +4102,29 @@
             "items": {
               "type": "string"
             }
+          },
+          "included": {
+            "type": "boolean",
+            "description": "True for an inclusion proof, false for exclusion."
+          },
+          "depth": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Number of siblings that are significant."
+          },
+          "terminal": {
+            "type": "string",
+            "description": "Hex hash of the leaf or empty subtree the path ends at."
           }
-        }
+        },
+        "required": [
+          "key",
+          "value",
+          "included",
+          "depth",
+          "terminal",
+          "siblings"
+        ]
       },
       "Receipt": {
         "type": "object",
@@ -4044,7 +4161,7 @@
           "events": {
             "type": "array",
             "items": {
-              "type": "object"
+              "$ref": "#/components/schemas/ReceiptEvent"
             }
           }
         }
@@ -4817,6 +4934,519 @@
           "reason": {
             "type": "string",
             "description": "Why the proof failed; absent when valid."
+          }
+        }
+      },
+      "ReceiptEvent": {
+        "type": "object",
+        "required": [
+          "type",
+          "attrs"
+        ],
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "attrs": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Event attributes. Amounts are decimal strings in base units."
+          }
+        }
+      },
+      "Escrow": {
+        "type": "object",
+        "required": [
+          "id",
+          "payer",
+          "beneficiary",
+          "arbiter",
+          "asset",
+          "amount",
+          "timeout",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "payer": {
+            "type": "string"
+          },
+          "beneficiary": {
+            "type": "string"
+          },
+          "arbiter": {
+            "type": "string"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "timeout": {
+            "type": "integer",
+            "format": "uint64",
+            "description": "Unix time after which the payer may refund."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "released",
+              "refunded"
+            ]
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "uint64"
+          }
+        }
+      },
+      "Intent": {
+        "type": "object",
+        "required": [
+          "id",
+          "payee",
+          "reference",
+          "asset",
+          "amount",
+          "expires_at",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "payee": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "memo": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "payer": {
+            "type": "string"
+          },
+          "tx_hash": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "paid_at": {
+            "type": "integer",
+            "format": "uint64"
+          }
+        }
+      },
+      "Subscription": {
+        "type": "object",
+        "required": [
+          "id",
+          "payer",
+          "payee",
+          "asset",
+          "amount_per_period",
+          "period",
+          "total_cap",
+          "charged_period",
+          "charged_total",
+          "period_start",
+          "expires_at",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "payer": {
+            "type": "string"
+          },
+          "payee": {
+            "type": "string"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "amount_per_period": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "period": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "total_cap": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "charged_period": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "charged_total": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "period_start": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "expires_at": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "status": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "cancelled_at": {
+            "type": "integer",
+            "format": "uint64"
+          }
+        }
+      },
+      "Transfer": {
+        "type": "object",
+        "required": [
+          "hash",
+          "from",
+          "to",
+          "asset",
+          "amount",
+          "refund_of",
+          "refunded",
+          "refundable"
+        ],
+        "properties": {
+          "hash": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "refund_of": {
+            "type": "string",
+            "description": "Hash of the transfer this one refunds; empty otherwise."
+          },
+          "refunded": {
+            "type": "integer",
+            "format": "uint64",
+            "description": "Total refunded so far."
+          },
+          "refundable": {
+            "type": "integer",
+            "format": "uint64"
+          }
+        }
+      },
+      "LogLevel": {
+        "type": "object",
+        "required": [
+          "level"
+        ],
+        "properties": {
+          "level": {
+            "type": "string",
+            "enum": [
+              "debug",
+              "info",
+              "warn",
+              "error"
+            ]
+          }
+        }
+      },
+      "WorkspaceSelf": {
+        "type": "object",
+        "required": [
+          "actor",
+          "role",
+          "permissions"
+        ],
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "WorkspaceMember": {
+        "type": "object",
+        "required": [
+          "id",
+          "role"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkspaceMemberPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceMember"
+            }
+          }
+        },
+        "description": "Every member and role."
+      },
+      "WorkspaceAuditEntry": {
+        "type": "object",
+        "required": [
+          "seq",
+          "time",
+          "actor",
+          "action",
+          "result"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "time": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "result": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkspaceAuditPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceAuditEntry"
+            }
+          }
+        },
+        "description": "Workspace audit records after the cursor."
+      },
+      "AuditGrant": {
+        "type": "object",
+        "required": [
+          "id",
+          "auditor",
+          "assets",
+          "from",
+          "until",
+          "purpose"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "auditor": {
+            "type": "string"
+          },
+          "assets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "from": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "until": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "purpose": {
+            "type": "string"
+          }
+        }
+      },
+      "AuditGrantPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditGrant"
+            }
+          }
+        },
+        "description": "Grants visible to the caller."
+      },
+      "AuditGrantEvent": {
+        "type": "object",
+        "required": [
+          "seq",
+          "time",
+          "auditor",
+          "action",
+          "result"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "time": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "auditor": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "grant": {
+            "type": "string"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "result": {
+            "type": "string"
+          },
+          "purpose": {
+            "type": "string"
+          }
+        }
+      },
+      "AuditGrantEventPage": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditGrantEvent"
+            }
+          }
+        },
+        "description": "Grant lifecycle and access records after the cursor."
+      },
+      "EventData": {
+        "type": "object",
+        "description": "The `data` of one event-stream frame. Which fields appear depends on the `event` name: `block` (height, time, hash, proposer, tx_hashes), `transaction` (height, time, hash, receipt, index), `message` (message), `cursor_expired` (stream, channel, earliest), `heartbeat` (height).",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "height": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "time": {
+            "type": "integer",
+            "format": "uint64"
+          },
+          "hash": {
+            "type": "string"
+          },
+          "proposer": {
+            "type": "string"
+          },
+          "tx_hashes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/Receipt"
+          },
+          "index": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "message": {
+            "$ref": "#/components/schemas/ChannelMessage"
+          },
+          "stream": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "earliest": {
+            "type": "string",
+            "description": "Earliest cursor still available."
           }
         }
       }

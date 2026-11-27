@@ -72,6 +72,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # Regenerates the gRPC proto and its Go and Python code; any diff fails.
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+      - run: uv sync --extra dev
       - run: make check-generated
 
   conformance:
@@ -124,6 +129,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
       - run: make check-compose
 
   compatibility:

@@ -1,0 +1,15 @@
+version: v2
+modules:
+  - path: spec/proto
+lint:
+  use:
+    - STANDARD
+  except:
+    # Responses reuse the REST component schemas (Receipt, Block, ...), so
+    # several methods share a response type and not every response is named
+    # <Method>Response. That keeps one message per REST shape.
+    - RPC_REQUEST_RESPONSE_UNIQUE
+    - RPC_RESPONSE_STANDARD_NAME
+breaking:
+  use:
+    - WIRE_JSON

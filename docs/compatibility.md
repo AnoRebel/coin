@@ -11,6 +11,7 @@ informational; these three identifiers decide whether components interoperate.
 | Transaction envelope | `1` |
 | Storage schema | `2` |
 | REST API | `v1` |
+| gRPC API | `arne.v1` (`spec/proto/arne/v1/node.proto`) |
 
 Check any installation:
 
@@ -35,6 +36,9 @@ push.
 - **Storage schema** (`schema_version`) is the on-disk layout of blocks and
   state. It is local to a node: an older binary refuses a newer store, and a
   newer binary runs `arned migrate` under a backup.
+- **gRPC API** (`arne.v1`) is generated from the REST `v1` document and
+  changes with it. Field numbers are never reused, so a client built against
+  an older `arne.v1` keeps decoding newer replies; new fields are skipped.
 
 ## Upgrades
 

@@ -8,7 +8,7 @@ repos:
         types: [go]
       - id: generated-drift
         name: generated drift
-        entry: go run ./cmd/genvectors -check
+        entry: bash -c 'go run ./cmd/genvectors -check && go run ./cmd/genproto -check'
         language: system
         pass_filenames: false
         always_run: true
@@ -20,7 +20,9 @@ repos:
         types: [go]
       - id: ruff
         name: ruff
-        entry: uv run ruff check --fix
+        # --force-exclude keeps generated code (python/arne/v1) untouched even
+        # when pre-commit names those files.
+        entry: uv run ruff check --fix --force-exclude
         language: system
         types: [python]
       - id: page-js

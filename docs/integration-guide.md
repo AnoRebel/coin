@@ -229,6 +229,32 @@ curl -s http://127.0.0.1:8080/rpc -H 'Content-Type: application/json' -d '{
 Methods and error codes: [API reference](api-reference.md#json-rpc).
 Notifications (no `id`) return `204`.
 
+### gRPC
+
+Every REST operation is also a gRPC method when the node runs with
+`--grpc-listen`. Responses carry the same fields as the REST JSON, and errors
+carry the REST error code as `ErrorInfo.reason`. Credentials and idempotency
+keys go in metadata. Generate a client from `spec/proto/arne/v1/node.proto`,
+or use the generated Go package or Python modules:
+
+```go
+conn, _ := grpc.NewClient("127.0.0.1:9090", grpc.WithTransportCredentials(insecure.NewCredentials()))
+node := arnev1.NewNodeServiceClient(conn)
+ctx := metadata.AppendToOutgoingContext(context.Background(), "authorization", "Bearer "+key)
+status, err := node.GetStatus(ctx, &arnev1.GetStatusRequest{})
+```
+
+```python
+with grpc.insecure_channel("127.0.0.1:9090") as channel:
+    node = node_pb2_grpc.NodeServiceStub(channel)
+    account = node.GetAccount(node_pb2.GetAccountRequest(address=address))
+```
+
+`examples/grpc/main.go` and `examples/grpc/client.py` are complete clients;
+the Go one also follows blocks with `StreamEvents`. To submit, put the signed
+CBOR envelope in `SubmitTransactionRequest.tx` and send the same
+`idempotency-key` metadata on retries.
+
 ## 6. Auth and limits
 
 Set API keys in the node configuration:

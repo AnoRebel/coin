@@ -1,23 +1,39 @@
 # Reference Python node (parity implementation).
+
+# The Rust crypto core the node loads through cffi (BLS, ML-DSA, ...).
+FROM rust:1-slim AS crypto
+WORKDIR /src
+COPY crypto/core ./crypto/core
+RUN cargo build --release --locked --manifest-path crypto/core/Cargo.toml \
+ && cp crypto/core/target/release/libarne_crypto.so /libarne_crypto.so
+
 FROM python:3.14-slim AS build
-COPY --from=ghcr.io/astral-sh/uv:0.13.7 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /uvx /bin/
 WORKDIR /src
 COPY pyproject.toml uv.lock README.md ./
 COPY python ./python
-RUN uv sync --no-dev --no-editable
+RUN uv sync --no-dev --no-editable --locked
 
 FROM python:3.14-slim
+ARG VERSION=dev
+LABEL org.opencontainers.image.title="arne" \
+      org.opencontainers.image.description="AnoRebelNetwork (ARNE) Python parity node" \
+      org.opencontainers.image.source="https://github.com/AnoRebel/coin" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.version="${VERSION}"
 WORKDIR /src
 COPY --from=build /src/.venv /src/.venv
 COPY pyproject.toml uv.lock ./
 COPY python ./python
-ENV PATH="/src/.venv/bin:$PATH"
+COPY --from=crypto /libarne_crypto.so /usr/local/lib/libarne_crypto.so
+ENV PATH="/src/.venv/bin:$PATH" \
+    ARNE_CRYPTO_LIB=/usr/local/lib/libarne_crypto.so
 # Run unprivileged, like the Go image; a named volume mounted on /data
 # inherits this owner.
 RUN useradd --system --uid 10001 --no-create-home arne \
  && mkdir -p /data && chown arne:arne /data
 USER 10001
 WORKDIR /data
-EXPOSE 8081
+EXPOSE 8081 9091
 ENTRYPOINT ["arne"]
 CMD ["devnet", "--listen", "0.0.0.0:8081", "--data-dir", "/data"]

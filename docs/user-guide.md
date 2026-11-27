@@ -7,8 +7,11 @@ All commands exist in both nodes:
 - Go: `arned ...`
 - Python: `uv run arne ...`
 
-`arned` is the node binary. Install it with `make install`, or build it with
-`make build` and add `bin/` to your `PATH`. Working from a checkout without
+`arned` is the node binary. Download it from the
+[releases page](https://github.com/AnoRebel/coin/releases), run it in Docker
+(`docker run ghcr.io/anorebel/coin:<version> --help`), or from a checkout
+install it with `make install`, or build it with `make build` and add `bin/`
+to your `PATH`. Working from a checkout without
 installing, run `go run ./cmd/arned` in place of `arned`. Run `arned --help`
 for the command list and `arned <command> --help` for any single command.
 

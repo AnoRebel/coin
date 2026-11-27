@@ -62,7 +62,7 @@ func root() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	c.AddCommand(versionCmd(), devnetCmd(), multiDevnetCmd(), startCmd(), testnetCmd(), signerCmd(), walletCmd(), balanceCmd(), historyCmd(), payCmd(),
+	c.AddCommand(versionCmd(), devnetCmd(), multiDevnetCmd(), startCmd(), testnetCmd(), signerCmd(), genesisCmd(), walletCmd(), balanceCmd(), historyCmd(), payCmd(),
 		previewCmd(), faucetCmd(), statusCmd(), assetCmd(), proofCmd(), memoCmd(), uriCmd(),
 		webhookCmd(), intentCmd(), subscriptionCmd(), escrowCmd(), channelCmd(), connectorCmd(), migrateCmd(), snapshotCmd(), backupCmd(), restoreCmd(), governanceCmd(), stakeCmd(), shieldedCmd())
 	return c
@@ -148,6 +148,7 @@ func devnetCmd() *cobra.Command {
 		auditGrantsPath string
 		logLevel        string
 		auth            authOptions
+		grpcAddr        string
 	)
 	cmd := &cobra.Command{
 		Use:   "devnet",
@@ -270,6 +271,11 @@ func devnetCmd() *cobra.Command {
 				return err
 			}
 			srv := api.New(n, apiCfg)
+			stopGRPC, err := auth.serveGRPC(srv, grpcAddr)
+			if err != nil {
+				return err
+			}
+			defer stopGRPC()
 			go func() {
 				if err := auth.serve(srv, addr); err != nil && !errors.Is(err, http.ErrServerClosed) {
 					fmt.Fprintln(os.Stderr, "api:", err)
@@ -323,6 +329,7 @@ func devnetCmd() *cobra.Command {
 	cmd.Flags().StringVar(&auditGrantsPath, "audit-grants", "", "auditor grants file (requires --workspace)")
 	cmd.Flags().StringVar(&logLevel, "log-level", "info", "Structured log level: debug, info, warn, or error")
 	auth.register(cmd)
+	cmd.Flags().StringVar(&grpcAddr, "grpc-listen", "", "also serve the API over gRPC on this address, e.g. 127.0.0.1:9090 (empty disables)")
 	return cmd
 }
 

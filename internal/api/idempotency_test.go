@@ -138,3 +138,18 @@ func TestKeyedMempoolConflictDoesNotReserveKey(t *testing.T) {
 		t.Fatalf("rejected submission reserved key: replay=%v err=%v", replay, err)
 	}
 }
+
+func TestIdempotencyIgnoresJSONKeyOrder(t *testing.T) {
+	a := canonicalBody([]byte(`{"b": 1, "a": {"y": [1, 2], "x": "s"}}`))
+	b := canonicalBody([]byte(`{"a":{"x":"s","y":[1,2]},"b":1}`))
+	if string(a) != string(b) {
+		t.Fatalf("%s != %s", a, b)
+	}
+	if got := canonicalBody([]byte{0xa1, 0x01}); string(got) != "\xa1\x01" {
+		t.Fatal("a non-JSON body was rewritten")
+	}
+	big := canonicalBody([]byte(`{"amount": 18446744073709551615}`))
+	if string(big) != `{"amount":18446744073709551615}` {
+		t.Fatalf("number changed: %s", big)
+	}
+}

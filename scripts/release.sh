@@ -14,11 +14,20 @@ mode="${3:-}"
 commit="$(git rev-parse --short=12 HEAD)"
 targets=(linux/amd64 linux/arm64 darwin/amd64 darwin/arm64)
 
-python_version="$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -n1)"
-if [[ "${version#v}" != "$python_version" ]]; then
-	echo "release: tag ${version} does not match pyproject.toml version ${python_version}" >&2
-	exit 1
-fi
+# Every place that names the release version must agree with the tag.
+want="${version#v}"
+check_version() { # file found
+	if [[ "$2" != "$want" ]]; then
+		echo "release: tag ${version} does not match $1 (${2:-missing})" >&2
+		exit 1
+	fi
+}
+check_version pyproject.toml "$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -n1)"
+check_version "cmd/arned/main.go version" "$(sed -n 's/^\tversion = "\(.*\)"$/\1/p' cmd/arned/main.go | head -n1)"
+check_version "Chart.yaml version" "$(sed -n 's/^version: //p' deploy/helm/arne/Chart.yaml)"
+check_version "Chart.yaml appVersion" "$(sed -n 's/^appVersion: "\(.*\)"$/\1/p' deploy/helm/arne/Chart.yaml)"
+check_version "values.yaml image.tag" "$(sed -n 's/^  tag: "\(.*\)"$/\1/p' deploy/helm/arne/values.yaml | head -n1)"
+check_version "docs/compatibility.md release" "$(sed -n 's/^| Release | `\(.*\)` |$/\1/p' docs/compatibility.md)"
 
 build() {
 	local dir="$1"

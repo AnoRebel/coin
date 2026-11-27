@@ -3,7 +3,7 @@ UV ?= uv
 BIN := bin/arned
 PKG := ./...
 
-.PHONY: all build install dev devnet test test-go test-py test-js test-cddl check-helm check-compose python-branch check-python-branch test-mixed test-key-rotation test-wasm test-crypto crypto conformance lint fmt generate clean
+.PHONY: all build install dev devnet proto test test-go test-py test-js test-cddl check-helm check-compose python-branch check-python-branch test-mixed test-key-rotation test-wasm test-crypto crypto conformance lint fmt generate clean
 
 all: lint test
 
@@ -93,13 +93,29 @@ fmt:
 	$(UV) run ruff format python tests
 
 # Regenerate spec/vectors from the canonical Go implementation.
-generate:
+generate: proto
 	$(GO) run ./cmd/genvectors
+
+# gRPC: proto and route tables from the OpenAPI document, then Go and Python
+# code. Tool versions are pinned here.
+BUF := $(GO) run github.com/bufbuild/buf/cmd/buf@v1.75.0
+proto:
+	$(GO) run ./cmd/genproto
+	GOBIN=$(CURDIR)/bin/tools $(GO) install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
+	GOBIN=$(CURDIR)/bin/tools $(GO) install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
+	$(BUF) lint
+	$(BUF) generate
+	uv run --extra dev python -m grpc_tools.protoc -Ispec/proto --python_out=python \
+		--pyi_out=python --grpc_python_out=python spec/proto/arne/v1/node.proto
 
 # Fail when checked-in generated files are stale. CI runs this on every push.
 check-generated:
 	$(GO) run ./cmd/genvectors -check
 	$(GO) test ./internal/api -run TestServedDocumentMatchesSpec -count=1
+	$(GO) run ./cmd/genproto -check
+	$(MAKE) proto
+	git diff --exit-code -- spec/proto internal/grpcapi/arnev1 internal/grpcapi/routes_gen.go \
+		python/arne/v1 python/arne/grpcapi/routes.py
 
 # Validate the shared OpenAPI 3.1 document; CI runs this.
 check-openapi:

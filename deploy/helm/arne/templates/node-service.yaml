@@ -15,3 +15,9 @@ spec:
     - name: http
       port: {{ .Values.node.service.port }}
       targetPort: http
+    {{- if .Values.node.grpc.enabled }}
+    - name: grpc
+      port: {{ .Values.node.grpc.port }}
+      targetPort: grpc
+      appProtocol: grpc
+    {{- end }}

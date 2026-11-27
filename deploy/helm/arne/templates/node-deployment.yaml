@@ -43,6 +43,10 @@ spec:
             - --tls-client-ca
             - /tls-client-ca/ca.crt
             {{- end }}
+            {{- if .Values.node.grpc.enabled }}
+            - --grpc-listen
+            - 0.0.0.0:{{ .Values.node.grpc.port }}
+            {{- end }}
           env:
             # `arned status` reads ARNE_API; the plain-HTTP probes use it.
             - name: ARNE_API
@@ -50,6 +54,10 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            {{- if .Values.node.grpc.enabled }}
+            - name: grpc
+              containerPort: {{ .Values.node.grpc.port }}
+            {{- end }}
           {{- if .Values.node.tls.secretName }}
           # The certificate names the public host, not 127.0.0.1, so a TLS
           # node is probed by connecting rather than by `arned status`.

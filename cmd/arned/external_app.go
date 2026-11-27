@@ -25,7 +25,7 @@ type externalApp struct {
 	cfg                                      *cmtcfg.Config
 	command, network, chain, home            string
 	apiAddr, rpcAddr, mnemonic, otlpEndpoint string
-	signerAddr                               string
+	signerAddr, grpcAddr                     string
 	created                                  bool
 }
 
@@ -38,6 +38,9 @@ func runExternalApp(x externalApp) error {
 	command := fmt.Sprintf("%s --genesis %q --data-dir %q --listen %q --cometbft-rpc %q",
 		strings.TrimSpace(x.command), x.cfg.GenesisFile(), filepath.Join(x.home, "python"),
 		x.apiAddr, x.rpcAddr)
+	if x.grpcAddr != "" {
+		command += fmt.Sprintf(" --grpc-listen %q", x.grpcAddr)
+	}
 	if x.mnemonic != "" {
 		// Passed through the environment, never the command line.
 		if err := os.Setenv("ARNE_MNEMONIC", x.mnemonic); err != nil {

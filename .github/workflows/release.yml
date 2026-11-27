@@ -1,5 +1,15 @@
 name: release
 
+# A tag vX.Y.Z publishes:
+#   - a GitHub Release with the arned binaries (linux/darwin, amd64/arm64),
+#     the Python wheel and sdist, checksums signed with cosign, and an SPDX SBOM
+#   - the python branch tag python/vX.Y.Z at the same source commit
+#   - the Helm chart as an OCI package: oci://ghcr.io/<owner>/charts/arne
+#   - the Go module through the public module proxy
+#   - the Python package on PyPI, only when the repository variable
+#     PYPI_PUBLISH is "true" and PyPI trusted publishing is configured
+# Container images come from images.yml on the same tag.
+
 on:
   push:
     tags: ["v*"]
@@ -19,7 +29,7 @@ jobs:
       # release goes out; CI syncs it on every push to main, so wait for it.
       - name: Tag the python branch at the same source commit
         run: |
-          for attempt in $(seq 40); do
+          for _ in $(seq 40); do
             git fetch --quiet origin python:refs/heads/python || true
             if python3 -I scripts/python_branch.py tag "${GITHUB_REF_NAME}"; then
               git push origin "python/${GITHUB_REF_NAME}"
@@ -42,9 +52,13 @@ jobs:
         run: scripts/release.sh "${GITHUB_REF_NAME}" dist
       - name: Rebuild and compare checksums
         run: scripts/release.sh "${GITHUB_REF_NAME}" dist --check
-      - uses: sigstore/cosign-installer@v4
+      - uses: sigstore/cosign-installer@v4.1.4
       - name: Sign checksums keylessly
         run: cosign sign-blob --yes --bundle dist/checksums.txt.bundle dist/checksums.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: python-dist
+          path: dist/python/*
       - uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
@@ -54,3 +68,38 @@ jobs:
             dist/checksums.txt.bundle
             dist/sbom.spdx.json
             dist/python/*
+      - name: Make the Go module version resolvable
+        run: |
+          module=$(go list -m)
+          curl -fsS "https://proxy.golang.org/${module}/@v/${GITHUB_REF_NAME}.info" \
+            || echo "the module proxy has not seen ${GITHUB_REF_NAME} yet; it will on first use"
+
+  chart:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5.1.0
+      - name: Package and push the chart
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm package deploy/helm/arne --destination dist
+          helm push "dist/arne-${GITHUB_REF_NAME#v}.tgz" "oci://ghcr.io/${owner}/charts"
+
+  pypi:
+    needs: release
+    if: vars.PYPI_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: python-dist
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@v1.14.3

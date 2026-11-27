@@ -5,12 +5,11 @@ network. ARCE is the native fee and staking asset; ARNE is the network and
 protocol. Any team, business, or consortium can register and move its own
 assets on the same chain.
 
-Status: **early reference implementation**. The ledger, protocol, REST/JSON-RPC
-API, Go node, Python parity node, and a single-validator CometBFT consensus node
-are implemented and tested, and the shielded pool is live with shield, private
-transfer, and unshield. Multi-node consensus, smart contracts, end-to-end
-encrypted messaging, and compliance connectors are specified but **not yet
-implemented**. Nothing here is audited; do not put real value on it.
+Status: **pre-release reference implementation**. The ledger, protocol, REST,
+gRPC, and JSON-RPC APIs, the Go node, the Python parity node, CometBFT
+consensus, and the shielded pool are implemented and tested, including
+multi-validator networks of Go and Python validators run locally. There has
+been no public testnet and no external audit; do not put real value on it.
 
 ## What works today
 
@@ -21,31 +20,45 @@ implemented**. Nothing here is audited; do not put real value on it.
 | BIP-39 / SLIP-0010 Ed25519 HD keys | Implemented (Go + Python) |
 | Sparse Merkle state tree + proofs | Implemented (Go + Python) |
 | Multi-asset ledger, transfers, batches | Implemented (Go + Python) |
-| Fees, split, foreign-asset fee conversion | Implemented (Go + Python) |
+| Fees, split, foreign-asset fee conversion; failed transactions pay their fee | Implemented (Go + Python) |
 | Escrow, allowances, mint/burn, supply caps | Implemented (Go + Python) |
 | Encrypted memos (opt-in) | Implemented (Go + Python) |
-| `arce:`/`arne:` payment URIs | Implemented (Go + Python) |
-| Payable-once intents, canonical links + local QR output | Implemented (Go + Python) |
-| Linked refunds with cumulative over-refund protection | Implemented (Go + Python) |
-| Subscriptions with per-period, total, expiry, and cancel controls | Implemented (Go + Python) |
-| Transaction-submit idempotency | Implemented; process-local, 24-hour retention |
+| `arce:`/`arne:` payment URIs, payable-once intents, refunds, subscriptions | Implemented (Go + Python) |
 | Pre-signing preview + lookalike/unknown-asset warnings | Implemented (Go + Python) |
 | Signed webhooks with retries + replay protection | Implemented (Go + Python) |
-| Blocks, deterministic ordering, receipts | Implemented (Go + Python) |
-| REST `/v1`, JSON-RPC 2.0, SSE, API keys | Implemented (Go + Python) |
-| Single-node devnet + faucet + CLI | Implemented (Go + Python) |
-| Cross-language conformance vectors | Implemented |
-| CometBFT / BFT PoS consensus | ABCI app wired; single-validator devnet verified, multi-node not yet |
-| WASM contracts, templates | Specified |
-| Shielded transfers (shield, private transfer, unshield) | Implemented (Go + Python) |
-| Encrypted team messaging | Server-side channel groups (MLS-style, Go + Python) |
-| ISO 20022 / ILP / EVM connectors | Specified |
-| Governance, staking lifecycle, slashing | Specified |
-| Web console, SDKs | Specified |
+| Blocks, deterministic ordering, receipts, per-account history | Implemented (Go + Python) |
+| REST `/v1`, gRPC, JSON-RPC 2.0, SSE, API keys, OIDC, idempotency | Implemented (Go + Python; the Python node lacks the shielded, validator, staking, and log-level routes) |
+| CometBFT BFT consensus | Implemented; Go and Python validators run as separate processes on one local network (`make test-mixed`) |
+| Validator key separation and consensus key rotation | Implemented (`arned signer`); no HSM/KMS signer |
+| On-chain governance (proposals, voting, timelock, parameter and circuit changes), bonding and delegation | Implemented (Go + Python) |
+| Shielded transfers and threshold disclosure proofs | Implemented (Go + Python); not audited |
+| Team channels with MLS-style server-side groups | Implemented (Go + Python); not RFC 9420, not end-to-end in the browser |
+| ISO 20022 settlement connector | Implemented as a service (`arned connector run`) |
+| ILP / Open Payments, EVM bridge guard, reconciliation, compliance providers | Libraries with tests; not connected to live networks |
+| WASM contracts and declarative templates | Libraries with Go/Python parity; no on-chain contract transactions yet |
+| Explorer, wallet, team workspace pages; Go and Python SDKs | Implemented |
+| Docker images, Compose, Helm, OpenTofu skeleton | Implemented; Helm runs a single node per release |
 
 The Go node in `cmd/arned` is canonical. The Python node in `python/arne` must
 produce byte-identical state roots, transaction roots, and block hashes; that is
 enforced by `tests/`.
+
+## Install a release
+
+Each release publishes binaries, container images, a Helm chart, and the
+Python package (see the [operator guide](docs/operator-guide.md#release-artifacts-and-verification)
+for verification):
+
+```sh
+docker run --rm -p 8080:8080 ghcr.io/anorebel/coin:<version>          # Go node devnet
+docker run --rm -p 8081:8081 ghcr.io/anorebel/coin-python:<version>   # Python node devnet
+helm install arne oci://ghcr.io/anorebel/charts/arne --version <version>
+```
+
+Binaries for Linux and macOS (amd64, arm64) and the Python wheel are on the
+[releases page](https://github.com/AnoRebel/coin/releases). The Python node
+alone is published on the generated
+[`python` branch](https://github.com/AnoRebel/coin/tree/python).
 
 ## Quickstart (Go node)
 
@@ -92,7 +105,7 @@ uv run arne pay --mnemonic "..." --to arce-devnet1... \
 ## Architecture
 
 ```
-                    REST /v1 · JSON-RPC · SSE · CLI
+                REST /v1 · gRPC · JSON-RPC · SSE · CLI
                                  |
                     +------------+------------+
                     |                         |
@@ -171,7 +184,7 @@ live in `apps/docs` and read `docs/` directly.
 - [User guide](docs/user-guide.md) — wallets, payments, escrow, assets
 - [Developer guide](docs/developer-guide.md) — architecture, ledger, tests
 - [Embedding guide](docs/embedding.md) — run or embed a node in a service
-- [Integration guide](docs/integration-guide.md) — REST, JSON-RPC, SSE, CBOR
+- [Integration guide](docs/integration-guide.md) — REST, gRPC, JSON-RPC, SSE, CBOR
 - [API reference](docs/api-reference.md) — endpoints, methods, error codes
 - [Operator guide](docs/operator-guide.md) — deployment, storage, hardening
 - [Security, privacy, compliance](docs/security.md)

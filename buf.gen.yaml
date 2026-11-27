@@ -1,0 +1,12 @@
+version: v2
+# Go code for spec/proto. `make proto` installs the pinned plugins into
+# bin/tools first; Python code is generated with grpcio-tools.
+plugins:
+  - local: bin/tools/protoc-gen-go
+    out: .
+    opt: module=github.com/anorebel/coin
+  - local: bin/tools/protoc-gen-go-grpc
+    out: .
+    opt: module=github.com/anorebel/coin
+inputs:
+  - directory: spec/proto
