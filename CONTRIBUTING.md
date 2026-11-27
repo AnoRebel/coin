@@ -43,6 +43,33 @@ or the embedded/spec OpenAPI copies are stale; CI runs it on every push.
   `docs/developer-guide.md`, "The python branch"); change `main` instead.
 - New user-visible behaviour needs a doc update in `docs/`.
 
+## AI-assisted contributions
+
+Using AI tools is fine. This project is made with AI assistance too. Two rules
+apply:
+
+1. **Say so.** If AI tools wrote or substantially shaped any part of your PR,
+   state it in the PR description: which tool, and which parts.
+2. **Understand your PR.** You must be able to explain every change in it, how
+   it works, and why it's needed, without going back to the AI. Reviewers will
+   ask. A PR whose author can't explain it will be closed, however good it
+   looks.
+
+This matters more here than in most projects: a subtle mistake in consensus,
+ledger, or cryptography code can split a network or lose funds. Changes to
+those areas get the closest review, whoever or whatever wrote them.
+
+Low-effort, unreviewed AI output (bulk refactors, speculative features,
+generated docs nobody read) wastes maintainer time and will be closed.
+
+## Pull requests
+
+- Keep PRs focused: one change per PR.
+- Make sure `make lint` and `make test` pass, plus `make conformance` for
+  protocol or ledger changes.
+- Add or update tests for behaviour changes, and docs for user-facing changes.
+- Fill in the PR template, including the AI disclosure.
+
 ## Commits
 
 Use conventional-style subjects: `feat:`, `fix:`, `docs:`, `test:`, `chore:`.

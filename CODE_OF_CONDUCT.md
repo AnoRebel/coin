@@ -22,8 +22,9 @@ private information, or pressuring anyone to disclose secrets or keys.
 ## Enforcement
 
 Maintainers may remove comments, close contributions, or ban participants for
-behaviour that violates this document. Report issues to conduct@anorebel.example
-(replace before launch). Reports are handled confidentially.
+behaviour that violates this document. Report issues to
+[conduct@anorebel.net](mailto:conduct@anorebel.net). Reports are handled
+confidentially.
 
 This is a short project code of conduct, adapted from the spirit of the
 Contributor Covenant 2.1.
