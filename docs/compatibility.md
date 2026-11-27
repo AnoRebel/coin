@@ -13,6 +13,34 @@ informational; these three identifiers decide whether components interoperate.
 | REST API | `v1` |
 | gRPC API | `arne.v1` (`spec/proto/arne/v1/node.proto`) |
 
+## Release matrix
+
+Generated from `spec/compatibility.json`. "Interoperates with" lists earlier
+releases that a validator of this release has run with on one network, each
+pair tested by `scripts/compat_pair.sh`. An empty cell means only same-release
+networks are supported.
+
+<!-- matrix:begin -->
+| Release | Protocol | Transaction | Storage schema | REST | gRPC | Interoperates with |
+| --- | --- | --- | --- | --- | --- | --- |
+| `0.1.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
+
+- **0.1.0**: First release. Pre-release consensus changes (fees on failed transactions, consensus key records at InitChain) kept protocol arne/1, so builds from before this release do not share a network with it.
+<!-- matrix:end -->
+
+To check the matrix against the binaries, add a release, or test a pair:
+
+```sh
+make compat-matrix                                  # newest entry matches both nodes; docs current
+python3 scripts/compat_matrix.py add-release 0.2.0  # after scripts/bump_version.sh
+scripts/compat_pair.sh OLD_BINARY NEW_BINARY          # one validator from each binary
+```
+
+Only after the pair test passes, add the earlier version to the new entry's
+`interoperates_with`. The release workflow requires the tag's entry, then runs
+the pair test against every release it lists, using the binaries from those
+releases.
+
 Check any installation:
 
 ```sh
@@ -58,13 +86,16 @@ stop, restore, and restart path in CI.
 
 ## Python parity app
 
-The Python node tracks the same three identifiers and is checked against Go by
-the differential test suite: canonical CBOR, transaction hashes, state roots,
-receipts, and fees must agree. The Python app is not a consensus participant;
-it does not ship CometBFT or P2P, so a protocol bump that changes peer
-handshakes affects Go nodes only. Deployment-only features also differ: the Go
-node's `--valkey-url` shared idempotency cache has no Python equivalent, so the
-Python app keeps idempotency in process memory.
+The Python node tracks the same identifiers, and the differential test suite
+checks it against Go: canonical CBOR, transaction hashes, state roots,
+receipts, and fees must agree. It joins consensus through `arned start
+--app-cmd`, which hosts CometBFT while the Python ledger executes every block,
+so a Python validator and a Go validator of the same release share a network
+(`make test-mixed`). A protocol bump that changes peer handshakes is handled by
+`arned` for both. Deployment-only features differ. The Go node's `--valkey-url`
+shared idempotency cache has no Python equivalent, and the Python app keeps
+idempotency in process memory. The Python node does not serve the
+shielded-pool, validator, staking, or log-level routes.
 
 The shielded pool is mirrored in `python/arne/shielded.py`. Both sides replay
 `spec/vectors/shielded.json`, including byte-identical range proofs and spend

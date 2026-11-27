@@ -24,4 +24,6 @@ in `README.md`, and issues that require a compromised host.
 - Do not access other people's data or keys.
 - Give us reasonable time to fix before disclosure.
 
-See `docs/security.md` for the threat model and secure-deployment checklist.
+See `docs/security.md` for the threat model and secure-deployment checklist,
+and `docs/launch-checklist.md` for the audit, disclosure, and bounty items that
+must be done before any network holds real value.
