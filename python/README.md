@@ -59,4 +59,9 @@ Releases are signed. PyPI shows each file's provenance through trusted
 publishing, and the GitHub release carries the same wheels with build
 attestations (`gh attestation verify <wheel> --owner AnoRebel`).
 
+This project is made with AI assistance, under a human maintainer who reviews,
+understands, and approves every change. See
+[How this project is built](https://github.com/AnoRebel/coin#how-this-project-is-built)
+and the [contributing guide](https://github.com/AnoRebel/coin/blob/main/CONTRIBUTING.md#ai-assisted-contributions).
+
 Licensed under Apache-2.0.

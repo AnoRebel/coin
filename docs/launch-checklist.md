@@ -19,7 +19,7 @@ How to use it:
 | Role | Responsibility | Owner | Contact |
 | --- | --- | --- | --- |
 | Release owner | Decides go or no-go, runs the release, owns this checklist | TBD | TBD |
-| Security contact | Receives vulnerability reports, runs disclosure and the bug bounty | TBD | TBD |
+| Security contact | Receives vulnerability reports, runs disclosure and the bug bounty | TBD | security@anorebel.net |
 | Protocol lead | Signs off consensus, ledger, and cryptography changes | TBD | TBD |
 | Network operations | Validators, monitoring, backups, upgrades | TBD | TBD |
 | On-call primary | First responder for pages | TBD | TBD |
@@ -29,7 +29,7 @@ How to use it:
 
 | Channel | Purpose | Address |
 | --- | --- | --- |
-| Security reports | Private vulnerability reports (also in `SECURITY.md`) | TBD |
+| Security reports | Private vulnerability reports (also in `SECURITY.md`) | security@anorebel.net |
 | Incident room | Live coordination during an incident | TBD |
 | Status page | Public incident and maintenance notices | TBD |
 | Support | User and integrator help | TBD |

@@ -8,6 +8,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Python's wasmtime must match the Go binding (wasmtime-go/v50), and
+    # wasmtime-go 51 does not link yet. Move both together by hand.
+    ignore:
+      - dependency-name: wasmtime
+        versions: [">=51"]
   - package-ecosystem: bun
     directory: /apps/docs
     schedule:

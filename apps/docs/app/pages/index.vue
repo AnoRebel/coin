@@ -81,6 +81,14 @@ const groups = coin.groups
         Nothing here is audited or suitable for real money yet. Every guide says
         what ships, what is specified but not built, and what is not planned.
       </p>
+      <p class="max-w-2xl text-sm text-muted">
+        AnoRebelCoin is made with AI assistance, under a human maintainer who owns
+        the direction, the architecture and the specifications, and who reviews,
+        understands and approves every change before it lands.
+        <ULink to="https://github.com/AnoRebel/coin#how-this-project-is-built" target="_blank" class="underline">How this project is built</ULink>
+        ·
+        <ULink to="https://github.com/AnoRebel/coin/blob/main/CONTRIBUTING.md#ai-assisted-contributions" target="_blank" class="underline">AI-assisted contributions</ULink>
+      </p>
     </UContainer>
   </UMain>
 </template>

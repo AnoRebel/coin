@@ -53,72 +53,81 @@ The Go node in `cmd/arned` is canonical. The Python node in `python/arne` must
 produce byte-identical state roots, transaction roots, and block hashes; that is
 enforced by `tests/`.
 
-## Install a release
+## Install
 
-Each release publishes binaries, container images, a Helm chart, and the
-Python package (see the [operator guide](docs/operator-guide.md#release-artifacts-and-verification)
-for verification):
+The current release is **0.1.0**, a preview: everything below works on a
+devnet, and nothing is ready to hold real value
+([launch checklist](docs/launch-checklist.md)).
+
+Go node and CLI (`arned`). Pick one:
 
 ```sh
-go install github.com/anorebel/coin/cmd/arned@latest                  # Go node and CLI
-uv tool install arne                                                  # Python node and CLI (PyPI)
-docker run --rm -p 8080:8080 ghcr.io/anorebel/coin:<version>          # Go node devnet
-docker run --rm -p 8081:8081 ghcr.io/anorebel/coin-python:<version>   # Python node devnet
-helm install arne oci://ghcr.io/anorebel/charts/arne --version <version>
+go install github.com/anorebel/coin/cmd/arned@v0.1.0           # needs Go 1.27+ and a C compiler
+docker pull ghcr.io/anorebel/coin:0.1.0                          # linux/amd64, linux/arm64
+# or download arne-v0.1.0-<os>-<arch>.tar.gz from the releases page
+```
+
+Python node and CLI (`arne`), Python 3.14+:
+
+```sh
+uv tool install arne==0.1.0      # or: pipx install arne==0.1.0
+docker pull ghcr.io/anorebel/coin-python:0.1.0
+```
+
+Kubernetes:
+
+```sh
+helm install arne oci://ghcr.io/anorebel/charts/arne --version 0.1.0
 ```
 
 Binaries for Linux and macOS (amd64, arm64) and the Python wheels are on the
 [releases page](https://github.com/AnoRebel/coin/releases). The PyPI wheels for
-Linux and macOS include the Rust crypto core. The Go SDK and package docs are on
-[pkg.go.dev](https://pkg.go.dev/github.com/anorebel/coin/sdk/go/arne). The
+Linux and macOS include the Rust crypto core. The Go SDK and package docs are
+on [pkg.go.dev](https://pkg.go.dev/github.com/anorebel/coin/sdk/go/arne). The
 Python node alone is published on the generated
 [`python` branch](https://github.com/AnoRebel/coin/tree/python).
 
 Nothing is signed with a stored key. Binaries, wheels, and images carry keyless
 Sigstore signatures and GitHub build attestations tied to the release workflow,
-and PyPI files carry trusted-publishing attestations.
+and PyPI files carry trusted-publishing attestations. The
+[operator guide](docs/operator-guide.md#release-artifacts-and-verification)
+shows how to verify them.
 
-## Quickstart (Go node)
+## Quickstart
 
-Requires Go 1.27+.
+Start a single-node devnet with the Go node:
 
 ```sh
-go run ./cmd/arned devnet --ephemeral
+arned devnet --ephemeral
+# or: docker run --rm -p 8080:8080 ghcr.io/anorebel/coin:0.1.0
 ```
 
-In another shell:
+In another shell, make a wallet, fund it, and pay:
 
 ```sh
-go run ./cmd/arned wallet new --network arne:devnet --json
-go run ./cmd/arned faucet --address arce-devnet1...      # prints a tx hash
-go run ./cmd/arned balance --address arce-devnet1... --asset arce:devnet
-go run ./cmd/arned pay --mnemonic "..." --to arce-devnet1... \
+arned wallet new --network arne:devnet --json
+arned faucet --address arce-devnet1...      # prints a tx hash
+arned balance --address arce-devnet1... --asset arce:devnet
+arned pay --mnemonic "..." --to arce-devnet1... \
   --asset arce:devnet --amount 12.5 --memo "invoice 42"
-go run ./cmd/arned status --json
+arned status --json
+```
+
+The Python node takes the same commands as `arne`, on the same port:
+
+```sh
+arne devnet --ephemeral
+arne faucet --address arce-devnet1... --wait
+# in Docker its image listens on 8081:
+# docker run --rm -p 8081:8081 ghcr.io/anorebel/coin-python:0.1.0, then ARNE_API=http://127.0.0.1:8081
 ```
 
 `devnet` produces blocks in-process. To run the same ledger under CometBFT
-consensus, use `arned start` instead; see `docs/operator-guide.md`.
-
-The API listens on `http://127.0.0.1:8080`; interactive docs are at `/docs` on
-the Python node and the OpenAPI schema at `/openapi.json`.
-
-## Quickstart (Python node)
-
-Requires Python 3.14+ and [uv](https://docs.astral.sh/uv/).
-
-```sh
-uv sync --extra dev
-uv run arne devnet --ephemeral
-```
-
-```sh
-uv run arne wallet new --network arne:devnet
-uv run arne faucet --address arce-devnet1... --wait
-uv run arne balance --address arce-devnet1... --asset arce:devnet
-uv run arne pay --mnemonic "..." --to arce-devnet1... \
-  --asset arce:devnet --amount 12.5 --memo "invoice 42" --wait
-```
+consensus, with Go and Python validators side by side, use `arned start`; see
+the [operator guide](docs/operator-guide.md). The API listens on
+`http://127.0.0.1:8080`, with the OpenAPI schema at `/openapi.json` and
+interactive docs at `/docs` on the Python node. The
+[user guide](docs/user-guide.md) walks through everything else.
 
 ## Architecture
 
@@ -156,13 +165,16 @@ cmd/arned/        canonical Go node + CLI
 cmd/genvectors/   vector generator (Go is the source of truth)
 internal/         protocol, crypto, smt, ledger, storage, node, api, consensus
 python/arne/      full Python parity node (CLI, API, ledger, node)
+sdk/go/arne/      Go client SDK
+crypto/core/      Rust crypto core (BLS, ML-DSA) shared by both nodes
 spec/vectors/     cross-language conformance vectors
-spec/cbor/        schema notes            (planned)
-spec/openapi/     OpenAPI export          (planned)
+spec/cbor/        CDDL schemas for the wire formats
+spec/openapi/     the OpenAPI document (REST source of truth)
+spec/proto/       gRPC contract generated from the OpenAPI document
 tests/            cross-language + HTTP + ledger tests
-deploy/           Docker Compose
+deploy/           Docker Compose, Helm chart, monitoring, OpenTofu skeleton
+apps/docs/        the documentation site
 docs/             user, developer, integration, operator, API, security docs
-legacy/           retired RebelCoin code, not part of the build
 ```
 
 ## Key concepts
@@ -175,13 +187,17 @@ legacy/           retired RebelCoin code, not part of the build
 - **Fees** are paid in ARCE by default, or in any registered asset that has a
   `route/<asset>` rate and a funded `fee_swap` pool. The fee is split 50% burn,
   30% validators, 20% treasury.
-- **Failed transactions are free and fully rolled back** (documented shortcut;
-  fee-on-failure is a later change once mempool spam matters).
+- **Failed transactions pay their fee.** A transaction that passes admission
+  but fails during execution has its state changes rolled back and still pays
+  the fee, so spam is never free.
 - **State proofs**: any namespaced key (`balance/<addr>/<asset>`,
   `account/<addr>/nonce`, `escrow/<id>`, ...) can be proven against the state
   root via `/v1/proofs/*`.
 
 ## Development
+
+Working from a checkout, run `go run ./cmd/arned` and `uv run arne` in place
+of the installed commands (`uv sync --extra dev` first).
 
 ```sh
 make lint       # go vet + ruff
@@ -208,6 +224,23 @@ live in `apps/docs` and read `docs/` directly.
 - [Security, privacy, compliance](docs/security.md)
 - [Tokenomics](docs/tokenomics.md)
 - [Launch checklist](docs/launch-checklist.md) — what stands between this code and a network with real value
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Please read the section on AI-assisted
+contributions before opening a pull request. Report vulnerabilities privately
+as described in [SECURITY.md](SECURITY.md).
+
+## How this project is built
+
+AnoRebelCoin is made with AI assistance. It is not an AI-generated project: a
+human maintainer owns the product direction, the architecture, and the
+specifications, and writes and reviews the code. AI coding assistants help with
+parts of the work, and those parts are done under heavy human supervision and
+control: every AI-assisted change is reviewed, understood, and approved by the
+maintainer before it lands, and anything that can't be explained is not
+merged. Nothing here has had an external audit yet; see the
+[launch checklist](docs/launch-checklist.md).
 
 ## License
 

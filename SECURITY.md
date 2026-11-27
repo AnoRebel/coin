@@ -2,8 +2,10 @@
 
 ## Reporting
 
-Report vulnerabilities privately to security@anorebel.example (replace with the
-project's monitored address before launch). Do not open a public issue.
+Report vulnerabilities privately to
+[security@anorebel.net](mailto:security@anorebel.net), or through GitHub's
+private vulnerability reporting ("Report a vulnerability" on the repository's
+Security tab). Do not open a public issue.
 
 Include: affected component and version, reproduction steps, impact, and any
 suggested fix. We aim to acknowledge within 72 hours and to publish an advisory
