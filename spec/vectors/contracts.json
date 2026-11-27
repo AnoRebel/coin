@@ -1,0 +1,381 @@
+{
+  "network": "arne:devnet",
+  "modules": [
+    "sum.wasm",
+    "trap.wasm"
+  ],
+  "abi": {
+    "version": 1,
+    "entrypoints": [
+      {
+        "name": "sum",
+        "args": [
+          "i64"
+        ],
+        "returns": [
+          "i64"
+        ],
+        "mutating": false
+      },
+      {
+        "name": "add",
+        "args": [
+          "i64",
+          "i64"
+        ],
+        "returns": [
+          "i64"
+        ],
+        "mutating": true
+      }
+    ],
+    "events": [
+      "transfer"
+    ]
+  },
+  "cases": [
+    {
+      "name": "deploy, execute, and query",
+      "steps": [
+        {
+          "op": "deploy",
+          "actor": "alice",
+          "authority": "alice",
+          "module": 0
+        },
+        {
+          "op": "instantiate",
+          "actor": "alice",
+          "code": 0,
+          "salt": "one",
+          "abi": 1
+        },
+        {
+          "op": "execute",
+          "actor": "bob",
+          "contract": 0,
+          "abi": 1,
+          "entry": "add",
+          "gas": 1000,
+          "args": [
+            2,
+            3
+          ],
+          "expect": {
+            "output": 5,
+            "gas_used": 42
+          }
+        },
+        {
+          "op": "query",
+          "actor": "bob",
+          "contract": 0,
+          "abi": 1,
+          "entry": "sum",
+          "args": [
+            4,
+            5
+          ],
+          "expect": {
+            "output": 9
+          }
+        }
+      ]
+    },
+    {
+      "name": "frozen contract rejects execution but stays queryable",
+      "steps": [
+        {
+          "op": "deploy",
+          "actor": "alice",
+          "authority": "alice",
+          "module": 0
+        },
+        {
+          "op": "instantiate",
+          "actor": "alice",
+          "code": 0,
+          "salt": "one",
+          "abi": 1
+        },
+        {
+          "op": "freeze",
+          "actor": "alice",
+          "contract": 0
+        },
+        {
+          "op": "execute",
+          "actor": "bob",
+          "contract": 0,
+          "abi": 1,
+          "entry": "add",
+          "gas": 100,
+          "args": [
+            1,
+            1
+          ],
+          "error": "frozen"
+        },
+        {
+          "op": "query",
+          "actor": "bob",
+          "contract": 0,
+          "abi": 1,
+          "entry": "sum",
+          "args": [
+            4,
+            5
+          ],
+          "expect": {
+            "output": 9
+          }
+        }
+      ]
+    },
+    {
+      "name": "abi version mismatch rejected before execution",
+      "steps": [
+        {
+          "op": "deploy",
+          "actor": "alice",
+          "authority": "alice",
+          "module": 0
+        },
+        {
+          "op": "instantiate",
+          "actor": "alice",
+          "code": 0,
+          "salt": "one",
+          "abi": 2,
+          "error": "abi_incompatible"
+        },
+        {
+          "op": "instantiate",
+          "actor": "alice",
+          "code": 0,
+          "salt": "one",
+          "abi": 1
+        },
+        {
+          "op": "execute",
+          "actor": "bob",
+          "contract": 0,
+          "abi": 2,
+          "entry": "add",
+          "gas": 100,
+          "args": [
+            1,
+            1
+          ],
+          "error": "abi_incompatible"
+        },
+        {
+          "op": "query",
+          "actor": "bob",
+          "contract": 0,
+          "abi": 2,
+          "entry": "sum",
+          "args": [
+            1
+          ],
+          "error": "abi_incompatible"
+        }
+      ]
+    },
+    {
+      "name": "migration needs authority, a higher abi, and a storage note",
+      "steps": [
+        {
+          "op": "deploy",
+          "actor": "alice",
+          "authority": "alice",
+          "module": 0
+        },
+        {
+          "op": "deploy",
+          "actor": "bob",
+          "authority": "bob",
+          "module": 1
+        },
+        {
+          "op": "instantiate",
+          "actor": "alice",
+          "code": 0,
+          "salt": "one",
+          "abi": 1
+        },
+        {
+          "op": "migrate",
+          "actor": "bob",
+          "contract": 0,
+          "code": 1,
+          "abi": 2,
+          "storage": 1,
+          "note": "",
+          "error": "unauthorized"
+        },
+        {
+          "op": "migrate",
+          "actor": "alice",
+          "contract": 0,
+          "code": 1,
+          "abi": 1,
+          "storage": 1,
+          "note": "",
+          "error": "abi_incompatible"
+        },
+        {
+          "op": "migrate",
+          "actor": "alice",
+          "contract": 0,
+          "code": 1,
+          "abi": 2,
+          "storage": 2,
+          "note": "",
+          "error": "incompatible_migration"
+        },
+        {
+          "op": "migrate",
+          "actor": "alice",
+          "contract": 0,
+          "code": 1,
+          "abi": 2,
+          "storage": 2,
+          "note": "v2 state layout"
+        },
+        {
+          "op": "execute",
+          "actor": "bob",
+          "contract": 0,
+          "abi": 2,
+          "entry": "add",
+          "gas": 100,
+          "args": [
+            2,
+            3
+          ],
+          "expect": {
+            "output": 5,
+            "gas_used": 42
+          }
+        }
+      ]
+    },
+    {
+      "name": "immutable contract cannot migrate but its owner can freeze it",
+      "steps": [
+        {
+          "op": "deploy",
+          "actor": "alice",
+          "authority": "",
+          "module": 0
+        },
+        {
+          "op": "deploy",
+          "actor": "alice",
+          "authority": "alice",
+          "module": 1
+        },
+        {
+          "op": "instantiate",
+          "actor": "alice",
+          "code": 0,
+          "salt": "one",
+          "abi": 1
+        },
+        {
+          "op": "migrate",
+          "actor": "alice",
+          "contract": 0,
+          "code": 1,
+          "abi": 2,
+          "storage": 1,
+          "note": "",
+          "error": "immutable"
+        },
+        {
+          "op": "freeze",
+          "actor": "alice",
+          "contract": 0
+        }
+      ]
+    },
+    {
+      "name": "unknown identifiers and unusable gas fail cleanly",
+      "steps": [
+        {
+          "op": "instantiate",
+          "actor": "alice",
+          "code": -1,
+          "salt": "one",
+          "abi": 1,
+          "error": "unknown_code"
+        },
+        {
+          "op": "deploy",
+          "actor": "alice",
+          "authority": "alice",
+          "module": 0
+        },
+        {
+          "op": "deploy",
+          "actor": "alice",
+          "authority": "alice",
+          "module": 0,
+          "error": "duplicate_code"
+        },
+        {
+          "op": "instantiate",
+          "actor": "alice",
+          "code": 0,
+          "salt": "one",
+          "abi": 1
+        },
+        {
+          "op": "instantiate",
+          "actor": "alice",
+          "code": 0,
+          "salt": "one",
+          "abi": 1,
+          "error": "duplicate_contract"
+        },
+        {
+          "op": "execute",
+          "actor": "bob",
+          "contract": -1,
+          "abi": 1,
+          "entry": "add",
+          "gas": 100,
+          "args": [
+            1
+          ],
+          "error": "unknown_contract"
+        },
+        {
+          "op": "execute",
+          "actor": "bob",
+          "contract": 0,
+          "abi": 1,
+          "entry": "nope",
+          "gas": 100,
+          "args": [
+            1
+          ],
+          "error": "unknown_entrypoint"
+        },
+        {
+          "op": "execute",
+          "actor": "bob",
+          "contract": 0,
+          "abi": 1,
+          "entry": "add",
+          "gas": 0,
+          "args": [
+            1
+          ],
+          "error": "gas_limit"
+        }
+      ]
+    }
+  ]
+}

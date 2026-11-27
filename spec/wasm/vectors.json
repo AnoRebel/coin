@@ -1,0 +1,11 @@
+{
+  "module": "sum.wasm",
+  "export": "sum",
+  "fuel_limit": 10000000,
+  "cases": [
+    { "args": [0], "value": 0, "fuel_used": 6 },
+    { "args": [1], "value": 0, "fuel_used": 19 },
+    { "args": [10], "value": 45, "fuel_used": 136 },
+    { "args": [1000], "value": 499500, "fuel_used": 13006 }
+  ]
+}

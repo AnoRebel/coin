@@ -1,0 +1,50 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Documentation site
+apps/docs/node_modules/
+web/a11y/node_modules/
+apps/docs/.nuxt/
+apps/docs/.output/
+apps/docs/.data/
+
+# Build and runtime output
+bin/
+tmp/
+.arne-devnet/
+*.db
+coverage.out
+.pytest_cache/
+.ruff_cache/
+crypto/core/target/
+
+# Connector inbox drops
+deploy/connector/inbox/*
+!deploy/connector/inbox/.gitkeep
+
+# OpenTofu
+deploy/tofu/.terraform/
+*.tfstate
+*.tfstate.*
+
+# AI
+.claude/
+.opencode/
+.pi/
+
+# OS
+.DS_Store
+
+# Retired code kept locally; it has its own git remotes.
+legacy/
+
+# Local planning workspace; not part of the public repository.
+openspec/

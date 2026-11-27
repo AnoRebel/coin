@@ -1,0 +1,36 @@
+name: python
+
+on:
+  push:
+    branches: [python]
+  pull_request:
+    branches: [python]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+      - name: Build the crypto core
+        run: cargo build --release --manifest-path crypto/core/Cargo.toml
+      - run: uv sync --extra dev
+      - run: uv run ruff check python tests
+      - run: uv run pytest tests -q
+
+  # The branch is generated from main. Fail if it was edited by hand or
+  # names a source commit that is not on main.
+  generated:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: git fetch origin main:main
+      - run: git checkout --quiet main -- scripts/python_branch.py scripts/python-branch
+      - run: python3 -I scripts/python_branch.py check --branch HEAD --main main --allow-behind

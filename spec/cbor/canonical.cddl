@@ -1,0 +1,268 @@
+; Canonical CBOR schemas for AnoRebelNetwork wire and state maps.
+;
+; Encoding rules (RFC 8949 §4.2.1, deterministic):
+;   - shortest integer/length forms, definite lengths only
+;   - map keys sorted by encoded length, then bytewise
+;   - no floats, tags, indefinite lengths, or duplicate keys
+;   - text is UTF-8; bytes are bstr
+; Every top-level map is closed unless it has a trailing open payload map.
+; Integers are unsigned unless marked int. See README.md.
+
+arne-transaction = {
+  "v": 1,
+  "network": tstr,          ; arce:mainnet, arne:devnet, ...
+  "chain": tstr,            ; derived from network
+  "type": tstr,             ; transfer, batch, register_asset, ...
+  "signer": tstr,
+  "nonce": uint,
+  "created_at": uint,
+  "expires_at": uint,       ; 0 = no expiry
+  "fee_asset": tstr,
+  "max_fee": uint,
+  "priority_fee": uint,
+  "payload": { * tstr => any },
+  "signatures": [ + arne-signature ],
+}
+
+arne-signature = {
+  "suite": tstr,            ; ed25519-v1, hybrid-ed25519-mldsa65-v1, ...
+  "pubkey": bstr,
+  "sig": bstr,
+}
+
+arne-asset = {
+  "id": tstr,               ; namespace:reference, e.g. usd:mainnet
+  "class": tstr,            ; native, fiat, crypto, stablecoin, commodity,
+                            ; security, point, other
+  "symbol": tstr,
+  "name": tstr,
+  "decimals": uint,         ; 0..18
+  "policy": tstr,           ; capped, elastic, ...
+  "max_supply": uint,       ; 0 when uncapped
+  "issuer": tstr,           ; empty for native
+  "meta": { * tstr => tstr },
+  "registered": uint,       ; block time, 0 for genesis
+}
+
+arne-account = {
+  "address": tstr,
+  "exists": bool,
+  "nonce": uint,
+  "auth": tstr,             ; key or script identifier
+  "balances": { * tstr => uint },
+}
+
+arne-fee = {
+  "asset": tstr,
+  "max_fee": uint,
+  "priority_fee": uint,
+}
+
+arne-escrow = {
+  "id": tstr,
+  "payer": tstr,
+  "beneficiary": tstr,
+  "arbiter": tstr,          ; empty when there is no arbiter
+  "asset": tstr,
+  "amount": uint,
+  "timeout": uint,
+  "status": tstr,           ; open, released, refunded
+  "created_at": uint,
+}
+
+arne-allowance = {
+  "owner": tstr,
+  "spender": tstr,
+  "asset": tstr,
+  "amount": uint,           ; remaining allowance
+  "expires_at": uint,       ; 0 = no expiry
+}
+
+arne-proposal = {
+  "id": tstr,
+  "network": tstr,
+  "kind": tstr,             ; parameter, code_upgrade, treasury, ...
+  "proposer": tstr,
+  "nonce": uint,
+  "title": tstr,
+  "actions": [ * arne-action ],
+  "deposit": uint,
+  "status": tstr,
+  "created_at": uint,
+  "voting_start": uint,
+  "voting_end": uint,
+  "timelock_end": uint,
+  "activation_height": uint,
+  "total_power": uint,
+  "yes": uint,
+  "no": uint,
+  "abstain": uint,
+  "votes": { * tstr => arne-vote },
+  ? "attributed": { * tstr => tstr },
+  "refunded": bool,
+  ? "execution_error": tstr,
+}
+
+arne-action = {
+  "type": tstr,
+  ? "params": { * tstr => any },
+}
+
+arne-vote = {
+  "option": tstr,           ; yes, no, abstain
+  "weight": uint,
+  "at": uint,
+  ? "role": tstr,
+  ? "delegators": { * tstr => uint },
+}
+
+arne-message = {
+  ? "id": tstr,
+  "channel": tstr,
+  "sender": tstr,
+  "client_id": tstr,
+  ? "seq": uint,
+  ? "time": uint,
+  ? "kind": tstr,           ; text, payment, notice, file
+  ? "text": tstr,
+  ? "payment": tstr,
+  ? "notice": tstr,
+  ? "file": arne-file,
+  ? "system": bool,
+  ? "ciphertext": bstr,     ; at most 64 KiB; excludes plaintext fields
+}
+
+arne-file = {
+  "hash": tstr,             ; 64 lowercase hex
+  "pointer": tstr,
+  "size": uint,
+  "name": tstr,
+}
+
+; --- Shielded pool -------------------------------------------------------
+; Points are 48-byte compressed BLS12-381 G1; scalars are 32-byte big-endian.
+
+g1 = bstr .size 48
+scalar = bstr .size 32            ; v3 requires canonical (< group order)
+
+; Transaction payloads. "compliance" is required only when the network's
+; shielded policy names an attestation requirement.
+arne-shield-payload = {
+  "asset": tstr,
+  "amount": uint,                 ; public amount moved into the pool
+  "outputs": [ 1*8 arne-shielded-output ],
+  "net_r": scalar,
+  ? "compliance": [ * arne-attestation ],
+}
+
+arne-shielded-transfer-payload = {
+  "asset": tstr,
+  "inputs": [ 1*8 arne-shielded-input ],
+  "outputs": [ 1*8 arne-shielded-output ],
+  "net_r": scalar,
+  ? "compliance": [ * arne-attestation ],
+}
+
+arne-unshield-payload = {
+  "asset": tstr,
+  "amount": uint,                 ; public amount leaving the pool
+  "to": tstr,
+  "inputs": [ 1*8 arne-shielded-input ],
+  ? "outputs": [ 1*8 arne-shielded-output ],   ; change
+  "net_r": scalar,
+  ? "compliance": [ * arne-attestation ],
+}
+
+; Swaps a validator's consensus key. Both Ed25519 keys sign
+; cbor({domain: "arne-rotate-consensus-key-v1", chain, old, new}).
+arne-rotate-consensus-key-payload = {
+  "old": bstr .size 32,
+  "new": bstr .size 32,
+  "old_sig": bstr .size 64,
+  "new_sig": bstr .size 64,
+}
+
+arne-shielded-output = {
+  "cm": g1,                       ; note commitment
+  "cv": g1,                       ; value commitment
+  "owner": g1,                    ; recipient owner key
+  "d": scalar,                    ; rcm - r, binds cm to cv
+  "proof": bstr,                  ; arne-range-proof-v3 (or -v2), encoded
+  "enc": bstr,                    ; arne-note-envelope, encoded, <= 512 bytes
+}
+
+arne-shielded-input = {
+  "cm": g1,
+  "nf": g1,                       ; nullifier
+  "proof": bstr,                  ; arne-nullifier-proof, encoded
+}
+
+arne-attestation = {
+  "requirement": tstr,            ; attestation:<64 hex Ed25519 key>
+  "signature": bstr .size 64,
+}
+
+; Range proof, circuit 3: one Borromean ring signature over 64 two-member
+; rings that share the challenge e.
+arne-range-proof-v3 = {
+  "v": 3,
+  "bits": 64,
+  "cs": [ 64*64 g1 ],             ; bit commitments; they sum to cv
+  "e": scalar,
+  "s0": [ 64*64 scalar ],
+  "s1": [ 64*64 scalar ],
+}
+
+; Threshold proof (off-chain): the v3 ring construction over
+; sum(cv_i) -/+ bound*G under the arne-threshold-v1 domains, plus a Schnorr
+; signature by the notes' spend key. Both are bound to a statement over the
+; network, direction, bound, context, owner, and cvs.
+arne-threshold-proof-v1 = {
+  "v": 1,
+  "bits": 64,
+  "cs": [ 64*64 g1 ],
+  "e": scalar,
+  "s0": [ 64*64 scalar ],
+  "s1": [ 64*64 scalar ],
+  "owner_r": g1,
+  "owner_s": scalar,
+}
+
+; Range proof, circuit 2: per-bit OR proofs. Verify only; new proofs use v3.
+arne-range-proof-v2 = {
+  "v": 2,
+  "bits": 64,
+  "cs": [ 64*64 g1 ],
+  "e0": [ 64*64 bstr .size 32 ],
+  "e1": [ 64*64 bstr .size 32 ],
+  "s0": [ 64*64 bstr .size 32 ],
+  "s1": [ 64*64 bstr .size 32 ],
+}
+
+arne-nullifier-proof = {          ; Chaum-Pedersen DLEQ, circuit 2
+  "v": 2,
+  "e": scalar,
+  "s": scalar,
+}
+
+arne-note-envelope = {
+  "v": 2,
+  "note": bstr,                   ; sealed arne-note-plaintext
+  "audit": bstr,                  ; sealed { asset, amount }; empty without auditor
+}
+
+arne-note-plaintext = {
+  "asset": tstr,
+  "amount": uint,
+  "rcm": scalar,
+}
+
+; Stored at shielded/circuit/<version>. Added at genesis or by a suite_change
+; proposal with { "type": "install_shielded_circuit",
+;                 "params": { "version": uint } }.
+arne-circuit = {
+  "version": uint,
+  "digest": tstr,                 ; 64 hex, CircuitDigest(version)
+  "activated_at": int,            ; block height
+  "deprecated_at": int,           ; 0 while current
+}
