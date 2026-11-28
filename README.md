@@ -1,4 +1,5 @@
 # AnoRebelCoin (ARCE) / AnoRebelNetwork (ARNE)
+<!-- You read the source. ARCE: Ano Rebel Coin - Eve. ARNE: Ano Rebel Network - Eve. -->
 
 [![CI](https://github.com/AnoRebel/coin/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AnoRebel/coin/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/AnoRebel/coin?include_prereleases&sort=semver)](https://github.com/AnoRebel/coin/releases)
