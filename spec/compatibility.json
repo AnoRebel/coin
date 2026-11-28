@@ -9,7 +9,7 @@
       "rest_api": "v1",
       "grpc_api": "arne.v1",
       "interoperates_with": [],
-      "notes": "Tagged but never published: the release workflow failed before packaging, so only the Go module reached the proxy. Superseded by 0.1.1; use that. Pre-release consensus changes (fees on failed transactions, consensus key records at InitChain) kept protocol arne/1, so builds from before it do not share a network with it."
+      "notes": "Tagged but never published: the release workflow failed before packaging, so only the Go module reached the proxy. Superseded by 0.1.2. Pre-release consensus changes (fees on failed transactions, consensus key records at InitChain) kept protocol arne/1, so builds from before it do not share a network with it."
     },
     {
       "version": "0.1.1",
@@ -19,7 +19,17 @@
       "rest_api": "v1",
       "grpc_api": "arne.v1",
       "interoperates_with": [],
-      "notes": "First published release: binaries, Python wheels and sdist, Helm chart, container images. Same protocol identifiers as the unpublished 0.1.0 tag."
+      "notes": "Published binaries, container images, Helm chart and the Go module, but the macOS wheel build failed (BSD realpath) so no Python package reached PyPI. Superseded by 0.1.2."
+    },
+    {
+      "version": "0.1.2",
+      "protocol": "arne/1",
+      "tx_version": 1,
+      "schema_version": 2,
+      "rest_api": "v1",
+      "grpc_api": "arne.v1",
+      "interoperates_with": [],
+      "notes": "First release with Python packages on PyPI, including platform wheels that bundle the Rust crypto core. Same protocol identifiers as 0.1.0 and 0.1.1."
     }
   ]
 }
