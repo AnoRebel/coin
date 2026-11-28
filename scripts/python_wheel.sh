@@ -6,7 +6,8 @@
 # Docker) and are checked with auditwheel. macOS builds run natively for macOS
 # 11 or newer. Both start from the sdist, the same input a user would build.
 set -euo pipefail
-out=$(realpath -m "${1:?usage: python_wheel.sh OUT_DIR}")
+mkdir -p "${1:?usage: python_wheel.sh OUT_DIR}"
+out=$(cd "$1" && pwd)   # no realpath -m: BSD realpath on macOS lacks it
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

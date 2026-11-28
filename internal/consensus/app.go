@@ -58,7 +58,7 @@ func (a *App) Info(ctx context.Context, _ *abci.InfoRequest) (*abci.InfoResponse
 	span.SetAttributes(attribute.Int64("abci.height", int64(st.Height)))
 	return &abci.InfoResponse{
 		Data:             "arne/1",
-		Version:          "0.1.1",
+		Version:          "0.1.2",
 		AppVersion:       1,
 		LastBlockHeight:  int64(st.Height),
 		LastBlockAppHash: a.node.Root(),

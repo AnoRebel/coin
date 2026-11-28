@@ -56,29 +56,29 @@ enforced by `tests/`.
 
 ## Install
 
-The current release is **0.1.1**, a preview: everything below works on a
+The current release is **0.1.2**, a preview: everything below works on a
 devnet, and nothing is ready to hold real value
 ([launch checklist](docs/launch-checklist.md)).
 
 Go node and CLI (`arned`). Pick one:
 
 ```sh
-go install github.com/anorebel/coin/cmd/arned@v0.1.1           # needs Go 1.27+ and a C compiler
-docker pull ghcr.io/anorebel/coin:0.1.1                          # linux/amd64, linux/arm64
-# or download arne-v0.1.1-<os>-<arch>.tar.gz from the releases page
+go install github.com/anorebel/coin/cmd/arned@v0.1.2           # needs Go 1.27+ and a C compiler
+docker pull ghcr.io/anorebel/coin:0.1.2                          # linux/amd64, linux/arm64
+# or download arne-v0.1.2-<os>-<arch>.tar.gz from the releases page
 ```
 
 Python node and CLI (`arne`), Python 3.14+:
 
 ```sh
-uv tool install arne==0.1.1      # or: pipx install arne==0.1.1
-docker pull ghcr.io/anorebel/coin-python:0.1.1
+uv tool install arne==0.1.2      # or: pipx install arne==0.1.2
+docker pull ghcr.io/anorebel/coin-python:0.1.2
 ```
 
 Kubernetes:
 
 ```sh
-helm install arne oci://ghcr.io/anorebel/charts/arne --version 0.1.1
+helm install arne oci://ghcr.io/anorebel/charts/arne --version 0.1.2
 ```
 
 Binaries for Linux and macOS (amd64, arm64) and the Python wheels are on the
@@ -100,7 +100,7 @@ Start a single-node devnet with the Go node:
 
 ```sh
 arned devnet --ephemeral
-# or: docker run --rm -p 8080:8080 ghcr.io/anorebel/coin:0.1.1
+# or: docker run --rm -p 8080:8080 ghcr.io/anorebel/coin:0.1.2
 ```
 
 In another shell, make a wallet, fund it, and pay:
@@ -120,7 +120,7 @@ The Python node takes the same commands as `arne`, on the same port:
 arne devnet --ephemeral
 arne faucet --address arce-devnet1... --wait
 # in Docker its image listens on 8081:
-# docker run --rm -p 8081:8081 ghcr.io/anorebel/coin-python:0.1.1, then ARNE_API=http://127.0.0.1:8081
+# docker run --rm -p 8081:8081 ghcr.io/anorebel/coin-python:0.1.2, then ARNE_API=http://127.0.0.1:8081
 ```
 
 `devnet` produces blocks in-process. To run the same ledger under CometBFT

@@ -6,7 +6,7 @@ informational; these three identifiers decide whether components interoperate.
 
 | Component | Current |
 | --- | --- |
-| Release | `0.1.1` |
+| Release | `0.1.2` |
 | Protocol | `arne/1` |
 | Transaction envelope | `1` |
 | Storage schema | `2` |
@@ -23,11 +23,13 @@ networks are supported.
 <!-- matrix:begin -->
 | Release | Protocol | Transaction | Storage schema | REST | gRPC | Interoperates with |
 | --- | --- | --- | --- | --- | --- | --- |
+| `0.1.2` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.1.1` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.1.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 
-- **0.1.1**: First published release: binaries, Python wheels and sdist, Helm chart, container images. Same protocol identifiers as the unpublished 0.1.0 tag.
-- **0.1.0**: Tagged but never published: the release workflow failed before packaging, so only the Go module reached the proxy. Superseded by 0.1.1; use that. Pre-release consensus changes (fees on failed transactions, consensus key records at InitChain) kept protocol arne/1, so builds from before it do not share a network with it.
+- **0.1.2**: First release with Python packages on PyPI, including platform wheels that bundle the Rust crypto core. Same protocol identifiers as 0.1.0 and 0.1.1.
+- **0.1.1**: Published binaries, container images, Helm chart and the Go module, but the macOS wheel build failed (BSD realpath) so no Python package reached PyPI. Superseded by 0.1.2.
+- **0.1.0**: Tagged but never published: the release workflow failed before packaging, so only the Go module reached the proxy. Superseded by 0.1.2. Pre-release consensus changes (fees on failed transactions, consensus key records at InitChain) kept protocol arne/1, so builds from before it do not share a network with it.
 <!-- matrix:end -->
 
 To check the matrix against the binaries, add a release, or test a pair:

@@ -156,7 +156,7 @@ func (a *PythonApp) Info(context.Context, *abci.InfoRequest) (*abci.InfoResponse
 		return nil, fmt.Errorf("python abci: app hash: %w", err)
 	}
 	return &abci.InfoResponse{
-		Data: "arne/1", Version: "0.1.1", AppVersion: 1,
+		Data: "arne/1", Version: "0.1.2", AppVersion: 1,
 		LastBlockHeight: response.Height, LastBlockAppHash: hash,
 	}, nil
 }
