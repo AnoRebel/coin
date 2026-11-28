@@ -15,8 +15,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 module=github.com/bytecodealliance/wasmtime-go/v50
-src=$(go list -m -f '{{.Dir}}' "$module")
 version=$(go list -m -f '{{.Version}}' "$module")
+# go list reports no Dir until the module is downloaded, so download it and
+# take the path from there. Refuse anything that is not inside the module
+# cache: an empty path would make the copy below start at /.
+src=$(go mod download -json "$module@$version" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("Dir", ""))')
+modcache=$(go env GOMODCACHE)
+if [[ -z "$src" || "$src" != "$modcache"/* || ! -f "$src/ffi.go" ]]; then
+  echo "test_wasm_go.sh: could not locate $module@$version in $modcache (got '$src')" >&2
+  exit 1
+fi
 case "$(go env GOOS)/$(go env GOARCH)" in
 linux/amd64) dir=linux-x86_64 ;;
 linux/arm64) dir=linux-aarch64 ;;
@@ -28,7 +36,7 @@ esac
 
 copy=$PWD/.cache/wasmtime-go-$version
 if [[ ! -f "$copy/.stripped" ]]; then
-  rm -rf "$copy"
+  rm -rf -- "$copy"
   mkdir -p "$copy"
   cp -R "$src"/. "$copy"/
   chmod -R u+w "$copy"
