@@ -2,5 +2,5 @@ apiVersion: v2
 name: arne
 description: AnoRebelNetwork node and ISO 20022 settlement connector
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.1.1
+appVersion: "0.1.1"

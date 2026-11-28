@@ -1081,7 +1081,7 @@ def cmd_channel_group_open(args: argparse.Namespace) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="arne", description="AnoRebelNetwork node and client")
-    parser.add_argument("--version", action="version", version="arne 0.1.0")
+    parser.add_argument("--version", action="version", version=f"arne {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     serve = sub.add_parser("serve", help="run a node and API server")
