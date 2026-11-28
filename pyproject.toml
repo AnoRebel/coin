@@ -59,10 +59,10 @@ dev = [
     "grpcio-tools>=1.85.4",  # regenerates python/arne/v1 from spec/proto
     "pytest>=9.2.0",
     "ruff>=0.17.3",
-    "wasmtime>=50.0.1,<51",  # Go stays on 50: wasmtime-go 51 fails to link
+    "wasmtime>=50.0.1,<51",  # matches the Go binding, wasmtime-go/v50; move both together
 ]
 wasm = [
-    "wasmtime>=50.0.1,<51",  # Go stays on 50: wasmtime-go 51 fails to link
+    "wasmtime>=50.0.1,<51",  # matches the Go binding, wasmtime-go/v50; move both together
 ]
 
 [build-system]

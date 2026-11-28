@@ -60,6 +60,9 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
+      # The shielded pool, BLS, and ML-DSA tests load the Rust crypto core.
+      - name: Build the crypto core
+        run: cargo build --release --locked --manifest-path crypto/core/Cargo.toml
       - run: uv sync --extra dev
       - run: uv run ruff check python tests
       - run: uv run pytest tests -q

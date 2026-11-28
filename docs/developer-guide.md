@@ -3048,9 +3048,15 @@ The runtime is optional. The default build contains a stub that returns
 
 ```sh
 make test-wasm                    # Go with -tags wasmtime and the Python suite
-go test -tags wasmtime ./internal/wasm
+scripts/test_wasm_go.sh           # the Go half alone
 uv run pytest tests/test_wasm.py -q
 ```
+
+A plain `go test -tags wasmtime ./internal/wasm` fails on Go 1.27 with
+`disallowed LTO section ".llvmbc"`: the go command refuses cgo archives that
+carry LLVM bitcode, and wasmtime-go's prebuilt `libwasmtime.a` has it.
+`scripts/test_wasm_go.sh` tests against a copy of the module in `.cache/` with
+the bitcode sections removed by `objcopy`; the machine code is unchanged.
 
 Both implementations configure Wasmtime the same way: fuel metering on;
 parallel compilation, debug info, epoch interruption, threads, the component

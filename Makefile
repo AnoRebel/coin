@@ -69,7 +69,7 @@ test-key-rotation:
 
 # Deterministic wasm runtime and Go/Python fuel parity; CI runs this.
 test-wasm:
-	$(GO) test -tags wasmtime ./internal/wasm
+	./scripts/test_wasm_go.sh
 	$(UV) run pytest tests/test_wasm.py -q
 
 # Shared Rust core, C ABI, and the Go/Python bindings.
