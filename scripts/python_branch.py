@@ -200,7 +200,12 @@ def release_tag(args: argparse.Namespace) -> int:
             sys.exit(f"{name} exists and points at {existing[:12]}, not {target[:12]}")
         print(f"{name} already points at {target[:12]}")
         return 0
-    git("tag", "-a", name, target, "-m", f"Python node {args.tag}\n\n{TRAILER} {source}")
+    # An annotated tag needs a tagger identity, which CI runners do not have;
+    # take it from the source commit so the tag reads like the rest of the repo.
+    fmt = git("log", "-1", "--format=%cn%x00%ce", source).split("\0")
+    env = dict(os.environ, GIT_COMMITTER_NAME=fmt[0], GIT_COMMITTER_EMAIL=fmt[1])
+    git("tag", "-a", name, target, "-m", f"Python node {args.tag}\n\n{TRAILER} {source}",
+        env=env)
     print(f"{name} -> {target[:12]} (source {source[:12]})")
     return 0
 
