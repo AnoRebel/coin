@@ -174,14 +174,23 @@ def release_tag(args: argparse.Namespace) -> int:
     source = resolve(args.tag)
     if source is None:
         sys.exit(f"no tag {args.tag}")
+    # Sync adds no commit when a main commit leaves the branch unchanged (for
+    # example one that only touches Go code), so the branch commit for a
+    # release is the newest one generated from the release commit or one of
+    # its ancestors. The tree check below makes sure it is still current.
     target = None
     for commit in git("rev-list", f"refs/heads/{args.branch}").splitlines():
-        if source_of(commit) == source:
+        origin = source_of(commit)
+        if origin is None:
+            continue
+        if origin == source or subprocess.run(
+            ["git", "merge-base", "--is-ancestor", origin, source], check=False
+        ).returncode == 0:
             target = commit
             break
     if target is None:
-        sys.exit(f"{args.branch} has no commit generated from {args.tag} ({source[:12]}); "
-                 "release a commit that CI has synced")
+        sys.exit(f"{args.branch} has no commit generated from {args.tag} ({source[:12]}) "
+                 "or an earlier main commit; release a commit that CI has synced")
     if build_tree(source) != git("rev-parse", f"{target}^{{tree}}"):
         sys.exit(f"{args.branch} commit {target[:12]} differs from what {args.tag} generates")
     name = f"{args.branch}/{args.tag}"
