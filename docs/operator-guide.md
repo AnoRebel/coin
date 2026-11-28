@@ -1103,6 +1103,12 @@ deliveries.
    if a version disagrees, the matrix lacks the tag, a claimed pair fails, or
    the python branch never receives the commit.
 
+A release is built by the workflow file stored in the tag's commit, and a
+re-run uses that same commit, so a broken release cannot be repaired by
+re-running it. Fix the workflow on `main`, then release the next patch
+version. Do not move a tag that has been pushed: the Go module proxy keeps
+the version it first served, so the tag would no longer match the module.
+
 ### Signing: what holds a key
 
 No signing key is stored in the repository, in CI secrets, or on a build
@@ -1162,8 +1168,9 @@ work for any tag even without that step. Module versions are permanent too:
 once the proxy has served `v1.2.3`, moving the tag changes nothing for users;
 release `v1.2.4` instead, and `retract` the bad version in `go.mod`.
 
-GHCR packages start private: after the first release, set `coin`,
-`coin-python`, and `charts/arne` to public in the package settings.
+GHCR packages are public for this repository. A new organization may default
+them to private: after the first release, check `coin`, `coin-python`, and
+`charts/arne` in the package settings and set them to public if needed.
 
 ### What a release builds
 
