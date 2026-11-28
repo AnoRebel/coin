@@ -46,6 +46,7 @@ build() {
 	done
 	SOURCE_DATE_EPOCH=0 go run ./cmd/sbom -name "arne-$version" -out "$dir/sbom.spdx.json"
 	SOURCE_DATE_EPOCH=0 uv build --wheel --sdist --out-dir "$dir/python" >/dev/null
+	rm -f "$dir/python/.gitignore"   # uv drops a one-byte "*" there
 	(
 		cd "$dir"
 		sha256sum ./*.tar.gz ./python/* sbom.spdx.json >checksums.txt
