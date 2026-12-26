@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/anorebel/coin/internal/governance"
+	"github.com/anorebel/coin/internal/ledger"
 	"github.com/anorebel/coin/internal/node"
 	"github.com/anorebel/coin/internal/protocol"
 )
@@ -18,7 +19,11 @@ func governedNode(t *testing.T) (*node.Node, string) {
 	n, funder := newTestNode(t, 0)
 	now := uint64(time.Now().Unix())
 	submit := func(typ string, payload map[string]any) protocol.Tx {
-		info, _ := n.State().Account(funder.Address)
+		var info ledger.AccountInfo
+		_ = n.View(func(st *ledger.State) error {
+			info, _ = st.Account(funder.Address)
+			return nil
+		})
 		tx := protocol.Tx{
 			Version: protocol.CurrentTxVersion, Network: testNetwork, Chain: "arne-devnet-1",
 			Type: typ, Signer: funder.Address, Nonce: info.Nonce,

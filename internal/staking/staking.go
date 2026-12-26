@@ -14,6 +14,7 @@ import (
 	"sort"
 
 	"github.com/anorebel/coin/internal/crypto/bls"
+	"github.com/anorebel/coin/internal/safemath"
 )
 
 // Status is the validator lifecycle state.
@@ -310,7 +311,11 @@ func (s *State) AdvanceEpoch(at uint64) error {
 	s.Powers = map[string]uint64{}
 	limit := total
 	if s.Params.MaxPowerBps > 0 && s.Params.MaxPowerBps < 10_000 {
-		limit = total * uint64(s.Params.MaxPowerBps) / 10_000
+		var ok bool
+		limit, ok = safemath.MulDiv(total, uint64(s.Params.MaxPowerBps), 10_000)
+		if !ok {
+			return fmt.Errorf("%w: voting power cap overflow", ErrInvalid)
+		}
 	}
 	for _, address := range candidates {
 		power := s.Stake(address)
@@ -394,7 +399,10 @@ func (s *State) Penalize(validator string, bps uint32, at uint64) (Penalty, erro
 	}
 	out := Penalty{Delegators: map[string]uint64{}}
 	for delegator, amount := range s.Delegations[validator] {
-		cut := amount * uint64(bps) / 10_000
+		cut, ok := safemath.MulDiv(amount, uint64(bps), 10_000)
+		if !ok {
+			return Penalty{}, fmt.Errorf("%w: slash amount overflow", ErrInvalid)
+		}
 		s.Delegations[validator][delegator] = amount - cut
 		if delegator == validator {
 			v.SelfBond -= cut
@@ -407,7 +415,10 @@ func (s *State) Penalize(validator string, bps uint32, at uint64) (Penalty, erro
 		if u.Validator != validator {
 			continue
 		}
-		cut := u.Amount * uint64(bps) / 10_000
+		cut, ok := safemath.MulDiv(u.Amount, uint64(bps), 10_000)
+		if !ok {
+			return Penalty{}, fmt.Errorf("%w: slash amount overflow", ErrInvalid)
+		}
 		u.Amount -= cut
 		out.Delegators[u.Delegator] += cut
 		out.Total += cut

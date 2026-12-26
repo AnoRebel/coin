@@ -27,6 +27,7 @@ type credential struct {
 	Subject   string
 	Scopes    []string
 	Via       string
+	ID        string
 	MTLSAdmin bool
 }
 
@@ -79,7 +80,11 @@ func (a *authenticator) Authenticate(r *http.Request) (*credential, error) {
 	var cred *credential
 	if token != "" {
 		if scopes, ok := a.lookupKey(token); ok {
-			cred = &credential{Subject: "api-key:" + keyPrefix(token), Scopes: scopes, Via: "api-key"}
+			sum := sha256.Sum256([]byte(token))
+			cred = &credential{
+				Subject: "api-key:" + keyPrefix(token), Scopes: scopes, Via: "api-key",
+				ID: "api-key:" + hex.EncodeToString(sum[:]),
+			}
 		} else if a.oidc != nil {
 			jwt, err := a.oidc.Verify(token, time.Now())
 			if err != nil {
@@ -90,7 +95,10 @@ func (a *authenticator) Authenticate(r *http.Request) (*credential, error) {
 			// Workspace principals are keys with a role; the role check still
 			// happens in workspaceAction. They never carry the admin scope.
 			if actor, ok := a.workspace.Actor(token); ok {
-				cred = &credential{Subject: actor, Scopes: []string{"read", "write"}, Via: "workspace"}
+				cred = &credential{
+					Subject: actor, Scopes: []string{"read", "write"}, Via: "workspace",
+					ID: "workspace:" + actor,
+				}
 			}
 		}
 		if cred == nil && a.enabled() {
@@ -100,7 +108,8 @@ func (a *authenticator) Authenticate(r *http.Request) (*credential, error) {
 
 	if verifiedCertificate(r) {
 		if cred == nil {
-			cred = &credential{Subject: certificateSubject(r), Via: "mtls"}
+			subject := certificateSubject(r)
+			cred = &credential{Subject: subject, Via: "mtls", ID: "mtls:" + subject}
 		}
 		cred.MTLSAdmin = a.adminMTLS
 	}
@@ -159,8 +168,14 @@ func credentialFrom(c *echo.Context) *credential {
 // rateKey scopes a rate limit to the credential, so one client cannot spend
 // another client's budget from the same address.
 func rateKey(c *echo.Context) string {
-	if cred := credentialFrom(c); cred != nil && cred.Subject != "" {
-		return "credential:" + cred.Subject
+	if cred := credentialFrom(c); cred != nil {
+		id := cred.ID
+		if id == "" {
+			id = cred.Subject
+		}
+		if id != "" {
+			return "credential:" + id
+		}
 	}
 	return "ip:" + c.RealIP()
 }
@@ -294,7 +309,10 @@ func (o *OIDCConfig) Verify(token string, now time.Time) (*credential, error) {
 	if err != nil {
 		return nil, apiErr(http.StatusUnauthorized, "UNAUTHORIZED", "malformed token scopes")
 	}
-	return &credential{Subject: claims.Subject, Scopes: dedupe(append(scopes, extra...)), Via: "jwt"}, nil
+	return &credential{
+		Subject: claims.Subject, Scopes: dedupe(append(scopes, extra...)), Via: "jwt",
+		ID: "jwt:" + claims.Subject,
+	}, nil
 }
 
 func tokenAudience(raw json.RawMessage) ([]string, error) {

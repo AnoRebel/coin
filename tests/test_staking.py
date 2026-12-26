@@ -98,6 +98,22 @@ def test_unbonded_stake_is_released() -> None:
     assert staking.stake(state, "v1") == 0
 
 
+def test_penalize_large_stake() -> None:
+    state = staking.new("arce:devnet", staking.Params(1, 1, 0, 10, 20))
+    amount = 10**17
+    state.validators["v1"] = staking.Validator(
+        "v1", "", "", 0, amount, status=staking.ACTIVE
+    )
+    state.delegations["v1"] = {"v1": amount}
+    state.unbonding.append(staking.UnbondingEntry("v1", "d1", amount, 100))
+    penalty = staking.penalize(state, "v1", 5000, 10)
+    assert penalty.delegators["v1"] == 5 * 10**16
+    assert penalty.delegators["d1"] == 5 * 10**16
+    assert penalty.total == 10**17 == sum(penalty.delegators.values())
+    assert state.validators["v1"].self_bond == 5 * 10**16
+    assert state.unbonding[0].amount == 5 * 10**16
+
+
 def test_unknown_operation_rejected() -> None:
     params = staking.Params(500, 1000, 0, 10, 20)
     state = staking.new("arce:devnet", params)

@@ -177,6 +177,17 @@ func TestHaltOnConsensusInvariant(t *testing.T) {
 	}
 }
 
+func TestCommitBlockRefusesAfterHalt(t *testing.T) {
+	n, _, _ := testNode(t, storage.NewMemory())
+	if _, _, err := n.FinalizeTxs(nil, 5, 1_700_000_001, ""); err == nil {
+		t.Fatal("invalid height accepted")
+	}
+	err := n.CommitBlock()
+	if err == nil || !strings.Contains(err.Error(), "node is halted") {
+		t.Fatalf("commit after halt: %v", err)
+	}
+}
+
 func TestSubmitTxReportsRejectionReason(t *testing.T) {
 	n, _, _ := testNode(t, storage.NewMemory())
 	var reasons []string

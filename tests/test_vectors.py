@@ -127,6 +127,57 @@ def test_ledger_vectors() -> None:
             assert got.fee == want["fee"], (step["block"], want)
 
 
+def test_supply_vectors() -> None:
+    data = load("supply.json")
+    network = data["network"]
+    chain = data["chain"]
+    mnemonic = data["mnemonic"]
+
+    def genesis(raw: dict) -> ledger.Genesis:
+        return ledger.Genesis(
+            network=network,
+            chain=chain,
+            time=raw["time"],
+            params=ledger.Params(**raw["params"]),
+            assets=[_asset(a) for a in raw.get("assets") or []],
+            allocations=[ledger.Allocation(**a) for a in raw.get("allocations") or []],
+            pools=raw.get("pools") or {},
+        )
+
+    for case in data["genesis_cases"]:
+        if case["accept"]:
+            state = ledger.new_genesis(genesis(case["genesis"]))
+            assert state.root().hex() == case["state_root"], case["name"]
+        else:
+            with pytest.raises((ledger.InvariantError, types.ValidationError)) as caught:
+                ledger.new_genesis(genesis(case["genesis"]))
+            assert case["error_contains"] in str(caught.value), case["name"]
+
+    indices = {"alice": 0, "bob": 1, "carol": 2}
+    proposer = keys.keypair_from_mnemonic(mnemonic, "", 0, 0, 0, network)
+    for case in data["mint_cases"]:
+        state = ledger.new_genesis(genesis(case["genesis"]))
+        for block in case["blocks"]:
+            txs = []
+            for item in block["txs"]:
+                tx = types.Tx.from_cbor(cbor.decode_map(bytes.fromhex(item["cbor"])))
+                kp = keys.keypair_from_mnemonic(
+                    mnemonic, "", 0, 0, indices[item["signer"]], network
+                )
+                tx.signatures.clear()
+                tx.sign(kp)
+                txs.append(tx)
+            applied, receipts = ledger.apply_block(
+                state, txs, block["time"], block["block"], proposer.address
+            )
+            assert applied.state_root == block["state_root"], case["name"]
+            assert len(receipts) == len(block["receipts"])
+            for got, want in zip(receipts, block["receipts"], strict=True):
+                assert got.success == want["success"], (case["name"], want)
+                assert got.code == want.get("code", ""), (case["name"], want)
+                assert got.fee == want["fee"], (case["name"], want)
+
+
 def test_tx_vectors() -> None:
     data = load("tx.json")
     for case in data["valid"]:

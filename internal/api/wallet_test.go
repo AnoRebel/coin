@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anorebel/coin/internal/ledger"
 	"github.com/anorebel/coin/internal/node"
 	"github.com/anorebel/coin/internal/protocol"
 )
@@ -113,7 +114,11 @@ func TestStakingRead(t *testing.T) {
 func bondTx(t *testing.T, n *node.Node, kp *protocol.KeyPair, typ string, amount uint64) {
 	t.Helper()
 	now := uint64(time.Now().Unix())
-	info, _ := n.State().Account(kp.Address)
+	var info ledger.AccountInfo
+	_ = n.View(func(st *ledger.State) error {
+		info, _ = st.Account(kp.Address)
+		return nil
+	})
 	tx := protocol.Tx{
 		Version: protocol.CurrentTxVersion, Network: testNetwork, Chain: "arne-devnet-1",
 		Type: typ, Signer: kp.Address, Nonce: info.Nonce,

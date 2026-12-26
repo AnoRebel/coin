@@ -1,6 +1,6 @@
 [project]
 name = "arne"
-version = "0.1.2"
+version = "0.2.0"
 description = "AnoRebelNetwork (ARNE) reference Python full node"
 readme = "python/README.md"
 license = "Apache-2.0"

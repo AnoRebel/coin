@@ -113,6 +113,9 @@ the phrase out of process listings), so pass the same mnemonic on restart if the
 faucet must keep working. For every other network, place the
 network's `genesis.json` in `<home>/config/` before first start. Genesis
 `app_state` must be the canonical ledger genesis with a matching `chain` field.
+Genesis supply caps cover allocations and pools for every asset: `genesis review`
+fails when an asset exceeds its `max_supply` or a sum falls outside 0 to
+2^64−1. `max_supply` 0 means the asset is bounded only by 2^64−1.
 
 REST `/v1` still works as documented; transactions submitted there are forwarded
 to CometBFT via `broadcast_tx_sync`. `/v1/status` reports the ledger height and
@@ -332,7 +335,20 @@ Restore into a scratch directory to verify a backup, then delete the copy.
   lock.
 
 A node reopens at the last committed height. A corrupt record is a hard error;
-do not "fix" it by deleting a checksum. Restore from backup.
+do not "fix" it by deleting a checksum. On startup both nodes compare the
+loaded state height and root with the last stored block. A state-root mismatch,
+a missing last block, or a storage error during the check starts the node
+halted: `/v1/health` returns `503` with status `halted`, reads stay available,
+and transactions and block production are refused. A corrupt line in the Python
+`state.log` that stops replay below the last block halts the node the same way;
+a torn final append is ignored.
+
+Neither node creates genesis over an existing chain. If a stored block exists
+but no state above height 0 loads, startup fails with an error naming the last
+stored block and leaves the data directory unchanged. In both cases stop the
+node, do not delete data or checksums, restore from the last known good backup
+(see [Backup and restore](#backup-and-restore)), and report the block height and
+state root.
 
 ## Schema migrations
 
@@ -370,6 +386,11 @@ The Python node does the same on open and exposes `arne migrate --data-dir DIR
   file readable only by the node.
 - Scopes are `read`, `write`, and `admin`. Reads stay public; only wrapped
   operations check scopes. Use `admin` sparingly: it can produce blocks.
+- `/rpc` reads stay public, but `arne_sendRawTransaction` needs the `write`
+  scope and workspace `payment.write` with target `/rpc`; refusals return
+  JSON-RPC `-32001` with the REST code in `data` and submit nothing. In a batch,
+  authorization is decided per call and each submission after the first spends
+  an extra rate-limit token.
 - Startup validation rejects insecure settings instead of serving them:
   wildcard or path-bearing CORS origins, plaintext HTTP origins other than
   loopback, API keys or workspace principals shorter than 8 bytes or matching
@@ -386,7 +407,10 @@ The Python node does the same on open and exposes `arne migrate --data-dir DIR
 - Reads are open by design. Plaintext memos are public; opt-in sealed memos hide
   text only, not sender, recipient, amount, or time.
 - The faucet exists only on devnet and is disabled by `Devnet: false`.
-- Request bodies are capped at 2 MiB; keep proxy limits aligned.
+- Request bodies stop being read past 2 MiB with `413 BODY_TOO_LARGE`,
+  including chunked bodies and declared lengths over the cap. Keyed writes
+  check the rate limit and credential before reading the body or reserving the
+  key. Keep proxy limits aligned.
 - Every response carries a Content-Security-Policy with a fresh nonce per
   request: the pages may run their own inline module and load only same-origin
   CSS and JavaScript, and cannot be framed or submit a form elsewhere. There is
@@ -441,8 +465,13 @@ curl -X POST -H "Authorization: Bearer key-alice" \
 - Grants are local to this node, not on-chain. Multi-node deployments need the
   same file (or a later on-chain grant feature) on each API node.
 
-Example proxy contract: forward `Authorization`, set `X-Forwarded-For` only from
-trusted proxies, and do not cache `/v1/events`.
+Example proxy contract: forward `Authorization` and do not cache `/v1/events`.
+The node does not read `X-Forwarded-For` for rate limiting, so anonymous callers
+behind one proxy share a bucket; enforce per-client limits there if needed.
+
+Idempotency scopes use the full credential identity, not the short display
+prefix. Finish keyed retries before upgrading a node so a retry that straddles
+the upgrade does not run twice.
 
 Transaction-submit and membership-write idempotency retains up to 10,000
 entries for 24 hours. By default the cache lives in API-process memory: a

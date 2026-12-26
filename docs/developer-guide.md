@@ -2959,9 +2959,16 @@ credential, err := manager.Authorize(credentialID, scope, assertion, now)
   authenticator does not support one); a bad signature is `signature`.
 - The counter advances only after a successful verification, so a failed
   assertion cannot lock out later attempts.
+- A successful assertion is single-use: the credential ID and challenge are
+  remembered until the scope expires, and any repeat is `replay` even when the
+  authenticator reports counter 0. A rejected assertion consumes nothing, and
+  expired records are dropped on the next authorization. Re-enrolling a revoked
+  credential does not reopen a used challenge. The record is in memory and per
+  process: an embedder that restarts or runs several verifiers must keep scopes
+  short or issue nonces from shared storage and check them there.
 - `spec/vectors/passkey.json` holds the challenge derivations, credential and
-  scope rejections, and signed Ed25519 and ES256 assertions used by both
-  implementations.
+  scope rejections, signed Ed25519 and ES256 assertions, and replay sequences
+  used by both implementations.
 
 `shortcut:` the package verifies assertions only. It does not parse attestation
 objects or COSE keys, and it does not generate WebAuthn options; the wallet

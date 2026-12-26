@@ -44,7 +44,7 @@ import (
 
 // version and commit are set at build time for release artifacts.
 var (
-	version = "0.1.2"
+	version = "0.2.0"
 	commit  = "unknown"
 )
 

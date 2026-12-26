@@ -3,6 +3,7 @@ package tests
 import (
 	"bufio"
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"testing"
 
 	"github.com/anorebel/coin/internal/governance"
+	"github.com/anorebel/coin/internal/ledger"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 // governanceRecord is one governance corpus case. The operation list drives the
@@ -78,6 +81,151 @@ func TestDifferentialGovernanceParity(t *testing.T) {
 		if !reflect.DeepEqual(got[i], expected[i]) {
 			t.Fatalf("governance case %d diverged\ngo: %+v\npy: %+v", i, expected[i], got[i])
 		}
+	}
+}
+
+// TestDifferentialGovernanceTally bonds real stake with transactions and
+// tallies a two-percent-holder proposal and a full-turnout proposal in both
+// nodes.
+func TestDifferentialGovernanceTally(t *testing.T) {
+	if _, err := exec.LookPath("uv"); err != nil {
+		t.Skip("uv is required for the differential check")
+	}
+	const network = "arne:devnet"
+	const now, height = uint64(1_700_000_100), uint64(1)
+	holder, _, err := protocol.NewKeyPair(network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whale, _, err := protocol.NewKeyPair(network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chain, err := protocol.ChainID(network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	native := protocol.NativeAsset(network)
+	params := governance.DefaultParams()
+	params.DepositPeriod = 0
+	params.VotingPeriod = 10
+	params.Timelock = 5
+	params.QuorumBps = 2000
+	params.ThresholdBps = 5001
+	params.ConstitutionalTimelock = 50
+	params.MaxVoterBps = 0
+	params.MaxActions = 4
+	params.MinDeposit = 100_000_000
+	genesis := ledger.Genesis{
+		Network: network, Chain: chain, Time: 1_700_000_000,
+		Params: ledger.DefaultParams(), Governance: &params,
+		Allocations: []ledger.Allocation{
+			{Address: holder.Address, Asset: native, Amount: 1_000_000_000_000_000 + 1_000_000_000},
+			{Address: whale.Address, Asset: native, Amount: 49_000_000_000_000_000 + 1_000_000_000},
+		},
+	}
+	state, err := ledger.NewGenesis(genesis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Total bonded power is 5e16: holder 1e15 (2%), whale 4.9e16.
+	bondHolder := uint64(1_000_000_000_000_000)
+	bondWhale := uint64(49_000_000_000_000_000)
+	nonces := map[string]uint64{}
+	next := func(kp *protocol.KeyPair, typ string, payload map[string]any) protocol.Tx {
+		tx := protocol.Tx{
+			Version: protocol.CurrentTxVersion, Network: network, Chain: chain,
+			Type: typ, Signer: kp.Address, Nonce: nonces[kp.Address],
+			CreatedAt: 1_700_000_000, ExpiresAt: 1_700_003_600,
+			FeeAsset: native, MaxFee: 10_000, Payload: payload,
+		}
+		if err := tx.Sign(kp); err != nil {
+			t.Fatal(err)
+		}
+		nonces[kp.Address]++
+		return tx
+	}
+	actions := []any{map[string]any{
+		"type":   "set_parameter",
+		"params": map[string]any{"name": "base_fee", "value": uint64(2000)},
+	}}
+	submit := func() (protocol.Tx, string) {
+		tx := next(holder, protocol.TxSubmitProposal, map[string]any{
+			"kind": "parameter", "title": "differential tally",
+			"deposit": uint64(100_000_000), "activation_height": uint64(10),
+			"actions": actions,
+		})
+		return tx, governance.ProposalID(network, holder.Address, tx.Nonce)
+	}
+	bondHolderTx := next(holder, protocol.TxBond, map[string]any{"amount": bondHolder})
+	bondWhaleTx := next(whale, protocol.TxBond, map[string]any{"amount": bondWhale})
+	smallSubmit, smallID := submit()
+	fullSubmit, fullID := submit()
+	smallVote := next(holder, protocol.TxVoteProposal, map[string]any{"id": smallID, "option": "yes"})
+	fullVoteHolder := next(holder, protocol.TxVoteProposal, map[string]any{"id": fullID, "option": "yes"})
+	fullVoteWhale := next(whale, protocol.TxVoteProposal, map[string]any{"id": fullID, "option": "yes"})
+	txs := []protocol.Tx{
+		bondHolderTx, bondWhaleTx, smallSubmit, fullSubmit,
+		smallVote, fullVoteHolder, fullVoteWhale,
+	}
+	snapshot := map[string]string{}
+	for key, value := range state.Snapshot() {
+		snapshot[key] = hex.EncodeToString(value)
+	}
+	var encoded, roots []string
+	var receipts []stateReceipt
+	for _, tx := range txs {
+		raw, err := protocol.Encode(tx.ToCBOR())
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded = append(encoded, hex.EncodeToString(raw))
+		r := state.ApplyTx(tx, now, height)
+		if !r.Success {
+			t.Fatalf("tx %s failed: %s %s", tx.Type, r.Code, r.Error)
+		}
+		root := state.Root()
+		roots = append(roots, hex.EncodeToString(root[:]))
+		receipts = append(receipts, stateReceipt{Success: r.Success, Code: string(r.Code), Fee: r.Fee})
+	}
+	advanceAt := now + params.VotingPeriod
+	if err := state.AdvanceGovernance(advanceAt); err != nil {
+		t.Fatal(err)
+	}
+	root := state.Root()
+	roots = append(roots, hex.EncodeToString(root[:]))
+	gov, err := state.Governance()
+	if err != nil {
+		t.Fatal(err)
+	}
+	statuses := map[string]string{}
+	for id, proposal := range gov.Proposals {
+		statuses[id] = string(proposal.Status)
+	}
+	if statuses[smallID] != string(governance.Rejected) || statuses[fullID] != string(governance.Passed) {
+		t.Fatalf("statuses = %v", statuses)
+	}
+	record := differentialRecord{
+		Kind: "state", Network: network, Chain: chain,
+		Snapshot: snapshot, Txs: encoded, Advances: []uint64{advanceAt},
+		Now: now, Height: height,
+	}
+	got := runStateDiff(t, record)
+	if len(got.Roots) != len(roots) || len(got.Receipts) != len(receipts) {
+		t.Fatalf("python returned %d roots and %d receipts, want %d and %d", len(got.Roots), len(got.Receipts), len(roots), len(receipts))
+	}
+	for i := range roots {
+		if got.Roots[i] != roots[i] {
+			t.Fatalf("root %d diverged\ngo: %s\npy: %s", i, roots[i], got.Roots[i])
+		}
+	}
+	for i := range receipts {
+		if got.Receipts[i] != receipts[i] {
+			t.Fatalf("receipt %d diverged\ngo: %+v\npy: %+v", i, receipts[i], got.Receipts[i])
+		}
+	}
+	if !reflect.DeepEqual(got.ProposalStatus, statuses) {
+		t.Fatalf("proposal statuses diverged\ngo: %v\npy: %v", statuses, got.ProposalStatus)
 	}
 }
 

@@ -3,6 +3,8 @@ package staking
 import (
 	"fmt"
 	"sort"
+
+	"github.com/anorebel/coin/internal/safemath"
 )
 
 // DelegatorReward is one delegator's share of an epoch budget.
@@ -44,7 +46,10 @@ func (s *State) DistributeRewards(budget uint64, treasuryBps uint32) (RewardDist
 	if treasuryBps > 10_000 {
 		return RewardDistribution{}, fmt.Errorf("%w: treasury_bps above 10000", ErrInvalid)
 	}
-	treasury := budget * uint64(treasuryBps) / 10_000
+	treasury, ok := safemath.MulDiv(budget, uint64(treasuryBps), 10_000)
+	if !ok {
+		return RewardDistribution{}, fmt.Errorf("%w: treasury share overflow", ErrInvalid)
+	}
 	remaining := budget - treasury
 
 	addresses := make([]string, 0, len(s.Validators))
@@ -72,8 +77,14 @@ func (s *State) DistributeRewards(budget uint64, treasuryBps uint32) (RewardDist
 	for _, address := range addresses {
 		v := s.Validators[address]
 		stake := s.Stake(address)
-		gross := remaining * stake / weight
-		commission := gross * uint64(v.CommissionBps) / 10_000
+		gross, ok := safemath.MulDiv(remaining, stake, weight)
+		if !ok {
+			return RewardDistribution{}, fmt.Errorf("%w: reward share overflow", ErrInvalid)
+		}
+		commission, ok := safemath.MulDiv(gross, uint64(v.CommissionBps), 10_000)
+		if !ok {
+			return RewardDistribution{}, fmt.Errorf("%w: commission overflow", ErrInvalid)
+		}
 		pool := gross - commission
 		delegators := make([]string, 0, len(s.Delegations[address]))
 		for delegator := range s.Delegations[address] {
@@ -87,7 +98,10 @@ func (s *State) DistributeRewards(budget uint64, treasuryBps uint32) (RewardDist
 		var paid uint64
 		for i, delegator := range delegators {
 			amount := s.Delegations[address][delegator]
-			share := pool * amount / stake
+			share, ok := safemath.MulDiv(pool, amount, stake)
+			if !ok {
+				return RewardDistribution{}, fmt.Errorf("%w: delegator share overflow", ErrInvalid)
+			}
 			if i == len(delegators)-1 {
 				share = pool - paid
 			}

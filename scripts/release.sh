@@ -28,6 +28,12 @@ check_version "Chart.yaml version" "$(sed -n 's/^version: //p' deploy/helm/arne/
 check_version "Chart.yaml appVersion" "$(sed -n 's/^appVersion: "\(.*\)"$/\1/p' deploy/helm/arne/Chart.yaml)"
 check_version "values.yaml image.tag" "$(sed -n 's/^  tag: "\(.*\)"$/\1/p' deploy/helm/arne/values.yaml | head -n1)"
 check_version "docs/compatibility.md release" "$(sed -n 's/^| Release | `\(.*\)` |$/\1/p' docs/compatibility.md)"
+check_version "crypto/core/Cargo.toml version" "$(sed -n 's/^version = "\(.*\)"$/\1/p' crypto/core/Cargo.toml | head -n1)"
+check_version "crypto/core/Cargo.lock arne-crypto version" "$(sed -n '/^name = "arne-crypto"$/{n;s/^version = "\(.*\)"$/\1/p;}' crypto/core/Cargo.lock)"
+check_version "README.md current release" "$(sed -n 's/^The current release is \*\*\(.*\)\*\*, .*$/\1/p' README.md | head -n1)"
+check_version "internal/consensus/app.go ABCI version" "$(sed -n 's/^[[:space:]]*Version:[[:space:]]*"\(.*\)",$/\1/p' internal/consensus/app.go | head -n1)"
+check_version "internal/consensus/pythonapp.go bridge version" "$(sed -n 's/^[[:space:]]*Data: "arne\/1", Version: "\(.*\)", AppVersion: 1,$/\1/p' internal/consensus/pythonapp.go | head -n1)"
+check_version "python/arne/__init__.py __version__" "$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' python/arne/__init__.py | head -n1)"
 
 build() {
 	local dir="$1"

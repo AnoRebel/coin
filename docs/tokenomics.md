@@ -26,6 +26,13 @@ change and then a new genesis; ordinary governance cannot raise it. That rule
 is implemented as the `supply_cap` invariant and applied when a proposal is
 submitted.
 
+Genesis caps cover allocations and pools for every asset, native or registered.
+Building genesis fails when an asset's allocations plus pools exceed its
+`max_supply`, or when any amount or sum falls outside 0 to 2^64−1. An asset with
+`max_supply` 0 is bounded only by 2^64−1. Minting checks the same bounds: a mint
+fails with `SUPPLY_LIMIT` when supply is already above the cap or amount would
+pass it, and an uncapped asset cannot be minted past 2^64−1.
+
 Devnet genesis (for reference only, not a mainnet allocation):
 
 | Account | ARCE |

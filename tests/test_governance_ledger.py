@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
+from arne import cbor, ledger, types
 from arne import governance as gov
-from arne import ledger, types
 from arne.keys import keypair_from_mnemonic
 
 NETWORK = "arne:devnet"
@@ -166,6 +166,79 @@ def test_treasury_spend_and_failure_rollback() -> None:
     assert f.state.pool_balance(ledger.POOL_TREASURY, NATIVE) > 400_000_000
     assert f.state.governance().proposals[pid].status == gov.FAILED
     f.state.check_all()
+
+
+def test_treasury_budget_overflow_uses_exact_sum() -> None:
+    f = Fixture()
+    f.state._set(ledger.K_GOV_BUDGET % ("grants", NATIVE), ledger._encode_uint(2**64 - 1))
+    entry = cbor.encode({
+        "v": 1, "proposal": "p", "asset": NATIVE, "to": f.bob.address,
+        "amount": 2**64 - 1, "category": "grants", "activation_height": 1,
+    })
+    f.state._set("gov/treasury/overflow", entry)
+    action = gov.Action(type="treasury_spend", params={
+        "asset": NATIVE, "to": f.bob.address, "amount": 1, "category": "grants",
+    })
+    proposal = gov.Proposal(
+        kind=gov.TREASURY, proposer=f.alice.address, nonce=1,
+        actions=[], deposit=0, activation_height=1,
+    )
+    with pytest.raises(ledger.LedgerError) as exc:
+        f.state._action_treasury_spend(action, proposal)
+    assert exc.value.code == ledger.LIMIT_EXCEEDED
+    assert "would spend 18446744073709551616 of 18446744073709551615" in str(exc.value)
+    assert f.state.balance(f.bob.address, NATIVE) == 100_000_000
+
+
+def test_governance_action_errors_match_go() -> None:
+    f = Fixture()
+    cases = [
+        ("unknown parameter", gov.PARAMETER,
+         {"type": "set_parameter", "params": {"name": "nope", "value": 1}},
+         "INVALID_PAYLOAD: unknown parameter nope"),
+        ("missing parameter name", gov.PARAMETER,
+         {"type": "set_parameter", "params": {"value": 1}},
+         "INVALID_PAYLOAD: name must be text"),
+        ("wrong parameter name", gov.PARAMETER,
+         {"type": "set_parameter", "params": {"name": 1, "value": 1}},
+         "INVALID_PAYLOAD: name must be text"),
+        ("missing asset", gov.TREASURY,
+         {"type": "set_treasury_budget", "params": {"category": "grants", "limit": 1}},
+         "INVALID_PAYLOAD: asset must be text"),
+        ("wrong asset", gov.TREASURY,
+         {"type": "set_treasury_budget", "params": {"category": "grants", "asset": 1, "limit": 1}},
+         "INVALID_PAYLOAD: asset must be text"),
+        ("missing amount", gov.TREASURY,
+         {"type": "treasury_spend", "params": {
+             "asset": NATIVE, "to": f.bob.address, "category": "grants"}},
+         "INVALID_PAYLOAD: amount must be unsigned"),
+        ("unknown asset", gov.TREASURY,
+         {"type": "treasury_spend", "params": {
+             "asset": "nope", "to": f.bob.address, "amount": 1, "category": "grants"}},
+         "UNKNOWN_ASSET: asset nope"),
+        ("bad to address", gov.TREASURY,
+         {"type": "treasury_spend", "params": {
+             "asset": NATIVE, "to": "bad", "amount": 1, "category": "grants"}},
+         "INVALID_PAYLOAD: to must be a valid address"),
+        ("min fee above base fee", gov.PARAMETER,
+         {"type": "set_parameter", "params": {"name": "min_fee", "value": 2000}},
+         "INVALID_PAYLOAD: min_fee above base_fee"),
+        ("max memo int overflow", gov.PARAMETER,
+         {"type": "set_parameter", "params": {"name": "max_memo_bytes", "value": 1 << 63}},
+         "INVALID_PAYLOAD: max_memo_bytes above max_int"),
+        ("invalid policy document", gov.COMPLIANCE_POLICY,
+         {"type": "set_shielded_policy", "params": {"policy": "{"}},
+         "INVALID_PAYLOAD: invalid policy document"),
+    ]
+    for name, kind, action, want in cases:
+        proposal = gov.Proposal(
+            kind=kind, proposer=f.alice.address, nonce=1,
+            actions=[gov.Action(type=action["type"], params=action["params"])],
+            deposit=0, activation_height=1,
+        )
+        with pytest.raises(ledger.LedgerError) as exc:
+            f.state._governance_registry().apply(proposal)
+        assert str(exc.value) == want, (name, str(exc.value))
 
 
 def test_unknown_parameter_fails(f: Fixture) -> None:

@@ -1,5 +1,7 @@
 package governance
 
+import "github.com/anorebel/coin/internal/safemath"
+
 // SuperMajorityBps is the voting-power share that must run the approved
 // artifact before a consensus upgrade activates. 6667 basis points is strictly
 // more than two thirds.
@@ -22,7 +24,11 @@ func (a Adoption) RunningBps() uint64 {
 	if total == 0 {
 		return 0
 	}
-	return running * 10_000 / total
+	bps, ok := safemath.MulDiv(running, 10_000, total)
+	if !ok {
+		panic("governance: adoption bound broken")
+	}
+	return bps
 }
 
 func (a Adoption) power() (running, total uint64) {
@@ -37,7 +43,7 @@ func (a Adoption) power() (running, total uint64) {
 
 func (a Adoption) supermajority(thresholdBps uint64) bool {
 	running, total := a.power()
-	return total > 0 && running*10_000 >= total*thresholdBps
+	return total > 0 && safemath.CmpMul(running, 10_000, total, thresholdBps) >= 0
 }
 
 // Activation is the outcome of one activation-height check.

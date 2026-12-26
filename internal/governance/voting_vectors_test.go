@@ -14,12 +14,14 @@ type votingVectors struct {
 }
 
 type votingCase struct {
-	Name        string       `json:"name"`
-	MaxVoterBps uint32       `json:"max_voter_bps"`
-	Consortium  bool         `json:"consortium"`
-	TotalPower  uint64       `json:"total_power"`
-	Steps       []votingStep `json:"steps"`
-	Expect      votingExpect `json:"expect"`
+	Name        string                     `json:"name"`
+	Kind        Kind                       `json:"kind"`
+	Params      map[string]json.RawMessage `json:"params"`
+	MaxVoterBps uint32                     `json:"max_voter_bps"`
+	Consortium  bool                       `json:"consortium"`
+	TotalPower  uint64                     `json:"total_power"`
+	Steps       []votingStep               `json:"steps"`
+	Expect      votingExpect               `json:"expect"`
 }
 
 type votingStep struct {
@@ -44,6 +46,38 @@ type votingExpect struct {
 	Abstain uint64 `json:"abstain"`
 }
 
+func TestVotingPowerTotalPanicsOnOverflow(t *testing.T) {
+	v := NewVotingPower()
+	if err := v.SetRole("a", "x", ^uint64(0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.SetRole("b", "y", 1); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected overflow panic")
+		}
+	}()
+	_ = v.Total()
+}
+
+func TestVotingPowerStakeTotalPanicsOnOverflow(t *testing.T) {
+	v := NewVotingPower()
+	if err := v.SetStake("a", ^uint64(0)); err != nil {
+		t.Fatal(err)
+	}
+	if err := v.SetStake("b", 1); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected overflow panic")
+		}
+	}()
+	_ = v.Total()
+}
+
 func TestSharedVotingVectors(t *testing.T) {
 	raw, err := os.ReadFile("../../spec/vectors/governance-voting.json")
 	if err != nil {
@@ -55,6 +89,31 @@ func TestSharedVotingVectors(t *testing.T) {
 	}
 	for _, test := range file.Cases {
 		t.Run(test.Name, func(t *testing.T) {
+			params := file.Params
+			if len(test.Params) > 0 {
+				base, err := json.Marshal(params)
+				if err != nil {
+					t.Fatal(err)
+				}
+				merged := map[string]json.RawMessage{}
+				if err := json.Unmarshal(base, &merged); err != nil {
+					t.Fatal(err)
+				}
+				for key, value := range test.Params {
+					merged[key] = value
+				}
+				buf, err := json.Marshal(merged)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := json.Unmarshal(buf, &params); err != nil {
+					t.Fatal(err)
+				}
+			}
+			kind := test.Kind
+			if kind == "" {
+				kind = Parameter
+			}
 			power := NewVotingPower()
 			power.MaxVoterBps = test.MaxVoterBps
 			power.Consortium = test.Consortium
@@ -88,12 +147,12 @@ func TestSharedVotingVectors(t *testing.T) {
 					}
 				case "vote":
 					if state == nil {
-						state, err = New(file.Network, file.Params)
+						state, err = New(file.Network, params)
 						if err != nil {
 							t.Fatal(err)
 						}
 						proposal := Proposal{
-							Kind: Parameter, Proposer: "arce-devnet1proposer", Nonce: 1,
+							Kind: kind, Proposer: "arce-devnet1proposer", Nonce: 1,
 							Actions:          []Action{{Type: "set_parameter", Params: map[string]any{"name": "x", "value": 1}}},
 							Deposit:          100,
 							ActivationHeight: 500,

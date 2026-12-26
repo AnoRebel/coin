@@ -28,6 +28,7 @@ configured:
 | Operation | Scope |
 | --- | --- |
 | `POST /v1/transactions` | `write` |
+| `POST /rpc` (`arne_sendRawTransaction`) | `write`; workspace `payment.write` with target `/rpc` |
 | `POST /v1/faucet` | `write` |
 | `POST /v1/blocks/produce` | `admin` |
 | `/v1/workspace*` | workspace principal key |
@@ -49,14 +50,19 @@ Credentials are checked in this order:
 
 A missing or invalid credential is `401 UNAUTHORIZED`; a valid credential
 without the required scope is `403 FORBIDDEN`. When no credential is configured
-the API is open, which is the devnet default. A bearer token for a workspace
-principal authenticates as that member with `read` and `write` but never
-`admin`.
+the API is open, which is the devnet default, except that admin routes outside
+devnet return `401 AUTH_REQUIRED`. A bearer token for a workspace principal
+authenticates as that member with `read` and `write` but never `admin`.
 
-`--rate-limit` applies per credential (its scope is the token subject) and falls
-back to the client IP for anonymous requests. Exceeding it returns
-`429 RATE_LIMITED`. Behind a proxy, bind the API to localhost or set the proxy to
-overwrite `X-Forwarded-For`; the node trusts it for rate-limit keys.
+`--rate-limit` applies per full credential identity (kind plus the full SHA-256
+digest for an API key) and falls back to the connection address for anonymous
+requests. Exceeding it returns `429 RATE_LIMITED`. The node uses the connection
+address and does not read `X-Forwarded-For`, so anonymous callers behind a
+proxy share one budget; enforce per-client limits at the proxy or bind the API
+to localhost. The Python node limits by client address only. Each limiter keeps
+at most 65,536 entries, drops entries once they have been idle long enough to
+refill completely, and when full drops the least recently used entry. A caller
+at the cap gets a fresh burst rather than being refused.
 
 ## REST `/v1`
 
@@ -841,14 +847,26 @@ return `204`. Params is always an object.
 | `arne_getBalance` | `{address, asset}` | base units |
 | `arne_getAccount` | `{address}` | `{address, nonce, balances, exists}` |
 | `arne_listAssets` | — | asset ID array |
-| `arne_sendRawTransaction` | `{tx}` base64 or hex | transaction hash |
+| `arne_sendRawTransaction` | `{tx}` base64 or hex | transaction hash (requires `write` and workspace `payment.write`) |
 | `arne_getTransactionReceipt` | `{hash}` | receipt |
 | `arne_getProof` | `{key}` | proof |
 
+Read methods stay public when API keys or a workspace are configured. Each
+`arne_sendRawTransaction` call applies the same checks as
+`POST /v1/transactions`: `write` scope when credentials are configured, and
+workspace `payment.write` with target `/rpc` when a workspace is configured.
+Authorization is decided per call in a batch, so reads beside a refused write
+still succeed. A refused call does not submit and returns error `-32001` with
+`data` set to the REST error code (`UNAUTHORIZED`, `FORBIDDEN`, or
+`RATE_LIMITED`); HTTP status stays 200 (204 for a notification). Accepted
+workspace submissions are audited like REST. Each submission after the first in
+a batch spends one additional rate-limit token.
+
 RPC error codes: `-32700` parse, `-32600` invalid request, `-32601` method not
 found, `-32602` invalid params, `-32000` ledger rejection (with `data` = ledger
-code), `-32004` block/transaction not found, `-32005` block pruned (message
-includes the oldest available height), `-32603` internal.
+code), `-32001` refused submission (with `data` = REST code: `UNAUTHORIZED`,
+`FORBIDDEN`, or `RATE_LIMITED`), `-32004` block/transaction not found, `-32005`
+block pruned (message includes the oldest available height), `-32603` internal.
 
 ## gRPC
 

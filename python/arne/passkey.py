@@ -2,7 +2,10 @@
 
 Mirrors internal/passkey. A relying party chooses a scope (a session, or a
 specific transaction payload), the challenge is derived from that scope, and
-authorization recomputes it. An assertion cannot be replayed for a different
+authorization recomputes it. A successful assertion authorizes once: the
+credential and challenge are remembered until the scope expires and a repeat
+reports code ``replay``; that record is in memory and per process. An assertion
+cannot be replayed for a different
 scope, origin, relying party, or after expiry. Only the enrolled credential
 public key is used; the root account key never reaches the authenticator.
 
@@ -191,6 +194,7 @@ class Manager:
 
     def __init__(self) -> None:
         self._credentials: dict[str, Credential] = {}
+        self._used: dict[tuple[str, str], int] = {}
         self._lock = threading.Lock()
 
     def enroll(self, credential: Credential) -> None:
@@ -215,6 +219,9 @@ class Manager:
     ) -> Credential:
         scope.validate()
         with self._lock:
+            for key, expires in list(self._used.items()):
+                if now >= expires:
+                    del self._used[key]
             credential = self._credentials.get(id)
             if credential is None:
                 _fail("credential", "unknown credential")
@@ -230,7 +237,8 @@ class Manager:
                 _fail("client_data", "invalid client data")
             if client_type != "webauthn.get":
                 _fail("client_data", "wrong ceremony type")
-            if client_challenge != challenge(scope):
+            expected_challenge = challenge(scope)
+            if client_challenge != expected_challenge:
                 _fail("challenge", "challenge mismatch")
             if client_origin != credential.origin:
                 _fail("origin", "origin mismatch")
@@ -250,6 +258,10 @@ class Manager:
                 _fail("counter", "counter did not advance")
             if not _verify_signature(credential, assertion):
                 _fail("signature", "bad signature")
+            replay_key = (id, expected_challenge)
+            if replay_key in self._used:
+                _fail("replay", "assertion already used")
+            self._used[replay_key] = scope.expires_at
             if counter > credential.counter:
                 credential = replace(credential, counter=counter)
                 self._credentials[id] = credential

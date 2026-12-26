@@ -408,6 +408,44 @@
           "expect": {"error": "status", "height": 10}
         }
       ]
+    },
+    {
+      "name": "voting_power_cap_large_stake",
+      "params": {
+        "min_self_bond": 100,
+        "min_stake": 100,
+        "max_power_bps": 5000,
+        "epoch_blocks": 10,
+        "unbonding_blocks": 20
+      },
+      "steps": [
+        {
+          "op": "register",
+          "validator": "v1",
+          "self_bond": 80000000000000000,
+          "commission_bps": 100,
+          "at": 1
+        },
+        {
+          "op": "register",
+          "validator": "v2",
+          "self_bond": 20000000000000000,
+          "commission_bps": 100,
+          "at": 2
+        },
+        {
+          "op": "advance_epoch",
+          "at": 10,
+          "expect": {
+            "epoch": 1,
+            "active": ["v1", "v2"],
+            "validators": {
+              "v1": {"status": "active", "stake": 80000000000000000, "voting_power": 50000000000000000},
+              "v2": {"status": "active", "stake": 20000000000000000, "voting_power": 20000000000000000}
+            }
+          }
+        }
+      ]
     }
   ]
 }

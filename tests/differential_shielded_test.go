@@ -212,8 +212,9 @@ func TestDifferentialShielded(t *testing.T) {
 }
 
 type stateDiffResult struct {
-	Roots    []string       `json:"roots"`
-	Receipts []stateReceipt `json:"receipts"`
+	Roots          []string          `json:"roots"`
+	Receipts       []stateReceipt    `json:"receipts"`
+	ProposalStatus map[string]string `json:"proposal_status,omitempty"`
 }
 
 func runStateDiff(t *testing.T, record differentialRecord) stateDiffResult {

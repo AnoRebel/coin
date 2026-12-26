@@ -27,6 +27,7 @@ type differentialRecord struct {
 	Chain      string            `json:"chain,omitempty"`
 	Snapshot   map[string]string `json:"snapshot,omitempty"`
 	Txs        []string          `json:"txs,omitempty"`
+	Advances   []uint64          `json:"advances,omitempty"`
 	Now        uint64            `json:"now,omitempty"`
 	Height     uint64            `json:"height,omitempty"`
 	Governance *governanceRecord `json:"governance,omitempty"`

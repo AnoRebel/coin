@@ -217,6 +217,27 @@
       }
     },
     {
+      "name": "unlisted_asset",
+      "kind": "submit",
+      "now": 109,
+      "message": {
+        "id": "e565629636ede8460a2eebadf1d49574",
+        "direction": "inbound",
+        "chain_id": 1,
+        "block_number": 1000,
+        "tx_hash": "0xcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+        "log_index": 0,
+        "asset": "notlisted:testnet/token",
+        "amount": 10,
+        "sender": "0x1111111111111111111111111111111111111111",
+        "recipient": "amina",
+        "confirmations": 12
+      },
+      "expect": {
+        "error": "no configured limit"
+      }
+    },
+    {
       "name": "pause",
       "kind": "pause",
       "now": 110,

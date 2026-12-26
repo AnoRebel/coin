@@ -65,6 +65,68 @@ func TestGenesisReviewPassesAndCatchesProblems(t *testing.T) {
 	}
 }
 
+func TestGenesisReviewRejectsWrappingTotals(t *testing.T) {
+	funder, _, _ := protocol.NewKeyPair("arne:devnet")
+	faucet, _, _ := protocol.NewKeyPair("arne:devnet")
+	chain, _ := protocol.ChainID("arne:devnet")
+	write := func(g ledger.Genesis) string {
+		raw, _ := json.Marshal(g)
+		path := filepath.Join(t.TempDir(), "genesis.json")
+		if err := os.WriteFile(path, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	base := func(asset protocol.Asset, allocations []ledger.Allocation) ledger.Genesis {
+		return ledger.Genesis{
+			Network: "arne:devnet", Chain: chain, Time: 1_700_000_000,
+			Params: ledger.DefaultParams(), Assets: []protocol.Asset{asset}, Allocations: allocations,
+		}
+	}
+	capped := protocol.Asset{
+		ID: "tok:devnet", Class: "fiat", Symbol: "TOK", Name: "Token",
+		Decimals: 2, Policy: "capped", MaxSupply: 1000, Issuer: funder.Address,
+	}
+	uncapped := protocol.Asset{
+		ID: "unc:devnet", Class: "fiat", Symbol: "UNC", Name: "Uncapped",
+		Decimals: 2, Policy: "mintable", MaxSupply: 0, Issuer: funder.Address,
+	}
+	cases := []struct {
+		name string
+		g    ledger.Genesis
+		want string
+	}{
+		{"over cap", base(capped, []ledger.Allocation{
+			{Address: funder.Address, Asset: "tok:devnet", Amount: 600},
+			{Address: faucet.Address, Asset: "tok:devnet", Amount: 401},
+		}), "cap tok:devnet"},
+		{"wrapping sum", base(uncapped, []ledger.Allocation{
+			{Address: funder.Address, Asset: "unc:devnet", Amount: ^uint64(0)},
+			{Address: faucet.Address, Asset: "unc:devnet", Amount: 11},
+		}), "supply unc:devnet"},
+	}
+	for _, c := range cases {
+		r, err := reviewGenesis(write(c.g), "")
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if r.Passed {
+			t.Fatalf("%s: review passed", c.name)
+		}
+		if !strings.Contains(strings.Join(failed(r), ","), c.want) {
+			t.Fatalf("%s: failed checks %v, want %s", c.name, failed(r), c.want)
+		}
+		for _, a := range r.Assets {
+			if a.ID != c.g.Assets[0].ID {
+				continue
+			}
+			if a.Genesis == 10 || a.Genesis == 11 {
+				t.Fatalf("%s: wrapped totals shown: %+v", c.name, a)
+			}
+		}
+	}
+}
+
 func TestGenesisReviewChecksVestingAgainstAllocations(t *testing.T) {
 	path := writeGenesis(t, nil)
 	r, _ := reviewGenesis(path, "")

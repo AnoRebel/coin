@@ -3,6 +3,7 @@ package api
 
 import (
 	"bytes"
+	"container/list"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -72,6 +73,11 @@ type Server struct {
 
 // New builds an Echo server.
 func New(n *node.Node, cfg Config) *echo.Echo {
+	_, e := newServer(n, cfg)
+	return e
+}
+
+func newServer(n *node.Node, cfg Config) (*Server, *echo.Echo) {
 	if cfg.Tracing == nil {
 		cfg.Tracing = telemetry.Default()
 	}
@@ -188,7 +194,7 @@ func New(n *node.Node, cfg Config) *echo.Echo {
 	e.DELETE("/v1/audit/grants/:id", s.revokeGrant, s.workspaceAction(workspace.ActionSettings), s.idempotent)
 	e.GET("/v1/audit/grants/log", s.getGrantLog, s.workspaceAction(workspace.ActionSettings))
 	e.POST("/rpc", s.rpc)
-	return e
+	return s, e
 }
 
 // cspNonceKey holds the per-response nonce the HTML pages put on their one
@@ -436,28 +442,50 @@ func (s *Server) limitMiddleware(next echo.HandlerFunc) echo.HandlerFunc {
 	}
 }
 
+func (s *Server) checkScope(c *echo.Context, scope string) error {
+	if !s.auth.enabled() {
+		if scope == "admin" && !s.cfg.Devnet {
+			return apiErr(http.StatusUnauthorized, "AUTH_REQUIRED", "authentication required for admin routes")
+		}
+		return nil
+	}
+	cred := credentialFrom(c)
+	if scope == "admin" && cred != nil && cred.MTLSAdmin {
+		return nil
+	}
+	if cred == nil {
+		return apiErr(http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
+	}
+	if !cred.hasScope(scope) {
+		return apiErr(http.StatusForbidden, "FORBIDDEN", "missing scope "+scope)
+	}
+	return nil
+}
+
 func (s *Server) require(scope string) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
-			if !s.auth.enabled() {
-				if scope == "admin" && !s.cfg.Devnet {
-					return apiErr(http.StatusUnauthorized, "AUTH_REQUIRED", "authentication required for admin routes")
-				}
-				return next(c)
-			}
-			cred := credentialFrom(c)
-			if scope == "admin" && cred != nil && cred.MTLSAdmin {
-				return next(c)
-			}
-			if cred == nil {
-				return apiErr(http.StatusUnauthorized, "UNAUTHORIZED", "authentication required")
-			}
-			if !cred.hasScope(scope) {
-				return apiErr(http.StatusForbidden, "FORBIDDEN", "missing scope "+scope)
+			if err := s.checkScope(c, scope); err != nil {
+				return err
 			}
 			return next(c)
 		}
 	}
+}
+
+func (s *Server) checkWorkspace(c *echo.Context, action workspace.Action, target string) (string, error) {
+	if s.cfg.Workspace == nil {
+		return "", nil
+	}
+	actor, err := s.principal(c)
+	if err != nil {
+		return "", err
+	}
+	if err := s.cfg.Workspace.Require(actor, action, target); err != nil {
+		return "", apiErr(http.StatusForbidden, "FORBIDDEN", "role cannot "+string(action))
+	}
+	c.Set("actor", actor)
+	return actor, nil
 }
 
 // workspaceAction enforces a workspace permission when a workspace is loaded.
@@ -465,17 +493,9 @@ func (s *Server) require(scope string) echo.MiddlewareFunc {
 func (s *Server) workspaceAction(action workspace.Action) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
-			if s.cfg.Workspace == nil {
-				return next(c)
-			}
-			actor, err := s.principal(c)
-			if err != nil {
+			if _, err := s.checkWorkspace(c, action, auditTarget(c)); err != nil {
 				return err
 			}
-			if err := s.cfg.Workspace.Require(actor, action, auditTarget(c)); err != nil {
-				return apiErr(http.StatusForbidden, "FORBIDDEN", "role cannot "+string(action))
-			}
-			c.Set("actor", actor)
 			return next(c)
 		}
 	}
@@ -732,33 +752,45 @@ func (s *Server) listAssets(c *echo.Context) error {
 		return err
 	}
 	class, issuer := c.QueryParam("class"), c.QueryParam("issuer")
-	st := s.node.State()
-	ids := st.Assets()
-	if descending {
-		for i, j := 0, len(ids)-1; i < j; i, j = i+1, j-1 {
-			ids[i], ids[j] = ids[j], ids[i]
-		}
+	type assetEntry struct {
+		a              protocol.Asset
+		supply, burned uint64
 	}
-	out := make([]map[string]any, 0, limit)
+	entries := make([]assetEntry, 0, limit)
 	next := ""
-	for _, id := range ids {
-		if cursor != "" {
-			if descending && id >= cursor || !descending && id <= cursor {
-				continue
+	if err := s.node.View(func(st *ledger.State) error {
+		ids := st.Assets()
+		if descending {
+			for i, j := 0, len(ids)-1; i < j; i, j = i+1, j-1 {
+				ids[i], ids[j] = ids[j], ids[i]
 			}
 		}
-		a, _, err := st.Asset(id)
-		if err != nil {
-			return err
+		for _, id := range ids {
+			if cursor != "" {
+				if descending && id >= cursor || !descending && id <= cursor {
+					continue
+				}
+			}
+			a, _, err := st.Asset(id)
+			if err != nil {
+				return err
+			}
+			if class != "" && a.Class != class || issuer != "" && a.Issuer != issuer {
+				continue
+			}
+			if len(entries) == limit {
+				next = entries[len(entries)-1].a.ID
+				break
+			}
+			entries = append(entries, assetEntry{a: a, supply: st.Supply(id), burned: st.Burned(id)})
 		}
-		if class != "" && a.Class != class || issuer != "" && a.Issuer != issuer {
-			continue
-		}
-		if len(out) == limit {
-			next = out[len(out)-1]["id"].(string)
-			break
-		}
-		out = append(out, assetView(a, st.Supply(id), st.Burned(id)))
+		return nil
+	}); err != nil {
+		return err
+	}
+	out := make([]map[string]any, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, assetView(e.a, e.supply, e.burned))
 	}
 	body := map[string]any{"items": out}
 	if next != "" {
@@ -777,22 +809,39 @@ func assetView(a any, supply, burned uint64) map[string]any {
 }
 
 func (s *Server) getAsset(c *echo.Context) error {
-	st := s.node.State()
 	id := c.Param("id")
-	a, ok, err := st.Asset(id)
-	if err != nil {
+	var asset protocol.Asset
+	var supply, burned uint64
+	var ok bool
+	if err := s.node.View(func(st *ledger.State) error {
+		var err error
+		asset, ok, err = st.Asset(id)
+		if err != nil {
+			return err
+		}
+		if ok {
+			supply, burned = st.Supply(id), st.Burned(id)
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 	if !ok {
 		return apiErr(http.StatusNotFound, "UNKNOWN_ASSET", "asset not found")
 	}
-	return c.JSON(http.StatusOK, assetView(a, st.Supply(id), st.Burned(id)))
+	return c.JSON(http.StatusOK, assetView(asset, supply, burned))
 }
 
 func (s *Server) getAccount(c *echo.Context) error {
 	addr := c.Param("address")
-	st := s.node.State()
-	info, created := st.Account(addr)
+	var info ledger.AccountInfo
+	var created bool
+	if err := s.node.View(func(st *ledger.State) error {
+		info, created = st.Account(addr)
+		return nil
+	}); err != nil {
+		return err
+	}
 	if !created {
 		return c.JSON(http.StatusOK, map[string]any{"address": addr, "exists": false, "balances": map[string]uint64{}, "nonce": 0})
 	}
@@ -881,15 +930,36 @@ func proofView(p smt.Proof) map[string]any {
 
 func (s *Server) supply(c *echo.Context) error {
 	id := c.Param("asset")
-	st := s.node.State()
-	if _, ok, _ := st.Asset(id); !ok {
+	var exists bool
+	var supply, burned uint64
+	if err := s.node.View(func(st *ledger.State) error {
+		_, ok, err := st.Asset(id)
+		if err != nil {
+			return err
+		}
+		exists = ok
+		if ok {
+			supply, burned = st.Supply(id), st.Burned(id)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if !exists {
 		return apiErr(http.StatusNotFound, "UNKNOWN_ASSET", "asset not found")
 	}
-	return c.JSON(http.StatusOK, map[string]any{"asset": id, "supply": st.Supply(id), "burned": st.Burned(id)})
+	return c.JSON(http.StatusOK, map[string]any{"asset": id, "supply": supply, "burned": burned})
 }
 
 func (s *Server) shieldedReserves(c *echo.Context) error {
-	return c.JSON(http.StatusOK, map[string]any{"reserves": s.node.State().ShieldedReserves()})
+	var reserves []ledger.ShieldedReserve
+	if err := s.node.View(func(st *ledger.State) error {
+		reserves = st.ShieldedReserves()
+		return nil
+	}); err != nil {
+		return err
+	}
+	return c.JSON(http.StatusOK, map[string]any{"reserves": reserves})
 }
 
 func (s *Server) shieldedNotes(c *echo.Context) error {
@@ -918,7 +988,14 @@ func (s *Server) shieldedNotes(c *echo.Context) error {
 			return apiErr(http.StatusBadRequest, "INVALID_PAYLOAD", "after must be a commitment")
 		}
 	}
-	notes, cursor := s.node.State().ShieldedNotes(owner, after, limit)
+	var notes []ledger.ShieldedNote
+	var cursor string
+	if err := s.node.View(func(st *ledger.State) error {
+		notes, cursor = st.ShieldedNotes(owner, after, limit)
+		return nil
+	}); err != nil {
+		return err
+	}
 	return c.JSON(http.StatusOK, map[string]any{"notes": notes, "next_cursor": cursor})
 }
 
@@ -926,19 +1003,36 @@ func (s *Server) shieldedCircuits(c *echo.Context) error {
 	if err := checkQuery(c, "height"); err != nil {
 		return err
 	}
-	pool := s.node.State().ShieldedPool()
-	if raw := c.QueryParam("height"); raw != "" {
-		height, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || height < 0 {
+	raw := c.QueryParam("height")
+	var height int64
+	if raw != "" {
+		parsed, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || parsed < 0 {
 			return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "height must be a non-negative integer")
 		}
-		circuit, ok := pool.CircuitAt(height)
-		if !ok {
+		height = parsed
+	}
+	var one shielded.Circuit
+	var list []shielded.Circuit
+	var found bool
+	if err := s.node.View(func(st *ledger.State) error {
+		pool := st.ShieldedPool()
+		if raw != "" {
+			one, found = pool.CircuitAt(height)
+			return nil
+		}
+		list = pool.Circuits()
+		return nil
+	}); err != nil {
+		return err
+	}
+	if raw != "" {
+		if !found {
 			return apiErr(http.StatusNotFound, "UNKNOWN_CIRCUIT", "no circuit active at that height")
 		}
-		return c.JSON(http.StatusOK, map[string]any{"circuit": circuit})
+		return c.JSON(http.StatusOK, map[string]any{"circuit": one})
 	}
-	return c.JSON(http.StatusOK, map[string]any{"circuits": pool.Circuits()})
+	return c.JSON(http.StatusOK, map[string]any{"circuits": list})
 }
 
 func (s *Server) shieldedCircuit(c *echo.Context) error {
@@ -946,7 +1040,14 @@ func (s *Server) shieldedCircuit(c *echo.Context) error {
 	if err != nil || version == 0 {
 		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "version must be a positive integer")
 	}
-	circuit, ok := s.node.State().ShieldedPool().Circuit(version)
+	var circuit shielded.Circuit
+	var ok bool
+	if err := s.node.View(func(st *ledger.State) error {
+		circuit, ok = st.ShieldedPool().Circuit(version)
+		return nil
+	}); err != nil {
+		return err
+	}
 	if !ok {
 		return apiErr(http.StatusNotFound, "UNKNOWN_CIRCUIT", "circuit not found")
 	}
@@ -954,18 +1055,33 @@ func (s *Server) shieldedCircuit(c *echo.Context) error {
 }
 
 func (s *Server) shieldedPolicy(c *echo.Context) error {
-	st := s.node.State()
-	doc, ok := st.ShieldedPolicyDocument()
+	var doc []byte
+	var ok bool
+	var active any
+	var policyErr error
+	if err := s.node.View(func(st *ledger.State) error {
+		doc, ok = st.ShieldedPolicyDocument()
+		if !ok {
+			return nil
+		}
+		doc = append([]byte(nil), doc...)
+		ps, err := st.ShieldedPolicy()
+		if err != nil {
+			policyErr = err
+			return nil
+		}
+		if v, ok := ps.At(st.Height()); ok {
+			active = v.Version
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	if policyErr != nil {
+		return apiErr(http.StatusInternalServerError, "INVARIANT_VIOLATION", policyErr.Error())
+	}
 	if !ok {
 		return c.JSON(http.StatusOK, map[string]any{"policy": nil})
-	}
-	ps, err := st.ShieldedPolicy()
-	if err != nil {
-		return apiErr(http.StatusInternalServerError, "INVARIANT_VIOLATION", err.Error())
-	}
-	var active any
-	if v, ok := ps.At(st.Height()); ok {
-		active = v.Version
 	}
 	return c.JSON(http.StatusOK, map[string]any{
 		"policy": json.RawMessage(doc), "active": active,
@@ -981,16 +1097,27 @@ func (s *Server) shieldedNote(c *echo.Context) error {
 	if err != nil {
 		return apiErr(http.StatusBadRequest, "INVALID_PAYLOAD", "invalid commitment")
 	}
-	st := s.node.State()
-	pool := st.ShieldedPool()
-	rec, ok := pool.Note(cm)
+	var rec shielded.Record
+	var ok, spent bool
+	if err := s.node.View(func(st *ledger.State) error {
+		pool := st.ShieldedPool()
+		rec, ok = pool.Note(cm)
+		if !ok {
+			return nil
+		}
+		spent = pool.SpentNote(cm)
+		return nil
+	}); err != nil {
+		return err
+	}
 	if !ok {
 		return apiErr(http.StatusNotFound, "UNKNOWN_NOTE", "note not found")
 	}
+	nullifierBase := shielded.NullifierBase(cm).String()
 	return c.JSON(http.StatusOK, map[string]any{
 		"commitment": cm.String(), "asset": rec.Asset, "owner": rec.Owner.String(),
 		"cv": rec.CV.String(), "d": hex.EncodeToString(rec.D), "enc": hex.EncodeToString(rec.Enc),
-		"spent": pool.SpentNote(cm), "nullifier_base": shielded.NullifierBase(cm).String(),
+		"spent": spent, "nullifier_base": nullifierBase,
 	})
 }
 
@@ -1021,11 +1148,7 @@ func (s *Server) verifyThreshold(c *echo.Context) error {
 	if err != nil {
 		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "proof must be hex")
 	}
-	pool := s.node.State().ShieldedPool()
-	cvs := make([]shielded.Point, len(req.Commitments))
-	var asset string
-	var owner shielded.Point
-	out := map[string]any{"direction": req.Direction, "bound": req.Bound, "context": req.Context, "valid": false}
+	points := make([]shielded.Point, len(req.Commitments))
 	for i, raw := range req.Commitments {
 		b, err := hex.DecodeString(raw)
 		if err != nil {
@@ -1035,27 +1158,47 @@ func (s *Server) verifyThreshold(c *echo.Context) error {
 		if err != nil {
 			return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "invalid commitment")
 		}
-		rec, ok := pool.Note(cm)
-		if !ok {
-			return apiErr(http.StatusNotFound, "UNKNOWN_NOTE", "note "+cm.String()+" not found")
+		points[i] = cm
+	}
+	cvs := make([]shielded.Point, len(req.Commitments))
+	var asset string
+	var owner shielded.Point
+	out := map[string]any{"direction": req.Direction, "bound": req.Bound, "context": req.Context, "valid": false}
+	rejected := false
+	if err := s.node.View(func(st *ledger.State) error {
+		pool := st.ShieldedPool()
+		for i, cm := range points {
+			rec, ok := pool.Note(cm)
+			if !ok {
+				return apiErr(http.StatusNotFound, "UNKNOWN_NOTE", "note "+cm.String()+" not found")
+			}
+			if i == 0 {
+				asset, owner = rec.Asset, rec.Owner
+			}
+			switch {
+			case rec.Asset != asset:
+				out["reason"] = "the notes hold different assets"
+				rejected = true
+				return nil
+			case rec.Owner != owner:
+				out["reason"] = "the notes have different owners"
+				rejected = true
+				return nil
+			case pool.SpentNote(cm):
+				// A spent note no longer counts toward what the owner holds.
+				out["reason"] = "note " + cm.String() + " is spent"
+				rejected = true
+				return nil
+			}
+			cvs[i] = rec.CV
 		}
-		if i == 0 {
-			asset, owner = rec.Asset, rec.Owner
-		}
-		out["asset"] = asset
-		switch {
-		case rec.Asset != asset:
-			out["reason"] = "the notes hold different assets"
-			return c.JSON(http.StatusOK, out)
-		case rec.Owner != owner:
-			out["reason"] = "the notes have different owners"
-			return c.JSON(http.StatusOK, out)
-		case pool.SpentNote(cm):
-			// A spent note no longer counts toward what the owner holds.
-			out["reason"] = "note " + cm.String() + " is spent"
-			return c.JSON(http.StatusOK, out)
-		}
-		cvs[i] = rec.CV
+		return nil
+	}); err != nil {
+		return err
+	}
+	out["asset"] = asset
+	if rejected {
+		return c.JSON(http.StatusOK, out)
 	}
 	claim := shielded.ThresholdClaim{
 		Network: s.node.Status().Network, Direction: req.Direction, Bound: req.Bound, Context: []byte(req.Context),
@@ -1069,8 +1212,13 @@ func (s *Server) verifyThreshold(c *echo.Context) error {
 }
 
 func (s *Server) getEscrow(c *echo.Context) error {
-	e, ok, err := s.node.State().Escrow(c.Param("id"))
-	if err != nil {
+	var e protocol.Escrow
+	var ok bool
+	if err := s.node.View(func(st *ledger.State) error {
+		var err error
+		e, ok, err = st.Escrow(c.Param("id"))
+		return err
+	}); err != nil {
 		return err
 	}
 	if !ok {
@@ -1131,12 +1279,18 @@ func (s *Server) getTransfer(c *echo.Context) error {
 }
 
 func (s *Server) getAllowance(c *echo.Context) error {
-	st := s.node.State()
 	owner, spender, asset := c.Param("owner"), c.Param("spender"), c.Param("asset")
+	var remaining, expires uint64
+	if err := s.node.View(func(st *ledger.State) error {
+		remaining = st.Allowance(owner, spender, asset)
+		expires = st.AllowanceExpiry(owner, spender, asset)
+		return nil
+	}); err != nil {
+		return err
+	}
 	return c.JSON(http.StatusOK, map[string]any{
 		"owner": owner, "spender": spender, "asset": asset,
-		"remaining":  st.Allowance(owner, spender, asset),
-		"expires_at": st.AllowanceExpiry(owner, spender, asset),
+		"remaining": remaining, "expires_at": expires,
 	})
 }
 
@@ -1219,6 +1373,9 @@ func (s *Server) getTx(c *echo.Context) error {
 const maxBody = 2 << 20
 
 func readBody(c *echo.Context) ([]byte, error) {
+	if c.Request().ContentLength > maxBody {
+		return nil, apiErr(http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE", "request body above 2 MiB")
+	}
 	body, err := io.ReadAll(io.LimitReader(c.Request().Body, maxBody+1))
 	if err != nil {
 		return nil, err
@@ -1424,9 +1581,13 @@ func statusFor(code ledger.Code) int {
 
 // --- rate limiting ---
 
+const maxLimiterEntries = 65536
+
 type bucket struct {
+	key    string
 	tokens float64
 	last   time.Time
+	elem   *list.Element
 }
 
 type limiter struct {
@@ -1434,29 +1595,58 @@ type limiter struct {
 	rate    float64
 	burst   float64
 	buckets map[string]*bucket
+	order   *list.List
+	now     func() time.Time
 }
 
 func newLimiter(rate, burst int) *limiter {
-	return &limiter{rate: float64(rate), burst: float64(burst), buckets: map[string]*bucket{}}
+	return &limiter{
+		rate: float64(rate), burst: float64(burst), buckets: map[string]*bucket{},
+		order: list.New(), now: time.Now,
+	}
 }
 
-func (l *limiter) allow(ip string) bool {
+func (l *limiter) allow(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	now := time.Now()
-	b, ok := l.buckets[ip]
-	if !ok {
-		b = &bucket{tokens: l.burst, last: now}
-		l.buckets[ip] = b
+	now := l.now()
+	if b, ok := l.buckets[key]; ok {
+		l.order.MoveToBack(b.elem)
+		b.tokens += now.Sub(b.last).Seconds() * l.rate
+		if b.tokens > l.burst {
+			b.tokens = l.burst
+		}
+		b.last = now
+		l.sweepIdle(now, b)
+		if b.tokens < 1 {
+			return false
+		}
+		b.tokens--
+		return true
 	}
-	b.tokens += now.Sub(b.last).Seconds() * l.rate
-	if b.tokens > l.burst {
-		b.tokens = l.burst
+	l.sweepIdle(now, nil)
+	for l.order.Len() >= maxLimiterEntries {
+		front := l.order.Front()
+		if front == nil {
+			break
+		}
+		idle := front.Value.(*bucket)
+		l.order.Remove(front)
+		delete(l.buckets, idle.key)
 	}
-	b.last = now
-	if b.tokens < 1 {
-		return false
-	}
-	b.tokens--
+	b := &bucket{key: key, tokens: l.burst - 1, last: now}
+	b.elem = l.order.PushBack(b)
+	l.buckets[key] = b
 	return true
+}
+
+func (l *limiter) sweepIdle(now time.Time, keep *bucket) {
+	for front := l.order.Front(); front != nil; front = l.order.Front() {
+		idle := front.Value.(*bucket)
+		if idle == keep || now.Sub(idle.last).Seconds()*l.rate < l.burst {
+			break
+		}
+		l.order.Remove(front)
+		delete(l.buckets, idle.key)
+	}
 }

@@ -48,6 +48,22 @@ func TestActivateOverridesAndEmptySet(t *testing.T) {
 	}
 }
 
+func TestActivateLargePower(t *testing.T) {
+	adoption := power(map[string]uint64{"a": 1e15, "b": 4.9e16}, "a")
+	got := Activate(100, adoption, 6667, 0)
+	if !got.Postponed || got.AdoptionBps != 200 {
+		t.Fatalf("insufficient adoption = %+v", got)
+	}
+	full := Activate(100, power(map[string]uint64{"a": 5e16}, "a"), 10_000, 0)
+	if !full.Due || full.AdoptionBps != 10_000 {
+		t.Fatalf("full adoption = %+v", full)
+	}
+	exact := Activate(100, power(map[string]uint64{"a": 1, "b": 1}, "a"), 5000, 0)
+	if !exact.Due {
+		t.Fatalf("exact threshold should be due: %+v", exact)
+	}
+}
+
 func TestRunningBpsIgnoresUnknownValidators(t *testing.T) {
 	a := Adoption{
 		Power:   map[string]uint64{"a": 3, "b": 1},

@@ -94,6 +94,20 @@ def test_spend_action_and_report() -> None:
     assert report.categories["grants"] == 250
 
 
+def test_treasury_book_rejects_overflow() -> None:
+    book = treasury.TreasuryBook()
+    book.deposit("arce", 2**64 - 1, "fees", "income", 1)
+    with pytest.raises(governance.GovernanceError) as caught:
+        book.deposit("arce", 1, "fees", "income", 2)
+    assert caught.value.code == "invalid"
+    book.set_budget("grants", "arce", 2**64 - 1)
+    book.spend("p1", "arce", 2**64 - 1, "r", "grant", "grants", 3)
+    with pytest.raises(governance.GovernanceError) as caught:
+        book.spend("p2", "arce", 1, "r", "grant", "grants", 4)
+    assert caught.value.code == "budget"
+    assert "18446744073709551616 of 18446744073709551615" in str(caught.value)
+
+
 def test_non_treasury_proposal_is_refused() -> None:
     book = treasury.TreasuryBook()
     book.set_budget("grants", "arce", 500)

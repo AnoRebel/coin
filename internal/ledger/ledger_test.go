@@ -81,6 +81,70 @@ func (f *fixture) applyAt(t *testing.T, tx protocol.Tx, now uint64) Receipt {
 	return f.state.ApplyTx(tx, now, 1)
 }
 
+func TestSplitFeeLarge(t *testing.T) {
+	f := newFixture(t)
+	native := protocol.NativeAsset(testNet)
+	f.state.splitFee(native, 10_000_000_000_000_000)
+	if got := f.state.Burned(native); got != 5_000_000_000_000_000 {
+		t.Fatalf("burn = %d", got)
+	}
+	if got := f.state.PoolBalance(PoolValidators, native); got != 3_000_000_000_000_000 {
+		t.Fatalf("validators = %d", got)
+	}
+	if got := f.state.PoolBalance(PoolTreasury, native); got != 2_000_000_000_000_000 {
+		t.Fatalf("treasury = %d", got)
+	}
+}
+
+func TestParamsRejectWrappingFeeSplit(t *testing.T) {
+	params := DefaultParams()
+	params.FeeBurnBps = 20000
+	params.FeeValidatorBps = 0
+	params.FeeTreasuryBps = 4_294_957_296
+	if err := params.Validate(); err == nil {
+		t.Fatal("wrapping fee split accepted")
+	}
+}
+
+func TestMintSupplyAboveCap(t *testing.T) {
+	kp, _, err := protocol.NewKeyPair(testNet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	native := protocol.NativeAsset(testNet)
+	assetID := "tok:" + protocol.ShortNetwork(testNet)
+	state, err := NewGenesis(Genesis{
+		Network: testNet, Chain: "arne-devnet-1", Time: 1_700_000_000, Params: DefaultParams(),
+		Assets: []protocol.Asset{{
+			ID: assetID, Class: "fiat", Symbol: "TOK", Name: "Token",
+			Decimals: 2, Policy: "capped", MaxSupply: 1000, Issuer: kp.Address,
+		}},
+		Allocations: []Allocation{
+			{Address: kp.Address, Asset: native, Amount: 100_000_000},
+			{Address: kp.Address, Asset: assetID, Amount: 1000},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.setUint(fmt.Sprintf(kSupply, assetID), 1001)
+	state.addBalance(kp.Address, assetID, 1)
+	tx := protocol.Tx{
+		Version: protocol.CurrentTxVersion, Network: testNet, Chain: "arne-devnet-1",
+		Type: protocol.TxMint, Signer: kp.Address, Nonce: 0,
+		CreatedAt: 1_700_000_000, ExpiresAt: 1_700_003_600,
+		FeeAsset: native, MaxFee: 10_000,
+		Payload: map[string]any{"asset": assetID, "to": kp.Address, "amount": uint64(1)},
+	}
+	if err := tx.Sign(kp); err != nil {
+		t.Fatal(err)
+	}
+	r := state.ApplyTx(tx, 1_700_000_100, 1)
+	if r.Success || r.Code != CodeSupplyLimit {
+		t.Fatalf("mint above cap: success=%v code=%s", r.Success, r.Code)
+	}
+}
+
 func TestTransferAndFees(t *testing.T) {
 	f := newFixture(t)
 	native := protocol.NativeAsset(testNet)

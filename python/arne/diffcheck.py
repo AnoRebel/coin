@@ -49,7 +49,16 @@ def _check_state(record: dict[str, Any]) -> dict[str, Any]:
         if not receipt.success:
             item["code"] = receipt.code
         receipts.append(item)
-    return {"roots": roots, "receipts": receipts}
+    for at in record.get("advances") or []:
+        state.advance_governance(at)
+        roots.append(state.root().hex())
+    result: dict[str, Any] = {"roots": roots, "receipts": receipts}
+    proposals = state.governance().proposals
+    if proposals:
+        result["proposal_status"] = {
+            pid: proposals[pid].status for pid in sorted(proposals)
+        }
+    return result
 
 
 def _check_governance(record: dict[str, Any]) -> dict[str, Any]:
@@ -208,10 +217,12 @@ def _contract_op(manager: contracts.Manager, op: dict[str, Any]) -> dict[str, An
             op["gas"],
             *op.get("args", ()),
         )
+        state = outcome.state
+        assert state is not None
         return {
             "output": outcome.output,
             "gas": outcome.gas_used,
-            "state": outcome.state.hex(),
+            "state": state.hex(),
             **_event_output(outcome.events),
         }
     if kind == "query":

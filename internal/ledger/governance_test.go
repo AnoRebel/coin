@@ -1,6 +1,8 @@
 package ledger
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/anorebel/coin/internal/governance"
@@ -265,6 +267,69 @@ func TestGovernanceTreasurySpendAndFailureRollback(t *testing.T) {
 	}
 	if err := f.state.CheckAll(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestGovernanceTreasuryBudgetOverflowUsesExactSum(t *testing.T) {
+	f := newGovernanceFixture(t, 0)
+	native := protocol.NativeAsset(testNet)
+	f.state.setUint(fmt.Sprintf(kGovBudget, "grants", native), ^uint64(0))
+	entry, err := protocol.Encode(map[string]any{
+		"v": uint64(1), "proposal": "p", "asset": native, "to": f.bob.Address,
+		"amount": ^uint64(0), "category": "grants", "activation_height": uint64(1),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.state.set("gov/treasury/overflow", entry)
+	before := f.state.Balance(f.bob.Address, native)
+	_, err = f.state.actionTreasurySpend(governance.Action{
+		Type: "treasury_spend",
+		Params: map[string]any{
+			"asset": native, "to": f.bob.Address, "amount": uint64(1), "category": "grants",
+		},
+	}, &governance.Proposal{Kind: governance.Treasury, ID: "p"})
+	if CodeOf(err) != CodeLimitExceeded {
+		t.Fatalf("want limit exceeded, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "would spend 18446744073709551616 of 18446744073709551615") {
+		t.Fatalf("inexact error: %v", err)
+	}
+	if got := f.state.Balance(f.bob.Address, native); got != before {
+		t.Fatalf("balance changed to %d from %d", got, before)
+	}
+}
+
+func TestGovernanceActionErrorsMatchPython(t *testing.T) {
+	f := newGovernanceFixture(t, 0)
+	native := protocol.NativeAsset(testNet)
+	cases := []struct {
+		name   string
+		kind   governance.Kind
+		action governance.Action
+		want   string
+	}{
+		{"unknown parameter", governance.Parameter, governance.Action{Type: "set_parameter", Params: map[string]any{"name": "nope", "value": uint64(1)}}, "INVALID_PAYLOAD: unknown parameter nope"},
+		{"missing parameter name", governance.Parameter, governance.Action{Type: "set_parameter", Params: map[string]any{"value": uint64(1)}}, "INVALID_PAYLOAD: name must be text"},
+		{"wrong parameter name", governance.Parameter, governance.Action{Type: "set_parameter", Params: map[string]any{"name": uint64(1), "value": uint64(1)}}, "INVALID_PAYLOAD: name must be text"},
+		{"missing asset", governance.Treasury, governance.Action{Type: "set_treasury_budget", Params: map[string]any{"category": "grants", "limit": uint64(1)}}, "INVALID_PAYLOAD: asset must be text"},
+		{"wrong asset", governance.Treasury, governance.Action{Type: "set_treasury_budget", Params: map[string]any{"category": "grants", "asset": uint64(1), "limit": uint64(1)}}, "INVALID_PAYLOAD: asset must be text"},
+		{"missing amount", governance.Treasury, governance.Action{Type: "treasury_spend", Params: map[string]any{"asset": native, "to": f.bob.Address, "category": "grants"}}, "INVALID_PAYLOAD: amount must be unsigned"},
+		{"unknown asset", governance.Treasury, governance.Action{Type: "treasury_spend", Params: map[string]any{"asset": "nope", "to": f.bob.Address, "amount": uint64(1), "category": "grants"}}, "UNKNOWN_ASSET: asset nope"},
+		{"bad to address", governance.Treasury, governance.Action{Type: "treasury_spend", Params: map[string]any{"asset": native, "to": "bad", "amount": uint64(1), "category": "grants"}}, "INVALID_PAYLOAD: to must be a valid address"},
+		{"min fee above base fee", governance.Parameter, governance.Action{Type: "set_parameter", Params: map[string]any{"name": "min_fee", "value": uint64(2000)}}, "INVALID_PAYLOAD: min_fee above base_fee"},
+		{"max memo int overflow", governance.Parameter, governance.Action{Type: "set_parameter", Params: map[string]any{"name": "max_memo_bytes", "value": uint64(1) << 63}}, "INVALID_PAYLOAD: max_memo_bytes above max_int"},
+		{"invalid policy document", governance.CompliancePolicy, governance.Action{Type: "set_shielded_policy", Params: map[string]any{"policy": "{"}}, "INVALID_PAYLOAD: invalid policy document"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := f.state.governanceRegistry().Apply(&governance.Proposal{
+				Kind: tc.kind, Actions: []governance.Action{tc.action},
+			})
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
 	}
 }
 

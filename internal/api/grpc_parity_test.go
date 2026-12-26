@@ -95,7 +95,11 @@ func newParityFixture(t *testing.T) *parityFixture {
 	native := protocol.NativeAsset(testNetwork)
 	now := uint64(time.Now().Unix())
 	tx := func(kp *protocol.KeyPair, typ string, payload map[string]any) protocol.Tx {
-		info, _ := n.State().Account(kp.Address)
+		var info ledger.AccountInfo
+		_ = n.View(func(st *ledger.State) error {
+			info, _ = st.Account(kp.Address)
+			return nil
+		})
 		out := protocol.Tx{
 			Version: protocol.CurrentTxVersion, Network: testNetwork, Chain: genesis.Chain,
 			Type: typ, Signer: kp.Address, Nonce: info.Nonce, CreatedAt: now, ExpiresAt: now + 3600,

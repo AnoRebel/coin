@@ -9,6 +9,7 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/anorebel/coin/internal/governance"
+	"github.com/anorebel/coin/internal/ledger"
 )
 
 // proposalID validates a proposal identifier: 32 lowercase hex characters.
@@ -25,11 +26,18 @@ func proposalID(raw string) bool {
 }
 
 func (s *Server) governanceParams(c *echo.Context) error {
-	st, err := s.node.State().Governance()
-	if err != nil {
+	var params governance.Params
+	if err := s.node.View(func(st *ledger.State) error {
+		gs, err := st.Governance()
+		if err != nil {
+			return err
+		}
+		params = gs.Params
+		return nil
+	}); err != nil {
 		return err
 	}
-	return c.JSON(http.StatusOK, st.Params)
+	return c.JSON(http.StatusOK, params)
 }
 
 type proposalPage struct {
@@ -63,16 +71,23 @@ func (s *Server) listProposals(c *echo.Context) error {
 	if cursor != "" && !proposalID(cursor) {
 		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "cursor must be a proposal id")
 	}
-	st, err := s.node.State().Governance()
-	if err != nil {
-		return err
-	}
-	items := make([]*governance.Proposal, 0, len(st.Proposals))
-	for _, p := range st.Proposals {
-		if status != "" && string(p.Status) != status {
-			continue
+	var items []*governance.Proposal
+	if err := s.node.View(func(st *ledger.State) error {
+		gs, err := st.Governance()
+		if err != nil {
+			return err
 		}
-		items = append(items, p)
+		items = make([]*governance.Proposal, 0, len(gs.Proposals))
+		for _, p := range gs.Proposals {
+			if status != "" && string(p.Status) != status {
+				continue
+			}
+			copy := *p
+			items = append(items, &copy)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
 	sort.Slice(items, func(i, j int) bool {
 		if items[i].CreatedAt != items[j].CreatedAt {
@@ -111,13 +126,24 @@ func (s *Server) getProposal(c *echo.Context) error {
 	if !proposalID(id) {
 		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "proposal id must be 32 lowercase hex characters")
 	}
-	st, err := s.node.State().Governance()
-	if err != nil {
+	var proposal *governance.Proposal
+	if err := s.node.View(func(st *ledger.State) error {
+		gs, err := st.Governance()
+		if err != nil {
+			return err
+		}
+		p, ok := gs.Get(id)
+		if !ok {
+			return nil
+		}
+		copy := *p
+		proposal = &copy
+		return nil
+	}); err != nil {
 		return err
 	}
-	p, ok := st.Get(id)
-	if !ok {
+	if proposal == nil {
 		return apiErr(http.StatusNotFound, "PROPOSAL_NOT_FOUND", fmt.Sprintf("proposal %s not found", id))
 	}
-	return c.JSON(http.StatusOK, p)
+	return c.JSON(http.StatusOK, proposal)
 }

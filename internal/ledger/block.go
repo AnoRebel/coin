@@ -7,6 +7,7 @@ import (
 
 	"github.com/anorebel/coin/internal/governance"
 	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/safemath"
 )
 
 // Allocation credits an account at genesis.
@@ -71,7 +72,11 @@ func NewGenesis(g Genesis) (*State, error) {
 		}
 		s.ensureAccount(addr)
 		s.addBalance(addr, asset, amount)
-		supply[asset] += amount
+		total, ok := safemath.Add(supply[asset], amount)
+		if !ok {
+			return fmt.Errorf("genesis: %s supply overflows 64 bits", asset)
+		}
+		supply[asset] = total
 		return nil
 	}
 	for _, a := range g.Allocations {
@@ -99,14 +104,33 @@ func NewGenesis(g Genesis) (*State, error) {
 				return nil, fmt.Errorf("genesis: %w", err)
 			}
 			s.addPool(name, asset, amount)
-			supply[asset] += amount
+			total, ok := safemath.Add(supply[asset], amount)
+			if !ok {
+				return nil, fmt.Errorf("genesis: %s supply overflows 64 bits", asset)
+			}
+			supply[asset] = total
 		}
 	}
-	for asset, total := range supply {
-		s.setUint(fmt.Sprintf(kSupply, asset), total)
+	assetsInSupply := make([]string, 0, len(supply))
+	for asset := range supply {
+		assetsInSupply = append(assetsInSupply, asset)
 	}
-	if arce.MaxSupply > 0 && supply[native] > arce.MaxSupply {
-		return nil, fmt.Errorf("%w: genesis ARCE above cap", protocol.ErrValidation)
+	sort.Strings(assetsInSupply)
+	for _, asset := range assetsInSupply {
+		total := supply[asset]
+		a, ok, err := s.Asset(asset)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("genesis: unknown asset %s", asset)
+		}
+		if a.MaxSupply > 0 && total > a.MaxSupply {
+			return nil, fmt.Errorf("genesis: %s supply %d above max_supply %d", asset, total, a.MaxSupply)
+		}
+	}
+	for _, asset := range assetsInSupply {
+		s.setUint(fmt.Sprintf(kSupply, asset), supply[asset])
 	}
 	s.SetBlockTime(g.Time)
 	if g.Governance != nil {

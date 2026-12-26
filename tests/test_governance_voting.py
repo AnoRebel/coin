@@ -34,8 +34,9 @@ def _call(function, *args):
 
 def test_shared_voting_vectors() -> None:
     doc = json.loads(VECTORS.read_text(encoding="utf-8"))
-    params = governance.Params(**doc["params"])
     for case in doc["cases"]:
+        case_params = governance.Params(**{**doc["params"], **case.get("params", {})})
+        kind = case.get("kind", governance.PARAMETER)
         power = governance.new_voting_power()
         power.max_voter_bps = case.get("max_voter_bps", 0)
         power.consortium = case.get("consortium", False)
@@ -70,9 +71,9 @@ def test_shared_voting_vectors() -> None:
                 assert (delegators or {}) == expected, step["voter"]
             elif operation == "vote":
                 if state is None:
-                    state = governance.new(doc["network"], params)
+                    state = governance.new(doc["network"], case_params)
                     proposal = governance.Proposal(
-                        kind=governance.PARAMETER,
+                        kind=kind,
                         proposer="arce-devnet1proposer",
                         nonce=1,
                         actions=[
@@ -84,6 +85,7 @@ def test_shared_voting_vectors() -> None:
                         activation_height=500,
                     )
                     governance.submit(state, proposal, case["total_power"], 100)
+                assert proposal is not None
                 error = _call(
                     governance.cast_vote,
                     state,
@@ -106,6 +108,7 @@ def test_shared_voting_vectors() -> None:
 
         if state is None:
             continue
+        assert proposal is not None
         got = governance.get(state, proposal.id)
         expect = case["expect"]
         if expect.get("status"):

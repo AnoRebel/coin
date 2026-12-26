@@ -14,6 +14,7 @@ import (
 	"strconv"
 
 	"github.com/anorebel/coin/internal/crypto/bls"
+	"github.com/anorebel/coin/internal/safemath"
 	"github.com/anorebel/coin/internal/staking"
 )
 
@@ -171,7 +172,7 @@ func (e *Engine) Downtime(st *staking.State, ev DowntimeEvidence, at uint64) (Re
 	if at > ev.To+e.params.WindowBlocks {
 		return Result{}, fmt.Errorf("%w: evidence window closed at %d", ErrStale, ev.To+e.params.WindowBlocks)
 	}
-	if ev.Missed*10_000 < ev.Total*uint64(e.params.DowntimeThresholdBps) {
+	if safemath.CmpMul(ev.Missed, 10_000, ev.Total, uint64(e.params.DowntimeThresholdBps)) < 0 {
 		return Result{}, fmt.Errorf("%w: missed share below threshold", ErrInsufficient)
 	}
 	if err := e.eligible(st, ev.Validator); err != nil {
@@ -227,12 +228,18 @@ type Split struct {
 // capped, the burn share is a fixed percentage, and the treasury takes the
 // remainder, including any reporter-cap excess.
 func SplitPenalty(slashed uint64, params Params) Split {
-	reporter := slashed * uint64(params.ReporterBps) / 10_000
+	reporter, ok := safemath.MulDiv(slashed, uint64(params.ReporterBps), 10_000)
+	if !ok {
+		panic("slashing: reporter basis-point bound broken")
+	}
 	if params.ReporterCap > 0 && reporter > params.ReporterCap {
 		reporter = params.ReporterCap
 	}
-	burn := slashed * uint64(params.BurnBps) / 10_000
-	if reporter+burn > slashed {
+	burn, ok := safemath.MulDiv(slashed, uint64(params.BurnBps), 10_000)
+	if !ok {
+		panic("slashing: burn basis-point bound broken")
+	}
+	if burn > slashed-reporter {
 		burn = slashed - reporter
 	}
 	return Split{Burn: burn, Reporter: reporter, Treasury: slashed - reporter - burn}

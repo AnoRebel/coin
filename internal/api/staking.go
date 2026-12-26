@@ -24,15 +24,18 @@ func (s *Server) getStake(c *echo.Context) error {
 		return err
 	}
 	address := c.Param("address")
-	st := s.node.State()
-	unbonding, err := st.Unbonding(address)
-	if err != nil {
+	view := stakeView{Address: address}
+	if err := s.node.View(func(st *ledger.State) error {
+		unbonding, err := st.Unbonding(address)
+		if err != nil {
+			return err
+		}
+		view.Stake = st.Stake(address)
+		view.Delegation = st.Delegation(address)
+		view.Unbonding = append([]ledger.UnbondingEntry(nil), unbonding...)
+		return nil
+	}); err != nil {
 		return err
 	}
-	return c.JSON(http.StatusOK, stakeView{
-		Address:    address,
-		Stake:      st.Stake(address),
-		Delegation: st.Delegation(address),
-		Unbonding:  unbonding,
-	})
+	return c.JSON(http.StatusOK, view)
 }

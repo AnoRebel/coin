@@ -144,6 +144,51 @@ func TestVectors(t *testing.T) {
 	}
 }
 
+func TestDowntimeLargeCounts(t *testing.T) {
+	newState := func() *staking.State {
+		const amount = uint64(100_000_000_000_000_000)
+		return &staking.State{
+			Network: "arce:devnet",
+			Params:  staking.Params{MinSelfBond: 1, MinStake: 1, EpochBlocks: 10, UnbondingBlocks: 20},
+			Validators: map[string]*staking.Validator{
+				"v1": {Address: "v1", Status: staking.Active, SelfBond: amount},
+			},
+			Delegations: map[string]map[string]uint64{"v1": {"v1": amount}},
+			Powers:      map[string]uint64{},
+		}
+	}
+	engine, err := New("arce:devnet", Params{
+		WindowBlocks: 100, JailBlocks: 50, DoubleSignBps: 1000,
+		DowntimeBps: 5000, DowntimeThresholdBps: 5000, DowntimeMinBlocks: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const total = uint64(20_000_000_000_000_000)
+	result, err := engine.Downtime(newState(), DowntimeEvidence{
+		Validator: "v1", From: 1, To: total, Missed: total / 2, Total: total,
+	}, total)
+	if err != nil {
+		t.Fatalf("exact threshold: %v", err)
+	}
+	if result.Slashed != 50_000_000_000_000_000 {
+		t.Fatalf("slashed = %d", result.Slashed)
+	}
+	below, err := New("arce:devnet", Params{
+		WindowBlocks: 100, JailBlocks: 50, DoubleSignBps: 1000,
+		DowntimeBps: 5000, DowntimeThresholdBps: 5000, DowntimeMinBlocks: 10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = below.Downtime(newState(), DowntimeEvidence{
+		Validator: "v1", From: 1, To: total, Missed: total/2 - 1, Total: total,
+	}, total)
+	if !errors.Is(err, ErrInsufficient) {
+		t.Fatalf("below threshold: %v", err)
+	}
+}
+
 func assertValidator(t *testing.T, state *staking.State, address string, want validatorWant) {
 	t.Helper()
 	var view staking.ValidatorView

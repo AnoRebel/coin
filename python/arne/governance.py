@@ -198,10 +198,13 @@ def submit(state: State, proposal: Proposal, total_power: int, now: int) -> None
             _fail("invalid", "action type is required")
         if action.type == "code_upgrade" and proposal.kind != CODE_UPGRADE:
             _fail("invalid", "code_upgrade requires a code upgrade proposal")
+        name = action.params.get("name", "")
+        if not isinstance(name, str):
+            name = ""
         if (
             action.type == "set_parameter"
             and proposal.kind != CONSTITUTIONAL
-            and state.invariants.get(action.params.get("name", ""), False)
+            and state.invariants.get(name, False)
         ):
             _fail(
                 "constitutional",

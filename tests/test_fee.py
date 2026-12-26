@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from arne import economics
+from arne import economics, ledger, types
 
 VECTORS = Path(__file__).resolve().parent.parent / "spec" / "vectors" / "fee.json"
 
@@ -82,3 +82,14 @@ def test_shared_vectors() -> None:
             else:
                 assert error is None, step
         assert sponsorship.spent == case["expect"]["spent"], case["name"]
+
+
+def test_ledger_split_fee_large() -> None:
+    state = ledger.State(
+        "arne:devnet", types.chain_id("arne:devnet"), ledger.default_params()
+    )
+    native = types.native_asset("arne:devnet")
+    state._split_fee(native, 10**16)
+    assert state.burned(native) == 5 * 10**15
+    assert state.pool_balance(ledger.POOL_VALIDATORS, native) == 3 * 10**15
+    assert state.pool_balance(ledger.POOL_TREASURY, native) == 2 * 10**15

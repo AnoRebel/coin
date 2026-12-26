@@ -18,6 +18,7 @@ import (
 	"github.com/anorebel/coin/internal/economics"
 	"github.com/anorebel/coin/internal/ledger"
 	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/safemath"
 )
 
 func genesisCmd() *cobra.Command {
@@ -140,10 +141,20 @@ func reviewGenesis(path, vestingPath string) (*genesisReview, error) {
 	}
 
 	totals := map[string]uint64{}
+	overflow := map[string]bool{}
+	addTotal := func(asset string, amount uint64) {
+		total, ok := safemath.Add(totals[asset], amount)
+		if !ok {
+			overflow[asset] = true
+			totals[asset] = ^uint64(0)
+			return
+		}
+		totals[asset] = total
+	}
 	seen := map[string]bool{}
 	dup := ""
 	for _, a := range g.Allocations {
-		totals[a.Asset] += a.Amount
+		addTotal(a.Asset, a.Amount)
 		key := a.Address + "/" + a.Asset
 		if seen[key] {
 			dup = key
@@ -155,7 +166,12 @@ func reviewGenesis(path, vestingPath string) (*genesisReview, error) {
 	}
 	for _, pools := range g.Pools {
 		for asset, amount := range pools {
-			totals[asset] += amount
+			addTotal(asset, amount)
+		}
+	}
+	for _, asset := range sortedKeysOf(overflow) {
+		if overflow[asset] {
+			check("supply "+asset, false, "supply sum overflows 64 bits")
 		}
 	}
 	check("unique allocations", dup == "", "%s", map[bool]string{true: "each address appears once per asset", false: "duplicate allocation " + dup}[dup == ""])

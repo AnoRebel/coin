@@ -278,6 +278,9 @@ func (s *Server) idempotent(next echo.HandlerFunc) echo.HandlerFunc {
 				"Idempotency-Key must be 1-128 letters, digits, _, ., :, or -")
 		}
 
+		if c.Request().ContentLength > maxBody {
+			return apiErr(http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE", "request body above 2 MiB")
+		}
 		var body []byte
 		if c.Request().Body != nil {
 			limited, err := io.ReadAll(io.LimitReader(c.Request().Body, maxBody+1))

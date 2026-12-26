@@ -42,7 +42,7 @@ func DefaultParams() Params {
 
 // Validate checks parameter consistency.
 func (p Params) Validate() error {
-	if p.FeeBurnBps+p.FeeValidatorBps+p.FeeTreasuryBps != 10_000 {
+	if uint64(p.FeeBurnBps)+uint64(p.FeeValidatorBps)+uint64(p.FeeTreasuryBps) != 10_000 {
 		return fmt.Errorf("%w: fee split must total 10000 bps", protocol.ErrValidation)
 	}
 	if p.NativeMaxSupply == 0 || p.MaxBatchItems == 0 {

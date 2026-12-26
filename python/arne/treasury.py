@@ -75,7 +75,10 @@ class TreasuryBook:
             asset=asset, amount=amount, direction=IN, source=source,
             purpose=purpose, at=at,
         )
-        self.balances[asset] = self.balances.get(asset, 0) + amount
+        balance = self.balances.get(asset, 0) + amount
+        if balance > 2**64 - 1:
+            governance._fail("invalid", "balance overflows 64 bits")
+        self.balances[asset] = balance
         self.entries.append(entry)
         return entry
 

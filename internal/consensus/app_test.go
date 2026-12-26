@@ -12,6 +12,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/anorebel/coin/internal/ledger"
 	"github.com/anorebel/coin/internal/node"
 	"github.com/anorebel/coin/internal/protocol"
 	"github.com/anorebel/coin/internal/storage"
@@ -128,7 +129,14 @@ func TestABCIBlockLifecycle(t *testing.T) {
 	if hex.EncodeToString(info.LastBlockAppHash) != hex.EncodeToString(final.AppHash) {
 		t.Fatalf("committed hash %x != finalized %x", info.LastBlockAppHash, final.AppHash)
 	}
-	if bal := app.node.State().Balance(to.Address, protocol.NativeAsset(testNet)); bal != 1_000_000 {
+	var bal uint64
+	if err := app.node.View(func(st *ledger.State) error {
+		bal = st.Balance(to.Address, protocol.NativeAsset(testNet))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if bal != 1_000_000 {
 		t.Fatalf("recipient balance = %d", bal)
 	}
 	data, _ := json.Marshal(map[string]string{"address": to.Address, "asset": protocol.NativeAsset(testNet)})

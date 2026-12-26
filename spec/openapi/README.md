@@ -16,8 +16,14 @@ uvx --from openapi-spec-validator openapi-spec-validator spec/openapi/openapi.js
 
 `POST /rpc` accepts a single call or a batch. Parameters are a JSON object
 (named params); an invalid object is `-32602`. Unknown methods are `-32601`.
-Codes `-32004` (not found), `-32005` (pruned), and the node's stable error codes
-(negative space reserved for the server) are documented in the
+Read methods stay public. `arne_sendRawTransaction` requires the same `write`
+scope and workspace `payment.write` permission (target `/rpc`) as
+`POST /v1/transactions`; a refusal returns `-32001` with `data` set to the REST
+code (`UNAUTHORIZED`, `FORBIDDEN`, or `RATE_LIMITED`) and does not submit. A
+batch decides authorization per call, and each submission after the first
+spends one additional rate-limit token. Codes `-32004` (not found), `-32005`
+(pruned), and the node's stable error codes (negative space reserved for the
+server) are documented in the
 [API reference](../../docs/api-reference.md#errors).
 
 | Method | Params | Result |
@@ -29,7 +35,7 @@ Codes `-32004` (not found), `-32005` (pruned), and the node's stable error codes
 | `arne_getBalance` | `address`, `asset` | base units |
 | `arne_getAccount` | `address` | address, nonce, balances, exists |
 | `arne_listAssets` | none | asset IDs |
-| `arne_sendRawTransaction` | `tx` (base64 or hex envelope) | transaction hash |
+| `arne_sendRawTransaction` | `tx` (base64 or hex envelope) | transaction hash (requires `write` and workspace `payment.write`) |
 | `arne_getTransactionReceipt` | `hash` | receipt |
 | `arne_getProof` | `key` | state proof |
 

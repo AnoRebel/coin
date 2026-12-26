@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anorebel/coin/internal/ledger"
 	"github.com/anorebel/coin/internal/node"
 	"github.com/anorebel/coin/internal/protocol"
 	"github.com/anorebel/coin/internal/shielded"
@@ -18,7 +19,11 @@ import (
 // submitShielded signs, submits, and commits one shielded transaction.
 func submitShielded(t *testing.T, n *node.Node, signer *protocol.KeyPair, typ string, payload map[string]any) {
 	t.Helper()
-	account, _ := n.State().Account(signer.Address)
+	var account ledger.AccountInfo
+	_ = n.View(func(st *ledger.State) error {
+		account, _ = st.Account(signer.Address)
+		return nil
+	})
 	now := uint64(time.Now().Unix())
 	tx := protocol.Tx{
 		Version: 1, Network: testNetwork, Chain: "arne-devnet-1", Type: typ, Signer: signer.Address,

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/anorebel/coin/internal/ledger"
@@ -277,6 +278,122 @@ func TestLedgerVectors(t *testing.T) {
 			want := step.Receipts[i]
 			if r.Success != want.Success || string(r.Code) != want.Code || r.Fee != want.Fee {
 				t.Fatalf("block %d receipt %d = %+v want %+v", step.Block, i, r, want)
+			}
+		}
+	}
+}
+
+func TestSupplyVectors(t *testing.T) {
+	type supplyGenesis struct {
+		Time        uint64                       `json:"time"`
+		Params      ledger.Params                `json:"params"`
+		Assets      []protocol.Asset             `json:"assets"`
+		Allocations []ledger.Allocation          `json:"allocations"`
+		Pools       map[string]map[string]uint64 `json:"pools"`
+	}
+	var f struct {
+		Network      string `json:"network"`
+		Chain        string `json:"chain"`
+		Mnemonic     string `json:"mnemonic"`
+		GenesisCases []struct {
+			Name          string        `json:"name"`
+			Genesis       supplyGenesis `json:"genesis"`
+			Accept        bool          `json:"accept"`
+			ErrorContains string        `json:"error_contains"`
+			StateRoot     string        `json:"state_root"`
+		} `json:"genesis_cases"`
+		MintCases []struct {
+			Name    string        `json:"name"`
+			Genesis supplyGenesis `json:"genesis"`
+			Blocks  []struct {
+				Block uint64 `json:"block"`
+				Time  uint64 `json:"time"`
+				Txs   []struct {
+					Signer string `json:"signer"`
+					CBOR   string `json:"cbor"`
+				} `json:"txs"`
+				Receipts []struct {
+					Success bool   `json:"success"`
+					Code    string `json:"code"`
+					Fee     uint64 `json:"fee"`
+				} `json:"receipts"`
+				StateRoot string `json:"state_root"`
+			} `json:"blocks"`
+		} `json:"mint_cases"`
+	}
+	load(t, "supply.json", &f)
+	buildGenesis := func(g supplyGenesis) ledger.Genesis {
+		return ledger.Genesis{
+			Network: f.Network, Chain: f.Chain, Time: g.Time, Params: g.Params,
+			Assets: g.Assets, Allocations: g.Allocations, Pools: g.Pools,
+		}
+	}
+	for _, c := range f.GenesisCases {
+		st, err := ledger.NewGenesis(buildGenesis(c.Genesis))
+		if c.Accept {
+			if err != nil {
+				t.Fatalf("%s: %v", c.Name, err)
+			}
+			root := st.Root()
+			if got := hex.EncodeToString(root[:]); got != c.StateRoot {
+				t.Fatalf("%s: root %s want %s", c.Name, got, c.StateRoot)
+			}
+			continue
+		}
+		if err == nil {
+			t.Fatalf("%s: genesis accepted", c.Name)
+		}
+		if !strings.Contains(err.Error(), c.ErrorContains) {
+			t.Fatalf("%s: error %q missing %q", c.Name, err, c.ErrorContains)
+		}
+	}
+	indices := map[string]uint32{"alice": 0, "bob": 1, "carol": 2}
+	proposer, err := protocol.KeyPairFromMnemonic(f.Mnemonic, "", 0, 0, 0, f.Network)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range f.MintCases {
+		st, err := ledger.NewGenesis(buildGenesis(c.Genesis))
+		if err != nil {
+			t.Fatalf("%s: %v", c.Name, err)
+		}
+		for _, block := range c.Blocks {
+			var txs []protocol.Tx
+			for _, vtx := range block.Txs {
+				raw, _ := hex.DecodeString(vtx.CBOR)
+				m, err := protocol.DecodeMap(raw)
+				if err != nil {
+					t.Fatal(err)
+				}
+				tx, err := protocol.TxFromCBOR(m)
+				if err != nil {
+					t.Fatal(err)
+				}
+				kp, err := protocol.KeyPairFromMnemonic(f.Mnemonic, "", 0, 0, indices[vtx.Signer], f.Network)
+				if err != nil {
+					t.Fatal(err)
+				}
+				tx.Signatures = nil
+				if err := tx.Sign(kp); err != nil {
+					t.Fatal(err)
+				}
+				txs = append(txs, tx)
+			}
+			blk, receipts, err := st.ApplyBlock(txs, block.Time, block.Block, proposer.Address)
+			if err != nil {
+				t.Fatalf("%s block %d: %v", c.Name, block.Block, err)
+			}
+			if blk.StateRoot != block.StateRoot {
+				t.Fatalf("%s block %d: root %s want %s", c.Name, block.Block, blk.StateRoot, block.StateRoot)
+			}
+			if len(receipts) != len(block.Receipts) {
+				t.Fatalf("%s block %d: receipts %d want %d", c.Name, block.Block, len(receipts), len(block.Receipts))
+			}
+			for i, r := range receipts {
+				want := block.Receipts[i]
+				if r.Success != want.Success || string(r.Code) != want.Code || r.Fee != want.Fee {
+					t.Fatalf("%s block %d receipt %d = %+v want %+v", c.Name, block.Block, i, r, want)
+				}
 			}
 		}
 	}

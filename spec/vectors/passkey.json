@@ -534,5 +534,245 @@
       "signature": "oF+I8bIr3JadtTUVNGYLZpZkg9H+4st3/vQxU68/jjlLp6mbzndIe85m9HVgDNJX2nfJ38isrrveHW1737ULAA==",
       "error": "signature"
     }
+  ],
+  "sequences": [
+    {
+      "name": "accept then replay",
+      "credentials": [
+        {
+          "id": "throwaway-1",
+          "account": "arce:mainnet:team",
+          "rpid": "coin.anorebel.net",
+          "origin": "https://coin.anorebel.net",
+          "alg": "ed25519",
+          "public_key": "5bdf2206c19730db92bd5d8f7e5f2b9af36227ccd7b2ed5c14c89150656c70a9",
+          "user_verification": true,
+          "counter": 0
+        }
+      ],
+      "steps": [
+        {
+          "op": "authorize",
+          "credential_id": "throwaway-1",
+          "scope": {
+            "purpose": "session",
+            "payload": "",
+            "expires_at": 1700000600,
+            "nonce": "seq-1"
+          },
+          "at": 1700000100,
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiM194Y3VNeHVMMDNRNDE3bllSbF9TV24zbTFaOURFbW1PQWtMeFVqbDcyOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29pbi5hbm9yZWJlbC5uZXQifQ==",
+          "authenticator_data": "kvbj9jrMlWWkIzOR3u6eeKlzC2fB12FrAXd4H4LtA1oFAAAAAA==",
+          "signature": "zguKPMZY//cGfEag4uLSW2V8dbr2ZQNa2J/OM9LMR+prOOdlnWaJgBKDIsT0k2iKKkRq4+Jc+vQO+tK4ORVaAQ=="
+        },
+        {
+          "op": "authorize",
+          "credential_id": "throwaway-1",
+          "scope": {
+            "purpose": "session",
+            "payload": "",
+            "expires_at": 1700000600,
+            "nonce": "seq-1"
+          },
+          "at": 1700000101,
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiM194Y3VNeHVMMDNRNDE3bllSbF9TV24zbTFaOURFbW1PQWtMeFVqbDcyOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29pbi5hbm9yZWJlbC5uZXQifQ==",
+          "authenticator_data": "kvbj9jrMlWWkIzOR3u6eeKlzC2fB12FrAXd4H4LtA1oFAAAAAA==",
+          "signature": "zguKPMZY//cGfEag4uLSW2V8dbr2ZQNa2J/OM9LMR+prOOdlnWaJgBKDIsT0k2iKKkRq4+Jc+vQO+tK4ORVaAQ==",
+          "error": "replay"
+        }
+      ]
+    },
+    {
+      "name": "bad signature then accept",
+      "credentials": [
+        {
+          "id": "throwaway-1",
+          "account": "arce:mainnet:team",
+          "rpid": "coin.anorebel.net",
+          "origin": "https://coin.anorebel.net",
+          "alg": "ed25519",
+          "public_key": "5bdf2206c19730db92bd5d8f7e5f2b9af36227ccd7b2ed5c14c89150656c70a9",
+          "user_verification": true,
+          "counter": 0
+        }
+      ],
+      "steps": [
+        {
+          "op": "authorize",
+          "credential_id": "throwaway-1",
+          "scope": {
+            "purpose": "session",
+            "payload": "",
+            "expires_at": 1700000600,
+            "nonce": "seq-1"
+          },
+          "at": 1700000100,
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiM194Y3VNeHVMMDNRNDE3bllSbF9TV24zbTFaOURFbW1PQWtMeFVqbDcyOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29pbi5hbm9yZWJlbC5uZXQifQ==",
+          "authenticator_data": "kvbj9jrMlWWkIzOR3u6eeKlzC2fB12FrAXd4H4LtA1oFAAAAAA==",
+          "signature": "zwuKPMZY//cGfEag4uLSW2V8dbr2ZQNa2J/OM9LMR+prOOdlnWaJgBKDIsT0k2iKKkRq4+Jc+vQO+tK4ORVaAQ==",
+          "error": "signature"
+        },
+        {
+          "op": "authorize",
+          "credential_id": "throwaway-1",
+          "scope": {
+            "purpose": "session",
+            "payload": "",
+            "expires_at": 1700000600,
+            "nonce": "seq-1"
+          },
+          "at": 1700000101,
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiM194Y3VNeHVMMDNRNDE3bllSbF9TV24zbTFaOURFbW1PQWtMeFVqbDcyOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29pbi5hbm9yZWJlbC5uZXQifQ==",
+          "authenticator_data": "kvbj9jrMlWWkIzOR3u6eeKlzC2fB12FrAXd4H4LtA1oFAAAAAA==",
+          "signature": "zguKPMZY//cGfEag4uLSW2V8dbr2ZQNa2J/OM9LMR+prOOdlnWaJgBKDIsT0k2iKKkRq4+Jc+vQO+tK4ORVaAQ=="
+        }
+      ]
+    },
+    {
+      "name": "same scope with a new nonce accepted",
+      "credentials": [
+        {
+          "id": "throwaway-1",
+          "account": "arce:mainnet:team",
+          "rpid": "coin.anorebel.net",
+          "origin": "https://coin.anorebel.net",
+          "alg": "ed25519",
+          "public_key": "5bdf2206c19730db92bd5d8f7e5f2b9af36227ccd7b2ed5c14c89150656c70a9",
+          "user_verification": true,
+          "counter": 0
+        }
+      ],
+      "steps": [
+        {
+          "op": "authorize",
+          "credential_id": "throwaway-1",
+          "scope": {
+            "purpose": "session",
+            "payload": "",
+            "expires_at": 1700000600,
+            "nonce": "seq-1"
+          },
+          "at": 1700000100,
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiM194Y3VNeHVMMDNRNDE3bllSbF9TV24zbTFaOURFbW1PQWtMeFVqbDcyOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29pbi5hbm9yZWJlbC5uZXQifQ==",
+          "authenticator_data": "kvbj9jrMlWWkIzOR3u6eeKlzC2fB12FrAXd4H4LtA1oFAAAAAA==",
+          "signature": "zguKPMZY//cGfEag4uLSW2V8dbr2ZQNa2J/OM9LMR+prOOdlnWaJgBKDIsT0k2iKKkRq4+Jc+vQO+tK4ORVaAQ=="
+        },
+        {
+          "op": "authorize",
+          "credential_id": "throwaway-1",
+          "scope": {
+            "purpose": "session",
+            "payload": "",
+            "expires_at": 1700000600,
+            "nonce": "seq-2"
+          },
+          "at": 1700000101,
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiaG8wUHl2SGtBUDdoR0JnbkVwV0NsVzV2bWdxQkI2YTY4aDY2clYxcU0xUSIsIm9yaWdpbiI6Imh0dHBzOi8vY29pbi5hbm9yZWJlbC5uZXQifQ==",
+          "authenticator_data": "kvbj9jrMlWWkIzOR3u6eeKlzC2fB12FrAXd4H4LtA1oFAAAAAA==",
+          "signature": "xbj2OZk7gLklMaHNAjdTvAOXmY4X0BsGfbEGf6wAKA4p7D0TaN5E3ftqHljEKhifI5KHN/Aa40WoXJvflz7uAQ=="
+        }
+      ]
+    },
+    {
+      "name": "second credential on same scope accepted",
+      "credentials": [
+        {
+          "id": "throwaway-1",
+          "account": "arce:mainnet:team",
+          "rpid": "coin.anorebel.net",
+          "origin": "https://coin.anorebel.net",
+          "alg": "ed25519",
+          "public_key": "5bdf2206c19730db92bd5d8f7e5f2b9af36227ccd7b2ed5c14c89150656c70a9",
+          "user_verification": true,
+          "counter": 0
+        },
+        {
+          "id": "throwaway-2",
+          "account": "arce:mainnet:team",
+          "rpid": "coin.anorebel.net",
+          "origin": "https://coin.anorebel.net",
+          "alg": "ed25519",
+          "public_key": "3938aa94a5a38ea503f1150df06e371f3b80555e06f4ceed5dfb45cac06674c2",
+          "user_verification": true,
+          "counter": 0
+        }
+      ],
+      "steps": [
+        {
+          "op": "authorize",
+          "credential_id": "throwaway-1",
+          "scope": {
+            "purpose": "session",
+            "payload": "",
+            "expires_at": 1700000600,
+            "nonce": "seq-1"
+          },
+          "at": 1700000100,
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiM194Y3VNeHVMMDNRNDE3bllSbF9TV24zbTFaOURFbW1PQWtMeFVqbDcyOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29pbi5hbm9yZWJlbC5uZXQifQ==",
+          "authenticator_data": "kvbj9jrMlWWkIzOR3u6eeKlzC2fB12FrAXd4H4LtA1oFAAAAAA==",
+          "signature": "zguKPMZY//cGfEag4uLSW2V8dbr2ZQNa2J/OM9LMR+prOOdlnWaJgBKDIsT0k2iKKkRq4+Jc+vQO+tK4ORVaAQ=="
+        },
+        {
+          "op": "authorize",
+          "credential_id": "throwaway-2",
+          "scope": {
+            "purpose": "session",
+            "payload": "",
+            "expires_at": 1700000600,
+            "nonce": "seq-1"
+          },
+          "at": 1700000101,
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiM194Y3VNeHVMMDNRNDE3bllSbF9TV24zbTFaOURFbW1PQWtMeFVqbDcyOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29pbi5hbm9yZWJlbC5uZXQifQ==",
+          "authenticator_data": "kvbj9jrMlWWkIzOR3u6eeKlzC2fB12FrAXd4H4LtA1oFAAAAAA==",
+          "signature": "H/nf91vDI2ns80DWRJzmpg3pNzF0d6CgCEokYvUBsYFSwWtokuhoQZLHbyHPaLZGk8YlJJSXJKMymdjZu8YQAg=="
+        }
+      ]
+    },
+    {
+      "name": "presenting after expiry gives expired",
+      "credentials": [
+        {
+          "id": "throwaway-1",
+          "account": "arce:mainnet:team",
+          "rpid": "coin.anorebel.net",
+          "origin": "https://coin.anorebel.net",
+          "alg": "ed25519",
+          "public_key": "5bdf2206c19730db92bd5d8f7e5f2b9af36227ccd7b2ed5c14c89150656c70a9",
+          "user_verification": true,
+          "counter": 0
+        }
+      ],
+      "steps": [
+        {
+          "op": "authorize",
+          "credential_id": "throwaway-1",
+          "scope": {
+            "purpose": "session",
+            "payload": "",
+            "expires_at": 1700000600,
+            "nonce": "seq-1"
+          },
+          "at": 1700000590,
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiM194Y3VNeHVMMDNRNDE3bllSbF9TV24zbTFaOURFbW1PQWtMeFVqbDcyOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29pbi5hbm9yZWJlbC5uZXQifQ==",
+          "authenticator_data": "kvbj9jrMlWWkIzOR3u6eeKlzC2fB12FrAXd4H4LtA1oFAAAAAA==",
+          "signature": "zguKPMZY//cGfEag4uLSW2V8dbr2ZQNa2J/OM9LMR+prOOdlnWaJgBKDIsT0k2iKKkRq4+Jc+vQO+tK4ORVaAQ=="
+        },
+        {
+          "op": "authorize",
+          "credential_id": "throwaway-1",
+          "scope": {
+            "purpose": "session",
+            "payload": "",
+            "expires_at": 1700000600,
+            "nonce": "seq-1"
+          },
+          "at": 1700000600,
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiM194Y3VNeHVMMDNRNDE3bllSbF9TV24zbTFaOURFbW1PQWtMeFVqbDcyOCIsIm9yaWdpbiI6Imh0dHBzOi8vY29pbi5hbm9yZWJlbC5uZXQifQ==",
+          "authenticator_data": "kvbj9jrMlWWkIzOR3u6eeKlzC2fB12FrAXd4H4LtA1oFAAAAAA==",
+          "signature": "zguKPMZY//cGfEag4uLSW2V8dbr2ZQNa2J/OM9LMR+prOOdlnWaJgBKDIsT0k2iKKkRq4+Jc+vQO+tK4ORVaAQ==",
+          "error": "expired"
+        }
+      ]
+    }
   ]
 }

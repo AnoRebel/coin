@@ -43,10 +43,10 @@ func (s *State) actionShieldedPolicy(action governance.Action, proposal *governa
 	}
 	ps, err := policy.Parse([]byte(doc))
 	if err != nil {
-		return nil, txErr(CodeInvalidPayload, "%v", err)
+		return nil, txErr(CodeInvalidPayload, "invalid policy document")
 	}
 	if ps.Network != s.Network {
-		return nil, txErr(CodeInvalidPayload, "policy network %q does not match %q", ps.Network, s.Network)
+		return nil, txErr(CodeInvalidPayload, "policy network %s does not match %s", ps.Network, s.Network)
 	}
 	if err := validateShieldedPolicy(ps); err != nil {
 		return nil, txErr(CodeInvalidPayload, "%v", err)
@@ -68,7 +68,7 @@ func validateShieldedPolicy(ps *policy.PolicySet) error {
 	check := func(requirements []string) error {
 		for _, requirement := range requirements {
 			if _, ok := shielded.AttestationKey(requirement); !ok {
-				return fmt.Errorf("requirement %q must be %s<64 hex>", requirement, shielded.AttestationPrefix)
+				return fmt.Errorf("requirement %s must be %s<64 hex>", requirement, shielded.AttestationPrefix)
 			}
 		}
 		return nil

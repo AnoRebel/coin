@@ -56,6 +56,25 @@ func TestTreasurySpendAction(t *testing.T) {
 	}
 }
 
+func TestTreasuryBookOverflow(t *testing.T) {
+	book := NewTreasuryBook()
+	if _, err := book.Deposit("arce", ^uint64(0), "fees", "income", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := book.Deposit("arce", 1, "fees", "income", 2); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("deposit overflow: %v", err)
+	}
+	if err := book.SetBudget("grants", "arce", ^uint64(0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := book.Spend("p1", "arce", ^uint64(0), "r", "grant", "grants", 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := book.Spend("p2", "arce", 1, "r", "grant", "grants", 4); !errors.Is(err, ErrBudget) {
+		t.Fatalf("spend overflow: %v", err)
+	}
+}
+
 func TestTreasuryRejectsNonTreasuryProposal(t *testing.T) {
 	treasury := NewTreasuryBook()
 	if err := treasury.SetBudget("grants", "arce", 500); err != nil {

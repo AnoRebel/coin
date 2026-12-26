@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"unicode/utf8"
 )
 
 // Canonical CBOR (RFC 8949 §4.2.1) with a restricted type set:
@@ -59,6 +60,9 @@ func appendCBOR(dst []byte, v any, depth int) ([]byte, error) {
 	case int32:
 		return appendCBOR(dst, int64(x), depth)
 	case string:
+		if !utf8.ValidString(x) {
+			return nil, fmt.Errorf("%w: invalid UTF-8", ErrCBORType)
+		}
 		dst = appendHead(dst, 3, uint64(len(x)))
 		return append(dst, x...), nil
 	case []byte:
@@ -187,6 +191,9 @@ func decodeItem(b []byte, off, depth int) (any, int, error) {
 		end := next + int(val)
 		if major == 2 {
 			return append([]byte(nil), b[next:end]...), end, nil
+		}
+		if !utf8.Valid(b[next:end]) {
+			return nil, 0, fmt.Errorf("%w: invalid UTF-8", ErrCBORType)
 		}
 		return string(b[next:end]), end, nil
 	case 4:

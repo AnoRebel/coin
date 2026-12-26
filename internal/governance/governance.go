@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/anorebel/coin/internal/safemath"
 )
 
 // Kind is a proposal category. Constitutional proposals need a higher
@@ -320,7 +322,7 @@ func (s *State) Advance(now uint64) []string {
 
 func (s *State) tally(p *Proposal) {
 	cast := p.Yes + p.No + p.Abstain
-	if cast*10_000 < p.TotalPower*uint64(s.Params.QuorumBps) {
+	if safemath.CmpMul(cast, 10_000, p.TotalPower, uint64(s.Params.QuorumBps)) < 0 {
 		p.Status = Rejected
 		return
 	}
@@ -329,7 +331,7 @@ func (s *State) tally(p *Proposal) {
 		threshold = uint64(s.Params.ConstitutionalThresholdBps)
 	}
 	decided := p.Yes + p.No
-	if decided == 0 || p.Yes*10_000 < decided*threshold {
+	if decided == 0 || safemath.CmpMul(p.Yes, 10_000, decided, threshold) < 0 {
 		p.Status = Rejected
 		return
 	}
@@ -378,7 +380,8 @@ func (s *State) cast(id, voter string, option Option, weight uint64, role string
 			return fmt.Errorf("%w: delegator %s already voted", ErrVoted, delegator)
 		}
 	}
-	if p.Yes+p.No+p.Abstain+weight > p.TotalPower {
+	cast := p.Yes + p.No + p.Abstain
+	if weight > p.TotalPower-cast {
 		return fmt.Errorf("%w: cast above snapshot power", ErrPower)
 	}
 	p.Votes[voter] = Vote{Option: option, Weight: weight, At: now, Role: role, Delegators: delegators}

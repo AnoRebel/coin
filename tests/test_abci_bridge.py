@@ -7,8 +7,10 @@ import io
 import json
 import subprocess
 import sys
+import threading
 import time
 
+import pytest
 from arne import abci, cbor, ledger, node, types
 from arne.keys import keypair_from_mnemonic
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -48,6 +50,38 @@ def _call(app: abci.App, request: dict) -> dict:
     out = io.BytesIO()
     abci.serve(app, io.BytesIO((json.dumps(request) + "\n").encode()), out)
     return json.loads(out.getvalue())
+
+
+def test_genesis_document_keeps_governance_parameters() -> None:
+    from arne import governance as gov
+
+    app_state = json.loads(_genesis_json())
+    plain = abci.genesis_from_document({"chain_id": CHAIN, "app_state": app_state})
+    app_state = dict(app_state)
+    app_state["governance"] = {**gov.default_params().__dict__, "quorum_bps": 4000}
+    with_governance = abci.genesis_from_document(
+        {"chain_id": CHAIN, "app_state": app_state}
+    )
+    assert plain.governance is None
+    assert with_governance.governance is not None
+    assert with_governance.governance.quorum_bps == 4000
+    assert ledger.new_genesis(plain).root() != ledger.new_genesis(with_governance).root()
+
+    partial = dict(app_state, governance={"min_deposit": 7})
+    parsed = abci.genesis_from_document({"chain_id": CHAIN, "app_state": partial})
+    assert parsed.governance is not None
+    assert parsed.governance.min_deposit == 7
+    assert parsed.governance.timelock == 0
+    assert parsed.governance.deposit_period == 0
+
+    with pytest.raises(ValueError, match="must be an object"):
+        abci.genesis_from_document(
+            {"chain_id": CHAIN, "app_state": dict(app_state, governance=[])}
+        )
+    with pytest.raises(ValueError, match="non-negative integer"):
+        abci.genesis_from_document(
+            {"chain_id": CHAIN, "app_state": dict(app_state, governance={"timelock": -1})}
+        )
 
 
 def test_rotation_becomes_a_validator_update_and_survives_restart(tmp_path) -> None:
@@ -120,6 +154,98 @@ def test_bridge_writes_only_protocol_lines(tmp_path) -> None:
     assert len(lines) == 1, lines
     assert json.loads(lines[0])["height"] == 0
     assert b"stray output" in result.stderr
+
+
+def _transfer_tx(funder) -> bytes:
+    now = int(time.time())
+    tx = types.Tx(
+        version=1, network=NETWORK, chain=CHAIN, tx_type=types.TX_TRANSFER,
+        signer=funder.address, nonce=0, created_at=now, expires_at=now + 3600,
+        fee_asset="arce:devnet", max_fee=10_000,
+        payload={"asset": "arce:devnet", "to": funder.address, "amount": 5_000_000},
+    )
+    tx.sign(funder)
+    return cbor.encode(tx.to_cbor())
+
+
+def _pause_simulation(app: abci.App, raw: bytes, monkeypatch):
+    started, release = threading.Event(), threading.Event()
+    original = app.node.state._exec_transfer
+
+    def paused(tx_arg, now_arg, receipt_arg):
+        original(tx_arg, now_arg, receipt_arg)
+        started.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(app.node.state, "_exec_transfer", paused)
+    result = {}
+
+    def simulate() -> None:
+        result["receipt"] = app.node.simulate(raw)
+
+    thread = threading.Thread(target=simulate)
+    thread.start()
+    assert started.wait(5)
+    return release, thread, result
+
+
+def test_info_and_finalize_return_committed_root_during_simulation(
+    monkeypatch,
+) -> None:
+    app = abci.App(_genesis(), node.MemoryStore())
+    app.init_chain(CHAIN, [])
+    reply = app.finalize_block([], 1, int(time.time()), "")
+    app.commit()
+    committed = reply["app_hash"]
+    funder = keypair_from_mnemonic(MNEMONIC, "", 0, 0, 0, NETWORK)
+    raw = _transfer_tx(funder)
+
+    # app.info() must wait for the paused simulation and report the committed root.
+    release, sim_thread, simulated = _pause_simulation(app, raw, monkeypatch)
+    info_reply = {}
+
+    def read_info() -> None:
+        info_reply["result"] = app.info()
+
+    reader = threading.Thread(target=read_info)
+    reader.start()
+    reader.join(0.5)
+    release.set()
+    sim_thread.join(5)
+    reader.join(5)
+    assert simulated["receipt"].success
+    assert info_reply["result"] == {"height": 1, "app_hash": committed}
+
+    # finalize_block must return the finalized block's own state root, not a
+    # root mutated by a simulation that starts after it finishes.
+    original_finalize = app.node.finalize_txs
+    finalized = threading.Event()
+    proceed = threading.Event()
+    captured = {}
+
+    def paused_finalize(raws, height, now, proposer):
+        block, receipts = original_finalize(raws, height, now, proposer)
+        captured["block"] = block
+        finalized.set()
+        assert proceed.wait(5)
+        return block, receipts
+
+    monkeypatch.setattr(app.node, "finalize_txs", paused_finalize)
+    final_reply = {}
+
+    def finalize() -> None:
+        final_reply["result"] = app.finalize_block([], 2, int(time.time()), "")
+
+    final_thread = threading.Thread(target=finalize)
+    final_thread.start()
+    assert finalized.wait(5)
+    release2, sim_thread2, simulated2 = _pause_simulation(app, raw, monkeypatch)
+    proceed.set()
+    final_thread.join(5)
+    release2.set()
+    sim_thread2.join(5)
+    assert simulated2["receipt"].success
+    assert final_reply["result"]["app_hash"] == captured["block"].state_root
 
 
 def _genesis_json() -> str:

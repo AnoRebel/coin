@@ -8,6 +8,11 @@
 // origin, relying party, or after its expiry. The credential public key is
 // stored at enrollment; no root account key ever reaches the authenticator.
 //
+// A successful assertion authorizes once: the credential ID and challenge are
+// remembered until the scope expires and a repeat reports ErrReplay, even when
+// the authenticator counter is zero. That record is in memory and per process;
+// a restart or several verifiers need short scopes or shared nonce storage.
+//
 // The package verifies assertions. It does not parse attestation objects or
 // COSE keys: the enrolling layer extracts the credential ID, algorithm, and
 // public key and passes them in.
@@ -59,6 +64,7 @@ var (
 	ErrAuthenticatorData = errors.New("passkey: invalid authenticator data")
 	ErrCounter           = errors.New("passkey: counter did not advance")
 	ErrSignature         = errors.New("passkey: bad signature")
+	ErrReplay            = errors.New("passkey: assertion replay")
 )
 
 // Scope is what an assertion is allowed to authorize.
@@ -156,15 +162,23 @@ type clientData struct {
 	Origin    string `json:"origin"`
 }
 
-// Manager holds enrolled credentials and their signature counters.
+type replayKey struct {
+	credentialID string
+	challenge    string
+}
+
+// Manager holds enrolled credentials and their signature counters. It also
+// remembers used challenges until their scope expires so an assertion
+// authorizes once even when its counter is zero.
 type Manager struct {
 	mu          sync.Mutex
 	credentials map[string]Credential
+	used        map[replayKey]uint64
 }
 
 // NewManager creates an empty registry.
 func NewManager() (*Manager, error) {
-	return &Manager{credentials: map[string]Credential{}}, nil
+	return &Manager{credentials: map[string]Credential{}, used: map[replayKey]uint64{}}, nil
 }
 
 // Enroll records a credential. Re-enrolling the same ID is rejected.
@@ -207,6 +221,14 @@ func (m *Manager) Authorize(id string, scope Scope, assertion Assertion, now uin
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.used == nil {
+		m.used = map[replayKey]uint64{}
+	}
+	for key, expires := range m.used {
+		if now >= expires {
+			delete(m.used, key)
+		}
+	}
 	credential, ok := m.credentials[id]
 	if !ok {
 		return Credential{}, ErrCredential
@@ -248,6 +270,11 @@ func (m *Manager) Authorize(id string, scope Scope, assertion Assertion, now uin
 	if !verifySignature(credential, assertion) {
 		return Credential{}, ErrSignature
 	}
+	replay := replayKey{credentialID: id, challenge: expected}
+	if _, seen := m.used[replay]; seen {
+		return Credential{}, ErrReplay
+	}
+	m.used[replay] = scope.ExpiresAt
 	if counter > credential.Counter {
 		credential.Counter = counter
 		m.credentials[id] = credential

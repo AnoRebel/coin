@@ -134,6 +134,40 @@ func TestVectors(t *testing.T) {
 	}
 }
 
+func TestPenalizeLargeStake(t *testing.T) {
+	state, err := New("arce:devnet", Params{MinSelfBond: 1, MinStake: 1, EpochBlocks: 10, UnbondingBlocks: 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const amount = uint64(100_000_000_000_000_000)
+	state.Validators["v1"] = &Validator{Address: "v1", Status: Active, SelfBond: amount}
+	state.Delegations["v1"] = map[string]uint64{"v1": amount}
+	state.Unbonding = []UnbondingEntry{{Validator: "v1", Delegator: "d1", Amount: amount, Release: 100}}
+	penalty, err := state.Penalize("v1", 5000, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if penalty.Delegators["v1"] != 50_000_000_000_000_000 || penalty.Delegators["d1"] != 50_000_000_000_000_000 {
+		t.Fatalf("cuts = %+v", penalty.Delegators)
+	}
+	if penalty.Total != 100_000_000_000_000_000 {
+		t.Fatalf("total = %d", penalty.Total)
+	}
+	sum := uint64(0)
+	for _, cut := range penalty.Delegators {
+		sum += cut
+	}
+	if penalty.Total != sum {
+		t.Fatalf("total %d != sum %d", penalty.Total, sum)
+	}
+	if state.Validators["v1"].SelfBond != 50_000_000_000_000_000 {
+		t.Fatalf("self bond = %d", state.Validators["v1"].SelfBond)
+	}
+	if state.Unbonding[0].Amount != 50_000_000_000_000_000 {
+		t.Fatalf("unbonding = %d", state.Unbonding[0].Amount)
+	}
+}
+
 func apply(s *State, step vectorStep) error {
 	switch step.Op {
 	case "register":

@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"strconv"
 	"strings"
+
+	"github.com/anorebel/coin/internal/safemath"
 )
 
 var (
@@ -86,7 +89,11 @@ func (t *TreasuryBook) Deposit(asset string, amount uint64, source, purpose stri
 	if t.Balances == nil {
 		t.Balances = map[string]uint64{}
 	}
-	t.Balances[asset] += amount
+	balance, ok := safemath.Add(t.Balances[asset], amount)
+	if !ok {
+		return TreasuryEntry{}, fmt.Errorf("%w: balance overflows 64 bits", ErrInvalid)
+	}
+	t.Balances[asset] = balance
 	t.Entries = append(t.Entries, e)
 	return e, nil
 }
@@ -104,14 +111,15 @@ func (t *TreasuryBook) Spend(proposal, asset string, amount uint64, recipient, p
 	if !ok {
 		return TreasuryEntry{}, fmt.Errorf("%w: category %s has no limit in %s", ErrBudget, category, asset)
 	}
-	var spent uint64
+	spent := new(big.Int)
 	for _, e := range t.Entries {
 		if e.Direction == "out" && e.Category == category && e.Asset == asset {
-			spent += e.Amount
+			spent.Add(spent, new(big.Int).SetUint64(e.Amount))
 		}
 	}
-	if spent+amount > limit {
-		return TreasuryEntry{}, fmt.Errorf("%w: %s would spend %d of %d in %s", ErrBudget, category, spent+amount, limit, asset)
+	total := new(big.Int).Add(spent, new(big.Int).SetUint64(amount))
+	if total.Cmp(new(big.Int).SetUint64(limit)) > 0 {
+		return TreasuryEntry{}, fmt.Errorf("%w: %s would spend %s of %d in %s", ErrBudget, category, total.String(), limit, asset)
 	}
 	if t.Balances[asset] < amount {
 		return TreasuryEntry{}, fmt.Errorf("%w: %d available, %d requested", ErrOverspend, t.Balances[asset], amount)

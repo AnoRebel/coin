@@ -3,11 +3,20 @@ package ledger
 import (
 	"errors"
 	"fmt"
+	"math"
+	"math/big"
 	"strings"
+	"unicode"
 
 	"github.com/anorebel/coin/internal/governance"
 	"github.com/anorebel/coin/internal/protocol"
 )
+
+func blankText(s string) bool {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f)
+	}) == ""
+}
 
 // govErr maps governance outcomes onto stable ledger error codes.
 func govErr(err error) error {
@@ -92,7 +101,7 @@ func (s *State) AdvanceGovernance(now uint64) error {
 func payloadActions(m map[string]any) ([]governance.Action, error) {
 	raw, ok := m["actions"]
 	if !ok {
-		return nil, txErr(CodeInvalidPayload, "actions required")
+		return nil, txErr(CodeInvalidPayload, "actions must be a non-empty array")
 	}
 	items, ok := raw.([]any)
 	if !ok || len(items) == 0 {
@@ -106,7 +115,7 @@ func payloadActions(m map[string]any) ([]governance.Action, error) {
 		}
 		typ, err := payloadString(am, "type")
 		if err != nil {
-			return nil, txErr(CodeInvalidPayload, "action %d: %v", i, err)
+			return nil, txErr(CodeInvalidPayload, "action %d type must be text", i)
 		}
 		action := governance.Action{Type: typ}
 		if rawParams, ok := am["params"]; ok {
@@ -124,7 +133,7 @@ func payloadActions(m map[string]any) ([]governance.Action, error) {
 func (s *State) execSubmitProposal(tx protocol.Tx, now uint64, r *Receipt) error {
 	kind, err := payloadString(tx.Payload, "kind")
 	if err != nil {
-		return txErr(CodeInvalidPayload, "%v", err)
+		return err
 	}
 	deposit, err := payloadUint(tx.Payload, "deposit")
 	if err != nil {
@@ -307,7 +316,7 @@ func (s *State) governanceRegistry() *governance.Registry {
 func (s *State) actionSetParameter(action governance.Action, _ *governance.Proposal) (func(), error) {
 	name, err := payloadString(action.Params, "name")
 	if err != nil {
-		return nil, txErr(CodeInvalidPayload, "%v", err)
+		return nil, err
 	}
 	value, err := payloadUint(action.Params, "value")
 	if err != nil {
@@ -338,8 +347,14 @@ func (s *State) actionSetParameter(action governance.Action, _ *governance.Propo
 		}
 		next.FeeTreasuryBps = uint32(value)
 	case "max_memo_bytes":
+		if value > math.MaxInt {
+			return nil, txErr(CodeInvalidPayload, "max_memo_bytes above max_int")
+		}
 		next.MaxMemoBytes = int(value)
 	case "max_batch_items":
+		if value > math.MaxInt {
+			return nil, txErr(CodeInvalidPayload, "max_batch_items above max_int")
+		}
 		next.MaxBatchItems = int(value)
 	case "native_max_supply":
 		// The cap may never drop below what is already in circulation.
@@ -352,10 +367,10 @@ func (s *State) actionSetParameter(action governance.Action, _ *governance.Propo
 	case "unbonding_seconds":
 		next.UnbondingSeconds = value
 	default:
-		return nil, txErr(CodeInvalidPayload, "unknown parameter %q", name)
+		return nil, txErr(CodeInvalidPayload, "unknown parameter %s", name)
 	}
 	if err := s.setParams(next); err != nil {
-		return nil, wrapCode(CodeInvalidPayload, err)
+		return nil, txErr(CodeInvalidPayload, "%s", strings.TrimPrefix(err.Error(), protocol.ErrValidation.Error()+": "))
 	}
 	return func() { _ = s.setParams(previous) }, nil
 }
@@ -365,17 +380,17 @@ func (s *State) actionSetParameter(action governance.Action, _ *governance.Propo
 func (s *State) actionTreasuryBudget(action governance.Action, proposal *governance.Proposal) (func(), error) {
 	category, err := payloadString(action.Params, "category")
 	if err != nil {
-		return nil, txErr(CodeInvalidPayload, "%v", err)
+		return nil, err
 	}
 	asset, err := payloadString(action.Params, "asset")
 	if err != nil {
-		return nil, txErr(CodeInvalidPayload, "%v", err)
+		return nil, err
 	}
 	limit, err := payloadUint(action.Params, "limit")
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(category) == "" {
+	if blankText(category) {
 		return nil, txErr(CodeInvalidPayload, "category is required")
 	}
 	if err := s.requireAsset(asset); err != nil {
@@ -396,9 +411,11 @@ func (s *State) actionTreasuryBudget(action governance.Action, proposal *governa
 	}, nil
 }
 
-// treasurySpent sums the journal for one category and asset.
-func (s *State) treasurySpent(category, asset string) uint64 {
-	var total uint64
+// treasurySpent sums the journal for one category and asset. The sum is not
+// bounded by 64 bits because a crafted proposal can journal absurd amounts and
+// Python compares the exact integer sum.
+func (s *State) treasurySpent(category, asset string) *big.Int {
+	total := new(big.Int)
 	for _, key := range s.keysWithPrefix("gov/treasury/") {
 		if !strings.HasPrefix(key, "gov/treasury/") {
 			continue
@@ -415,7 +432,7 @@ func (s *State) treasurySpent(category, asset string) uint64 {
 		if err != nil {
 			continue
 		}
-		total += amount
+		total.Add(total, new(big.Int).SetUint64(amount))
 	}
 	return total
 }
@@ -425,11 +442,11 @@ func (s *State) treasurySpent(category, asset string) uint64 {
 func (s *State) actionTreasurySpend(action governance.Action, proposal *governance.Proposal) (func(), error) {
 	asset, err := payloadString(action.Params, "asset")
 	if err != nil {
-		return nil, txErr(CodeInvalidPayload, "%v", err)
+		return nil, err
 	}
 	to, err := payloadString(action.Params, "to")
 	if err != nil {
-		return nil, txErr(CodeInvalidPayload, "%v", err)
+		return nil, err
 	}
 	amount, err := payloadUint(action.Params, "amount")
 	if err != nil {
@@ -437,19 +454,19 @@ func (s *State) actionTreasurySpend(action governance.Action, proposal *governan
 	}
 	category, err := payloadString(action.Params, "category")
 	if err != nil {
-		return nil, txErr(CodeInvalidPayload, "%v", err)
+		return nil, err
 	}
 	if amount == 0 {
 		return nil, txErr(CodeInvalidPayload, "amount must be positive")
 	}
-	if strings.TrimSpace(category) == "" {
+	if blankText(category) {
 		return nil, txErr(CodeInvalidPayload, "category is required")
 	}
 	if err := s.requireAsset(asset); err != nil {
 		return nil, err
 	}
 	if err := s.requireAddress(to); err != nil {
-		return nil, err
+		return nil, txErr(CodeInvalidPayload, "to must be a valid address")
 	}
 	if proposal.Kind != governance.Treasury {
 		return nil, txErr(CodeUnauthorized, "treasury actions require a treasury proposal")
@@ -460,9 +477,12 @@ func (s *State) actionTreasurySpend(action governance.Action, proposal *governan
 	if !ok {
 		return nil, txErr(CodeLimitExceeded, "category %s has no budget in %s", category, asset)
 	}
-	if spent := s.treasurySpent(category, asset); spent+amount > decodeUint(limit) {
-		return nil, txErr(CodeLimitExceeded, "category %s would spend %d of %d in %s",
-			category, spent+amount, decodeUint(limit), asset)
+	limitAmount := decodeUint(limit)
+	spent := s.treasurySpent(category, asset)
+	total := new(big.Int).Add(spent, new(big.Int).SetUint64(amount))
+	if total.Cmp(new(big.Int).SetUint64(limitAmount)) > 0 {
+		return nil, txErr(CodeLimitExceeded, "category %s would spend %s of %d in %s",
+			category, total.String(), limitAmount, asset)
 	}
 	if err := s.subPool(PoolTreasury, asset, amount); err != nil {
 		return nil, err

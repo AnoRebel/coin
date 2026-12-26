@@ -15,6 +15,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/anorebel/coin/internal/ledger"
 	arnememo "github.com/anorebel/coin/internal/memo"
@@ -38,6 +39,7 @@ func main() {
 		"tx.json":       marshal(txVectors()),
 		"memo.json":     marshal(memoVectors()),
 		"shielded.json": marshal(shieldedVectors()),
+		"supply.json":   marshal(supplyVectors()),
 	}
 	if *check {
 		if stale := verify(dir, files); stale > 0 {
@@ -327,6 +329,258 @@ type vectorReceipt struct {
 	Success bool   `json:"success"`
 	Code    string `json:"code,omitempty"`
 	Fee     uint64 `json:"fee"`
+}
+
+type supplyGenesis struct {
+	Time        uint64                       `json:"time"`
+	Params      ledger.Params                `json:"params"`
+	Assets      []protocol.Asset             `json:"assets,omitempty"`
+	Allocations []ledger.Allocation          `json:"allocations,omitempty"`
+	Pools       map[string]map[string]uint64 `json:"pools,omitempty"`
+}
+
+type supplyGenesisCase struct {
+	Name          string        `json:"name"`
+	Genesis       supplyGenesis `json:"genesis"`
+	Accept        bool          `json:"accept"`
+	ErrorContains string        `json:"error_contains,omitempty"`
+	StateRoot     string        `json:"state_root,omitempty"`
+}
+
+type supplyReceipt struct {
+	Success bool   `json:"success"`
+	Code    string `json:"code,omitempty"`
+	Fee     uint64 `json:"fee"`
+}
+
+type supplyBlock struct {
+	Block     uint64          `json:"block"`
+	Time      uint64          `json:"time"`
+	Txs       []vectorTx      `json:"txs"`
+	Receipts  []supplyReceipt `json:"receipts"`
+	StateRoot string          `json:"state_root"`
+}
+
+type supplyMintCase struct {
+	Name    string        `json:"name"`
+	Genesis supplyGenesis `json:"genesis"`
+	Blocks  []supplyBlock `json:"blocks"`
+}
+
+// supplyVectors pins genesis supply bounds and mint limits. Expected genesis
+// outcomes and receipt codes are written by hand so a broken implementation
+// cannot bless its own output.
+func supplyVectors() map[string]any {
+	const network = "arne:devnet"
+	chain, _ := protocol.ChainID(network)
+	keys := map[string]*protocol.KeyPair{}
+	for i, name := range []string{"alice", "bob"} {
+		kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, uint32(i), network)
+		if err != nil {
+			panic(err)
+		}
+		keys[name] = kp
+	}
+	params := ledger.DefaultParams()
+	tokID := "tok:" + protocol.ShortNetwork(network)
+	uncID := "unc:" + protocol.ShortNetwork(network)
+	tok := protocol.Asset{
+		ID: tokID, Class: "fiat", Symbol: "TOK", Name: "Supply Token",
+		Decimals: 2, Policy: "capped", MaxSupply: 1000, Issuer: keys["alice"].Address,
+	}
+	unc := protocol.Asset{
+		ID: uncID, Class: "fiat", Symbol: "UNC", Name: "Uncapped Token",
+		Decimals: 2, Policy: "mintable", MaxSupply: 0, Issuer: keys["alice"].Address,
+	}
+	const now = uint64(1_700_000_000)
+	mkGen := func(assets []protocol.Asset, allocations []ledger.Allocation, pools map[string]map[string]uint64) supplyGenesis {
+		return supplyGenesis{Time: now, Params: params, Assets: assets, Allocations: allocations, Pools: pools}
+	}
+	build := func(sg supplyGenesis) ledger.Genesis {
+		return ledger.Genesis{
+			Network: network, Chain: chain, Time: sg.Time, Params: sg.Params,
+			Assets: sg.Assets, Allocations: sg.Allocations, Pools: sg.Pools,
+		}
+	}
+	genesisCases := []supplyGenesisCase{
+		{
+			Name: "allocations above cap", Accept: false, ErrorContains: tokID,
+			Genesis: mkGen([]protocol.Asset{tok}, []ledger.Allocation{
+				{Address: keys["alice"].Address, Asset: tokID, Amount: 600},
+				{Address: keys["bob"].Address, Asset: tokID, Amount: 401},
+			}, nil),
+		},
+		{
+			Name: "pools count toward cap", Accept: false, ErrorContains: tokID,
+			Genesis: mkGen([]protocol.Asset{tok}, []ledger.Allocation{
+				{Address: keys["alice"].Address, Asset: tokID, Amount: 600},
+			}, map[string]map[string]uint64{ledger.PoolFaucet: {tokID: 401}}),
+		},
+		{
+			Name: "exactly at cap", Accept: true,
+			Genesis: mkGen([]protocol.Asset{tok}, []ledger.Allocation{
+				{Address: keys["alice"].Address, Asset: tokID, Amount: 600},
+			}, map[string]map[string]uint64{ledger.PoolFaucet: {tokID: 400}}),
+		},
+		{
+			Name: "uncapped sum overflows", Accept: false, ErrorContains: uncID,
+			Genesis: mkGen([]protocol.Asset{unc}, []ledger.Allocation{
+				{Address: keys["alice"].Address, Asset: uncID, Amount: ^uint64(0)},
+				{Address: keys["bob"].Address, Asset: uncID, Amount: 1},
+			}, nil),
+		},
+		{
+			Name: "wrapping sum against a cap", Accept: false, ErrorContains: tokID,
+			Genesis: mkGen([]protocol.Asset{tok}, []ledger.Allocation{
+				{Address: keys["alice"].Address, Asset: tokID, Amount: ^uint64(0)},
+				{Address: keys["bob"].Address, Asset: tokID, Amount: 11},
+			}, nil),
+		},
+		{
+			Name: "zero allocations accepted", Accept: true,
+			Genesis: mkGen([]protocol.Asset{tok}, []ledger.Allocation{
+				{Address: keys["alice"].Address, Asset: tokID, Amount: 0},
+				{Address: keys["bob"].Address, Asset: "ghost:" + protocol.ShortNetwork(network), Amount: 0},
+			}, nil),
+		},
+		{
+			Name: "uncapped pool sum overflows", Accept: false, ErrorContains: uncID,
+			Genesis: mkGen([]protocol.Asset{unc}, []ledger.Allocation{
+				{Address: keys["alice"].Address, Asset: uncID, Amount: ^uint64(0)},
+			}, map[string]map[string]uint64{ledger.PoolFaucet: {uncID: 1}}),
+		},
+	}
+	for i := range genesisCases {
+		c := &genesisCases[i]
+		st, err := ledger.NewGenesis(build(c.Genesis))
+		if c.Accept {
+			if err != nil {
+				panic("supply vector " + c.Name + ": unexpected error " + err.Error())
+			}
+			root := st.Root()
+			c.StateRoot = hex.EncodeToString(root[:])
+			continue
+		}
+		if err == nil {
+			panic("supply vector " + c.Name + ": genesis was accepted")
+		}
+		if !strings.Contains(err.Error(), c.ErrorContains) {
+			panic("supply vector " + c.Name + ": error " + err.Error() + " does not name " + c.ErrorContains)
+		}
+	}
+	mk := func(signer, typ string, payload map[string]any, nonce uint64) protocol.Tx {
+		tx := protocol.Tx{
+			Version: protocol.CurrentTxVersion, Network: network, Chain: chain,
+			Type: typ, Signer: keys[signer].Address, Nonce: nonce,
+			CreatedAt: now, ExpiresAt: 1_700_003_600,
+			FeeAsset: protocol.NativeAsset(network), MaxFee: 10_000, Payload: payload,
+		}
+		if err := tx.Sign(keys[signer]); err != nil {
+			panic(err)
+		}
+		return tx
+	}
+	type mintBlock struct {
+		block uint64
+		time  uint64
+		txs   []protocol.Tx
+		want  []supplyReceipt
+	}
+	runMint := func(name string, sg supplyGenesis, blocks []mintBlock) supplyMintCase {
+		st, err := ledger.NewGenesis(build(sg))
+		if err != nil {
+			panic("supply vector " + name + ": " + err.Error())
+		}
+		out := supplyMintCase{Name: name, Genesis: sg}
+		for _, block := range blocks {
+			var signed []protocol.Tx
+			var vtx []vectorTx
+			for _, tx := range block.txs {
+				unsigned := tx
+				unsigned.Signatures = nil
+				enc, err := protocol.Encode(unsigned.ToCBOR())
+				if err != nil {
+					panic(err)
+				}
+				signer := ""
+				for label, kp := range keys {
+					if kp.Address == tx.Signer {
+						signer = label
+					}
+				}
+				vtx = append(vtx, vectorTx{Signer: signer, CBOR: hex.EncodeToString(enc)})
+				signed = append(signed, tx)
+			}
+			blk, receipts, err := st.ApplyBlock(signed, block.time, block.block, keys["alice"].Address)
+			if err != nil {
+				panic("supply vector " + name + ": " + err.Error())
+			}
+			if len(receipts) != len(block.want) {
+				panic("supply vector " + name + ": receipt count mismatch")
+			}
+			vrs := make([]supplyReceipt, len(receipts))
+			for i, r := range receipts {
+				want := block.want[i]
+				if r.Success != want.Success || string(r.Code) != want.Code {
+					panic(fmt.Sprintf("supply vector %s: receipt %d = success %v code %q (%s), want success %v code %q",
+						name, i, r.Success, r.Code, r.Error, want.Success, want.Code))
+				}
+				vrs[i] = supplyReceipt{Success: r.Success, Code: string(r.Code), Fee: r.Fee}
+			}
+			out.Blocks = append(out.Blocks, supplyBlock{
+				Block: block.block, Time: block.time, Txs: vtx,
+				Receipts: vrs, StateRoot: blk.StateRoot,
+			})
+		}
+		return out
+	}
+	feeFund := uint64(100_000_000)
+	native := protocol.NativeAsset(network)
+	mintCases := []supplyMintCase{
+		runMint("uncapped at max minting one fails", mkGen(
+			[]protocol.Asset{unc},
+			[]ledger.Allocation{
+				{Address: keys["alice"].Address, Asset: native, Amount: feeFund},
+				{Address: keys["alice"].Address, Asset: uncID, Amount: ^uint64(0)},
+			}, nil,
+		), []mintBlock{{
+			block: 1, time: 1_700_000_100,
+			txs:  []protocol.Tx{mk("alice", protocol.TxMint, map[string]any{"asset": uncID, "to": keys["alice"].Address, "amount": uint64(1)}, 0)},
+			want: []supplyReceipt{{Success: false, Code: string(ledger.CodeSupplyLimit)}},
+		}}),
+		runMint("at max minus one minting one succeeds", mkGen(
+			[]protocol.Asset{unc},
+			[]ledger.Allocation{
+				{Address: keys["alice"].Address, Asset: native, Amount: feeFund},
+				{Address: keys["alice"].Address, Asset: uncID, Amount: ^uint64(0) - 1},
+			}, nil,
+		), []mintBlock{{
+			block: 1, time: 1_700_000_100,
+			txs:  []protocol.Tx{mk("alice", protocol.TxMint, map[string]any{"asset": uncID, "to": keys["alice"].Address, "amount": uint64(1)}, 0)},
+			want: []supplyReceipt{{Success: true}},
+		}}),
+		runMint("failing mint followed by a transfer", mkGen(
+			[]protocol.Asset{unc},
+			[]ledger.Allocation{
+				{Address: keys["alice"].Address, Asset: native, Amount: feeFund},
+				{Address: keys["alice"].Address, Asset: uncID, Amount: ^uint64(0)},
+			}, nil,
+		), []mintBlock{{
+			block: 1, time: 1_700_000_100,
+			txs: []protocol.Tx{
+				mk("alice", protocol.TxMint, map[string]any{"asset": uncID, "to": keys["alice"].Address, "amount": uint64(1)}, 0),
+				mk("alice", protocol.TxTransfer, map[string]any{"asset": uncID, "to": keys["bob"].Address, "amount": uint64(10)}, 1),
+			},
+			want: []supplyReceipt{
+				{Success: false, Code: string(ledger.CodeSupplyLimit)},
+				{Success: true},
+			},
+		}}),
+	}
+	return map[string]any{
+		"network": network, "chain": chain, "mnemonic": mnemonic,
+		"genesis_cases": genesisCases, "mint_cases": mintCases,
+	}
 }
 
 type vectorStep struct {

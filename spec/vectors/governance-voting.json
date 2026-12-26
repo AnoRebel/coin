@@ -118,6 +118,93 @@
       "steps": [
         {"op": "set_role", "member": "a", "role": "operator", "weight": 0, "error": "invalid"}
       ]
+    },
+    {
+      "name": "full turnout at half of supply passes",
+      "params": {"quorum_bps": 2000},
+      "total_power": 50000000000000000,
+      "steps": [
+        {"op": "set_stake", "member": "a", "amount": 50000000000000000},
+        {"op": "vote", "voter": "a", "option": "yes", "at": 110},
+        {"op": "advance", "at": 200}
+      ],
+      "expect": {"status": "passed", "yes": 50000000000000000}
+    },
+    {
+      "name": "two percent holder cannot pass ordinary proposal",
+      "params": {"quorum_bps": 2000},
+      "total_power": 50000000000000000,
+      "steps": [
+        {"op": "set_stake", "member": "a", "amount": 1000000000000000},
+        {"op": "vote", "voter": "a", "option": "yes", "at": 110},
+        {"op": "advance", "at": 200}
+      ],
+      "expect": {"status": "rejected", "yes": 1000000000000000}
+    },
+    {
+      "name": "two percent holder cannot pass constitutional proposal",
+      "kind": "constitutional",
+      "params": {"quorum_bps": 2000},
+      "total_power": 50000000000000000,
+      "steps": [
+        {"op": "set_stake", "member": "a", "amount": 1000000000000000},
+        {"op": "vote", "voter": "a", "option": "yes", "at": 110},
+        {"op": "advance", "at": 200}
+      ],
+      "expect": {"status": "rejected", "yes": 1000000000000000}
+    },
+    {
+      "name": "exact quorum boundary is met",
+      "params": {"quorum_bps": 2000},
+      "total_power": 50000000000000000,
+      "steps": [
+        {"op": "set_stake", "member": "a", "amount": 10000000000000000},
+        {"op": "vote", "voter": "a", "option": "yes", "at": 110},
+        {"op": "advance", "at": 200}
+      ],
+      "expect": {"status": "passed", "yes": 10000000000000000}
+    },
+    {
+      "name": "one below quorum is rejected",
+      "params": {"quorum_bps": 2000},
+      "total_power": 50000000000000000,
+      "steps": [
+        {"op": "set_stake", "member": "a", "amount": 9999999999999999},
+        {"op": "vote", "voter": "a", "option": "yes", "at": 110},
+        {"op": "advance", "at": 200}
+      ],
+      "expect": {"status": "rejected", "yes": 9999999999999999}
+    },
+    {
+      "name": "maximum power and votes pass",
+      "params": {"quorum_bps": 2000},
+      "total_power": 18446744073709551615,
+      "steps": [
+        {"op": "set_stake", "member": "a", "amount": 18446744073709551615},
+        {"op": "vote", "voter": "a", "option": "yes", "at": 110},
+        {"op": "advance", "at": 200}
+      ],
+      "expect": {"status": "passed", "yes": 18446744073709551615}
+    },
+    {
+      "name": "voter cap is exact at half of supply",
+      "max_voter_bps": 1000,
+      "steps": [
+        {"op": "set_stake", "member": "a", "amount": 10000000000000000},
+        {"op": "set_stake", "member": "b", "amount": 40000000000000000},
+        {"op": "ballot", "voter": "a", "weight": 5000000000000000}
+      ]
+    },
+    {
+      "name": "ballot that would wrap the cast sum is rejected",
+      "total_power": 100,
+      "steps": [
+        {"op": "set_stake", "member": "a", "amount": 10},
+        {"op": "set_stake", "member": "b", "amount": 18446744073709551610},
+        {"op": "vote", "voter": "a", "option": "yes", "at": 110},
+        {"op": "vote", "voter": "b", "option": "yes", "at": 111, "error": "power"}
+      ],
+      "expect": {"status": "voting", "yes": 10}
     }
   ]
 }

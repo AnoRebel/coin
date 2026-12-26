@@ -1,6 +1,7 @@
 package node
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -74,6 +75,49 @@ func TestRestartFromChangeOnlyCommits(t *testing.T) {
 	got := again.Status()
 	if got.Halted != "" || got.Height != want.Height || got.StateRoot != want.StateRoot {
 		t.Fatalf("after restart: %+v, want height %d root %s", got, want.Height, want.StateRoot)
+	}
+}
+
+func TestOpenRefusesGenesisOverExistingBlocks(t *testing.T) {
+	const network = "arne:devnet"
+	funder, _, _ := protocol.NewKeyPair(network)
+	faucet, _, _ := protocol.NewKeyPair(network)
+	dir := t.TempDir()
+	store, err := storage.OpenPebble(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Migrate(storage.SchemaVersion); err != nil {
+		t.Fatal(err)
+	}
+	genesis := DevnetGenesis(network, 1_700_000_000, funder, faucet)
+	state, err := ledger.NewGenesis(genesis)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for height := uint64(1); height <= 5; height++ {
+		block := ledger.Block{Height: height, StateRoot: fmt.Sprintf("%064x", height)}
+		if err := store.SaveCommit(block, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SaveState(0, state.Snapshot()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	again, err := storage.OpenPebble(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	_, err = New(Config{
+		Network: network, Chain: genesis.Chain, Params: ledger.DefaultParams(),
+		Proposer: funder.Address, Faucet: faucet, Devnet: true,
+	}, genesis, again)
+	if err == nil || !strings.Contains(err.Error(), "block 5") {
+		t.Fatalf("New error = %v, want last stored block 5", err)
 	}
 }
 

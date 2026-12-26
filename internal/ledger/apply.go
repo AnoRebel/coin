@@ -9,6 +9,7 @@ import (
 
 	arnememo "github.com/anorebel/coin/internal/memo"
 	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/internal/safemath"
 )
 
 // Error codes are stable API contract values.
@@ -261,7 +262,7 @@ func (s *State) chargeFee(tx protocol.Tx) (uint64, error) {
 	if rate == 0 {
 		return 0, txErr(CodeNoFeeRoute, "no fee route for %q", tx.FeeAsset)
 	}
-	arceFee, ok := mulDiv(fee, rate, 100_000_000)
+	arceFee, ok := safemath.MulDiv(fee, rate, 100_000_000)
 	if !ok {
 		return 0, txErr(CodeLimitExceeded, "fee conversion overflow")
 	}
@@ -280,62 +281,18 @@ func (s *State) chargeFee(tx protocol.Tx) (uint64, error) {
 }
 
 func (s *State) splitFee(native string, fee uint64) {
-	burn := fee * uint64(s.Params.FeeBurnBps) / 10_000
-	validators := fee * uint64(s.Params.FeeValidatorBps) / 10_000
+	burn, ok := safemath.MulDiv(fee, uint64(s.Params.FeeBurnBps), 10_000)
+	if !ok {
+		panic("ledger: fee basis-point bound broken")
+	}
+	validators, ok := safemath.MulDiv(fee, uint64(s.Params.FeeValidatorBps), 10_000)
+	if !ok {
+		panic("ledger: fee basis-point bound broken")
+	}
 	treasury := fee - burn - validators
 	s.addBurned(native, burn)
 	s.addPool(PoolValidators, native, validators)
 	s.addPool(PoolTreasury, native, treasury)
-}
-
-func mulDiv(a, b, d uint64) (uint64, bool) {
-	if d == 0 {
-		return 0, false
-	}
-	hi, lo := mul64(a, b)
-	if hi >= d {
-		return 0, false
-	}
-	q, _ := div128(hi, lo, d)
-	return q, true
-}
-
-func mul64(a, b uint64) (hi, lo uint64) {
-	const mask = 0xffffffff
-	ah, al := a>>32, a&mask
-	bh, bl := b>>32, b&mask
-	t := al * bl
-	w0 := t & mask
-	k := t >> 32
-	t = ah*bl + k
-	w1 := t & mask
-	w2 := t >> 32
-	t = al*bh + w1
-	w1 = t & mask
-	w2 += t >> 32
-	hi = ah*bh + w2
-	lo = (w1 << 32) | w0
-	return hi, lo
-}
-
-func div128(hi, lo, d uint64) (uint64, uint64) {
-	if hi >= d {
-		return math.MaxUint64, lo
-	}
-	q := hi / d
-	r := hi % d
-	for i := 63; i >= 0; i-- {
-		q <<= 1
-		r <<= 1
-		if lo>>uint(i)&1 == 1 {
-			r |= 1
-		}
-		if r >= d {
-			r -= d
-			q |= 1
-		}
-	}
-	return q, r
 }
 
 func (s *State) execute(tx protocol.Tx, now uint64, r *Receipt) error {
@@ -405,7 +362,7 @@ func (s *State) requireAsset(id string) error {
 	if _, ok, err := s.Asset(id); err != nil {
 		return err
 	} else if !ok {
-		return txErr(CodeUnknownAsset, "asset %q", id)
+		return txErr(CodeUnknownAsset, "asset %s", id)
 	}
 	return nil
 }
@@ -1023,9 +980,12 @@ func (s *State) execApprove(tx protocol.Tx, r *Receipt) error {
 	if err != nil {
 		return err
 	}
-	expires, err := payloadUint(tx.Payload, "expires_at")
-	if err != nil && !errors.Is(err, ErrMissingField) {
-		return err
+	var expires uint64
+	if _, ok := tx.Payload["expires_at"]; ok {
+		expires, err = payloadUint(tx.Payload, "expires_at")
+		if err != nil {
+			return err
+		}
 	}
 	if err := s.requireAsset(asset); err != nil {
 		return err
@@ -1136,7 +1096,11 @@ func (s *State) execMint(tx protocol.Tx, r *Receipt) error {
 		return txErr(CodeSupplyLimit, "asset %q is fixed-supply", asset)
 	}
 	supply := s.Supply(asset)
-	if a.MaxSupply > 0 && amount > a.MaxSupply-supply {
+	cap := a.MaxSupply
+	if cap == 0 {
+		cap = math.MaxUint64
+	}
+	if supply > cap || amount > cap-supply {
 		return txErr(CodeSupplyLimit, "mint exceeds cap")
 	}
 	if err := s.requireAddress(to); err != nil {
@@ -1188,7 +1152,7 @@ var ErrMissingField = errors.New("missing field")
 func payloadString(m map[string]any, key string) (string, error) {
 	v, ok := m[key]
 	if !ok {
-		return "", fmt.Errorf("%w: %s", ErrMissingField, key)
+		return "", txErr(CodeInvalidPayload, "%s must be text", key)
 	}
 	s, ok := v.(string)
 	if !ok {
@@ -1200,7 +1164,7 @@ func payloadString(m map[string]any, key string) (string, error) {
 func payloadUint(m map[string]any, key string) (uint64, error) {
 	v, ok := m[key]
 	if !ok {
-		return 0, fmt.Errorf("%w: %s", ErrMissingField, key)
+		return 0, txErr(CodeInvalidPayload, "%s must be unsigned", key)
 	}
 	u, ok := v.(uint64)
 	if !ok {

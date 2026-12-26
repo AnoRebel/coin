@@ -24,6 +24,7 @@ var (
 	ErrFinality = errors.New("evm: not final")
 	ErrReplay   = errors.New("evm: replay")
 	ErrLimit    = errors.New("evm: rate limit exceeded")
+	ErrUnlisted = errors.New("evm: no configured limit")
 	ErrChain    = errors.New("evm: wrong chain")
 )
 
@@ -219,7 +220,7 @@ func (b *Bridge) charge(asset string, amount uint64, now int64) error {
 		w.used += amount
 		return nil
 	}
-	return nil
+	return fmt.Errorf("%w: %s", ErrUnlisted, asset)
 }
 
 func text(field, value string, max int) error {

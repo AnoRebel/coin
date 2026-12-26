@@ -161,6 +161,7 @@ class Bridge:
                 )
             window.used += amount
             return
+        _fail("no configured limit", f"{asset!r} has no configured limit")
 
 
 def _with_id(message: Message) -> Message:

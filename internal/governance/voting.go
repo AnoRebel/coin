@@ -3,6 +3,8 @@ package governance
 import (
 	"fmt"
 	"sort"
+
+	"github.com/anorebel/coin/internal/safemath"
 )
 
 // VotingPower derives stake- or role-weighted ballots. Delegated stake counts
@@ -92,7 +94,11 @@ func (v *VotingPower) Total() uint64 {
 		var total uint64
 		for member, role := range v.RoleOf {
 			if _, ok := v.RoleWeights[role]; ok {
-				total += v.RoleWeights[role]
+				sum, ok := safemath.Add(total, v.RoleWeights[role])
+				if !ok {
+					panic("governance: role voting power total overflows 64 bits")
+				}
+				total = sum
 				_ = member
 			}
 		}
@@ -100,7 +106,11 @@ func (v *VotingPower) Total() uint64 {
 	}
 	var total uint64
 	for _, amount := range v.Stake {
-		total += amount
+		sum, ok := safemath.Add(total, amount)
+		if !ok {
+			panic("governance: voting power total overflows 64 bits")
+		}
+		total = sum
 	}
 	return total
 }
@@ -128,9 +138,12 @@ func (v *VotingPower) Ballot(voter string) (uint64, string, map[string]uint64) {
 		}
 	}
 	if v.MaxVoterBps > 0 && v.MaxVoterBps < 10_000 {
-		cap := v.Total() * uint64(v.MaxVoterBps) / 10_000
-		if weight > cap {
-			weight = cap
+		capped, ok := safemath.MulDiv(v.Total(), uint64(v.MaxVoterBps), 10_000)
+		if !ok {
+			panic("governance: voter cap bound broken")
+		}
+		if weight > capped {
+			weight = capped
 		}
 	}
 	if len(delegators) == 0 {

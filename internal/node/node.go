@@ -133,6 +133,11 @@ func New(cfg Config, genesis ledger.Genesis, store storage.Store) (*Node, error)
 		}
 		return n, nil
 	}
+	if last, ok, err := store.LastBlock(); err != nil {
+		return nil, err
+	} else if ok {
+		return nil, fmt.Errorf("refusing to initialize genesis: last stored block %d (root %s)", last.Height, last.StateRoot)
+	}
 	s, err := ledger.NewGenesis(genesis)
 	if err != nil {
 		return nil, err
@@ -223,11 +228,13 @@ func (n *Node) checkStoredRoot(height uint64) {
 	}
 }
 
-// State exposes the ledger for read-only callers. Callers must not mutate it.
-func (n *Node) State() *ledger.State {
+// View runs fn while holding the node's read lock, so every value read inside
+// comes from one committed state. fn must not call another Node method, write
+// a response, or do heavy cryptography.
+func (n *Node) View(fn func(*ledger.State) error) error {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
-	return n.state
+	return fn(n.state)
 }
 
 // Status is the node status read model.
@@ -533,6 +540,9 @@ func (n *Node) FinalizeTxs(raws [][]byte, height, now uint64, proposer string) (
 func (n *Node) CommitBlock() error {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	if n.halted != "" {
+		return errors.New("node is halted: " + n.halted)
+	}
 	b := n.pending
 	if b == nil {
 		return nil

@@ -92,6 +92,45 @@ func TestReplayStateSurvivesResume(t *testing.T) {
 	}
 }
 
+func TestUnlistedAssetRefusedAndRetryable(t *testing.T) {
+	msg := Message{
+		Direction: Inbound, ChainID: 1, TxHash: "0x" + strings.Repeat("ab", 32),
+		Asset: "tok", Amount: 10, Sender: "s", Recipient: "r", Confirmations: 3,
+	}
+	for _, direction := range []Direction{Inbound, Outbound} {
+		msg.Direction = direction
+		for _, config := range []Config{
+			{ChainID: 1, Finality: 3},
+			{ChainID: 1, Finality: 3, Limits: []Limit{{Asset: "other", Max: 100, Window: 60}}},
+		} {
+			bridge, err := New(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := bridge.Submit(msg, 10); !errors.Is(err, ErrUnlisted) {
+				t.Fatalf("direction %s: error = %v, want ErrUnlisted", direction, err)
+			}
+			if len(bridge.seen) != 0 || len(bridge.windows) != 0 {
+				t.Fatalf("refusal recorded state: %+v %+v", bridge.seen, bridge.windows)
+			}
+		}
+	}
+	empty, err := New(Config{ChainID: 1, Finality: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := empty.Submit(msg, 10); !errors.Is(err, ErrUnlisted) {
+		t.Fatalf("empty limits: %v", err)
+	}
+	listed, err := New(Config{ChainID: 1, Finality: 3, Limits: []Limit{{Asset: "tok", Max: 100, Window: 60}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := listed.Submit(msg, 11); err != nil {
+		t.Fatalf("listed retry: %v", err)
+	}
+}
+
 func TestNewRejectsBadConfig(t *testing.T) {
 	cases := map[string]Config{
 		"no chain":      {Finality: 1},

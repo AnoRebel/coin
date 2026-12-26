@@ -4,12 +4,14 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 
 	"github.com/labstack/echo/v5"
 
 	"github.com/anorebel/coin/internal/ledger"
+	"github.com/anorebel/coin/internal/workspace"
 )
 
 type rpcRequest struct {
@@ -37,9 +39,10 @@ func (s *Server) rpc(c *echo.Context) error {
 	if err != nil {
 		return err
 	}
+	submissions := 0
 	var single rpcRequest
 	if err := json.Unmarshal(body, &single); err == nil && single.Method != "" {
-		resp := s.dispatch(single)
+		resp := s.dispatch(c, single, &submissions)
 		if len(single.ID) == 0 {
 			return c.NoContent(http.StatusNoContent)
 		}
@@ -52,10 +55,10 @@ func (s *Server) rpc(c *echo.Context) error {
 	out := make([]rpcResponse, 0, len(batch))
 	for _, req := range batch {
 		if len(req.ID) == 0 {
-			s.dispatch(req)
+			s.dispatch(c, req, &submissions)
 			continue
 		}
-		out = append(out, s.dispatch(req))
+		out = append(out, s.dispatch(c, req, &submissions))
 	}
 	if len(out) == 0 {
 		return c.NoContent(http.StatusNoContent)
@@ -63,7 +66,7 @@ func (s *Server) rpc(c *echo.Context) error {
 	return c.JSON(http.StatusOK, out)
 }
 
-func (s *Server) dispatch(req rpcRequest) rpcResponse {
+func (s *Server) dispatch(c *echo.Context, req rpcRequest, submissions *int) rpcResponse {
 	resp := rpcResponse{JSONRPC: "2.0", ID: req.ID}
 	if req.JSONRPC != "2.0" {
 		resp.Error = &rpcError{Code: -32600, Message: "invalid request"}
@@ -76,7 +79,7 @@ func (s *Server) dispatch(req rpcRequest) rpcResponse {
 			return resp
 		}
 	}
-	result, rerr := s.call(req.Method, params)
+	result, rerr := s.call(c, req.Method, params, submissions)
 	if rerr != nil {
 		resp.Error = rerr
 		return resp
@@ -85,7 +88,7 @@ func (s *Server) dispatch(req rpcRequest) rpcResponse {
 	return resp
 }
 
-func (s *Server) call(method string, p map[string]json.RawMessage) (any, *rpcError) {
+func (s *Server) call(c *echo.Context, method string, p map[string]json.RawMessage, submissions *int) (any, *rpcError) {
 	switch method {
 	case "arne_status", "arne_chainId":
 		st := s.node.Status()
@@ -119,7 +122,14 @@ func (s *Server) call(method string, p map[string]json.RawMessage) (any, *rpcErr
 		if err := decodeParams(p, &args); err != nil {
 			return nil, err
 		}
-		return s.node.State().Balance(args.Address, args.Asset), nil
+		var balance uint64
+		if err := s.node.View(func(st *ledger.State) error {
+			balance = st.Balance(args.Address, args.Asset)
+			return nil
+		}); err != nil {
+			return nil, rpcFromError(err)
+		}
+		return balance, nil
 	case "arne_getAccount":
 		var args struct {
 			Address string `json:"address"`
@@ -127,14 +137,38 @@ func (s *Server) call(method string, p map[string]json.RawMessage) (any, *rpcErr
 		if err := decodeParams(p, &args); err != nil {
 			return nil, err
 		}
-		info, exists := s.node.State().Account(args.Address)
+		var info ledger.AccountInfo
+		var exists bool
+		if err := s.node.View(func(st *ledger.State) error {
+			info, exists = st.Account(args.Address)
+			return nil
+		}); err != nil {
+			return nil, rpcFromError(err)
+		}
 		return map[string]any{"address": info.Address, "nonce": info.Nonce, "balances": info.Balances, "exists": exists}, nil
 	case "arne_listAssets":
-		st := s.node.State()
-		out := []string{}
-		out = append(out, st.Assets()...)
+		var out []string
+		if err := s.node.View(func(st *ledger.State) error {
+			out = append([]string{}, st.Assets()...)
+			return nil
+		}); err != nil {
+			return nil, rpcFromError(err)
+		}
 		return out, nil
 	case "arne_sendRawTransaction":
+		if submissions != nil {
+			if *submissions > 0 && s.lim != nil && !s.lim.allow(rateKey(c)) {
+				return nil, &rpcError{Code: -32001, Message: "rate limit exceeded", Data: "RATE_LIMITED"}
+			}
+			*submissions++
+		}
+		if err := s.checkScope(c, "write"); err != nil {
+			return nil, rpcRefusal(err)
+		}
+		actor, err := s.checkWorkspace(c, workspace.ActionPaymentWrite, "/rpc")
+		if err != nil {
+			return nil, rpcRefusal(err)
+		}
 		var args struct {
 			Tx string `json:"tx"`
 		}
@@ -150,6 +184,9 @@ func (s *Server) call(method string, p map[string]json.RawMessage) (any, *rpcErr
 		hash, err := s.node.SubmitTx(raw)
 		if err != nil {
 			return nil, rpcFromError(err)
+		}
+		if s.cfg.Workspace != nil && actor != "" {
+			_ = s.cfg.Workspace.Audit(actor, workspace.ActionPaymentWrite, hash, "accepted", "")
 		}
 		return hash, nil
 	case "arne_getTransactionReceipt":
@@ -179,6 +216,14 @@ func (s *Server) call(method string, p map[string]json.RawMessage) (any, *rpcErr
 	default:
 		return nil, &rpcError{Code: -32601, Message: "method not found: " + method}
 	}
+}
+
+func rpcRefusal(err error) *rpcError {
+	var ae *apiError
+	if errors.As(err, &ae) {
+		return &rpcError{Code: -32001, Message: ae.msg, Data: ae.code}
+	}
+	return &rpcError{Code: -32001, Message: err.Error()}
 }
 
 func decodeParams(p map[string]json.RawMessage, out any) *rpcError {
