@@ -49,7 +49,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
       # From v1.0.0 a release needs the launch checklist complete.
@@ -135,7 +135,7 @@ jobs:
       attestations: write
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.0
+      - uses: astral-sh/setup-uv@v10.4.2
       - name: Build and test the platform wheel
         run: scripts/python_wheel.sh wheelhouse
       - uses: actions/attest-build-provenance@v4.2.2
