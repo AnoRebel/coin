@@ -86,6 +86,31 @@ def test_failed_submit_does_not_charge_limit() -> None:
     assert bridge.windows["a"].used == 80
 
 
+def test_unlisted_asset_refused_and_retryable() -> None:
+    for direction in (evm_bridge.INBOUND, evm_bridge.OUTBOUND):
+        message = evm_bridge.Message(
+            id="", direction=direction, chain_id=1, block_number=1,
+            tx_hash="0x" + "ab" * 32, log_index=0, asset="tok", amount=10,
+            sender="s", recipient="r", confirmations=3,
+        )
+        for limits in ((), (evm_bridge.Limit("other", 100, 60),)):
+            bridge = evm_bridge.Bridge(evm_bridge.Config(1, 3, limits))
+            with pytest.raises(evm_bridge.EVMError, match="no configured limit"):
+                bridge.submit(message, 10)
+            assert bridge.seen == set()
+            assert bridge.windows == {}
+    message = evm_bridge.Message(
+        id="", direction=evm_bridge.INBOUND, chain_id=1, block_number=1,
+        tx_hash="0x" + "ab" * 32, log_index=0, asset="tok", amount=10,
+        sender="s", recipient="r", confirmations=3,
+    )
+    empty = evm_bridge.Bridge(evm_bridge.Config(1, 3))
+    with pytest.raises(evm_bridge.EVMError, match="no configured limit"):
+        empty.submit(message, 10)
+    listed = evm_bridge.Bridge(evm_bridge.Config(1, 3, (evm_bridge.Limit("tok", 100, 60),)))
+    listed.submit(message, 11)
+
+
 def test_config_validation() -> None:
     for config in (
         evm_bridge.Config(0, 1),

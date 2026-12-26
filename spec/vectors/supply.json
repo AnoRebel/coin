@@ -1,0 +1,530 @@
+{
+  "chain": "arne-devnet-1",
+  "genesis_cases": [
+    {
+      "name": "allocations above cap",
+      "genesis": {
+        "time": 1700000000,
+        "params": {
+          "base_fee": 1000,
+          "min_fee": 1000,
+          "max_priority_fee": 1000000000000,
+          "fee_burn_bps": 5000,
+          "fee_validator_bps": 3000,
+          "fee_treasury_bps": 2000,
+          "max_memo_bytes": 256,
+          "max_batch_items": 100,
+          "native_max_supply": 100000000000000000,
+          "max_tx_validity": 2592000,
+          "unbonding_seconds": 1814400
+        },
+        "assets": [
+          {
+            "id": "tok:devnet",
+            "class": "fiat",
+            "symbol": "TOK",
+            "name": "Supply Token",
+            "decimals": 2,
+            "policy": "capped",
+            "max_supply": 1000,
+            "issuer": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "registered": 0
+          }
+        ],
+        "allocations": [
+          {
+            "address": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "asset": "tok:devnet",
+            "amount": 600
+          },
+          {
+            "address": "arce-devnet1qx8ehqz4azl2h9fh635ejpg09r4gmsqwysyjk7ac",
+            "asset": "tok:devnet",
+            "amount": 401
+          }
+        ]
+      },
+      "accept": false,
+      "error_contains": "tok:devnet"
+    },
+    {
+      "name": "pools count toward cap",
+      "genesis": {
+        "time": 1700000000,
+        "params": {
+          "base_fee": 1000,
+          "min_fee": 1000,
+          "max_priority_fee": 1000000000000,
+          "fee_burn_bps": 5000,
+          "fee_validator_bps": 3000,
+          "fee_treasury_bps": 2000,
+          "max_memo_bytes": 256,
+          "max_batch_items": 100,
+          "native_max_supply": 100000000000000000,
+          "max_tx_validity": 2592000,
+          "unbonding_seconds": 1814400
+        },
+        "assets": [
+          {
+            "id": "tok:devnet",
+            "class": "fiat",
+            "symbol": "TOK",
+            "name": "Supply Token",
+            "decimals": 2,
+            "policy": "capped",
+            "max_supply": 1000,
+            "issuer": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "registered": 0
+          }
+        ],
+        "allocations": [
+          {
+            "address": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "asset": "tok:devnet",
+            "amount": 600
+          }
+        ],
+        "pools": {
+          "faucet": {
+            "tok:devnet": 401
+          }
+        }
+      },
+      "accept": false,
+      "error_contains": "tok:devnet"
+    },
+    {
+      "name": "exactly at cap",
+      "genesis": {
+        "time": 1700000000,
+        "params": {
+          "base_fee": 1000,
+          "min_fee": 1000,
+          "max_priority_fee": 1000000000000,
+          "fee_burn_bps": 5000,
+          "fee_validator_bps": 3000,
+          "fee_treasury_bps": 2000,
+          "max_memo_bytes": 256,
+          "max_batch_items": 100,
+          "native_max_supply": 100000000000000000,
+          "max_tx_validity": 2592000,
+          "unbonding_seconds": 1814400
+        },
+        "assets": [
+          {
+            "id": "tok:devnet",
+            "class": "fiat",
+            "symbol": "TOK",
+            "name": "Supply Token",
+            "decimals": 2,
+            "policy": "capped",
+            "max_supply": 1000,
+            "issuer": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "registered": 0
+          }
+        ],
+        "allocations": [
+          {
+            "address": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "asset": "tok:devnet",
+            "amount": 600
+          }
+        ],
+        "pools": {
+          "faucet": {
+            "tok:devnet": 400
+          }
+        }
+      },
+      "accept": true,
+      "state_root": "8d60b8c69d55cb5aa67a81e24c6a8d77ae2631fa2239982fc26c964b143311a3"
+    },
+    {
+      "name": "uncapped sum overflows",
+      "genesis": {
+        "time": 1700000000,
+        "params": {
+          "base_fee": 1000,
+          "min_fee": 1000,
+          "max_priority_fee": 1000000000000,
+          "fee_burn_bps": 5000,
+          "fee_validator_bps": 3000,
+          "fee_treasury_bps": 2000,
+          "max_memo_bytes": 256,
+          "max_batch_items": 100,
+          "native_max_supply": 100000000000000000,
+          "max_tx_validity": 2592000,
+          "unbonding_seconds": 1814400
+        },
+        "assets": [
+          {
+            "id": "unc:devnet",
+            "class": "fiat",
+            "symbol": "UNC",
+            "name": "Uncapped Token",
+            "decimals": 2,
+            "policy": "mintable",
+            "max_supply": 0,
+            "issuer": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "registered": 0
+          }
+        ],
+        "allocations": [
+          {
+            "address": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "asset": "unc:devnet",
+            "amount": 18446744073709551615
+          },
+          {
+            "address": "arce-devnet1qx8ehqz4azl2h9fh635ejpg09r4gmsqwysyjk7ac",
+            "asset": "unc:devnet",
+            "amount": 1
+          }
+        ]
+      },
+      "accept": false,
+      "error_contains": "unc:devnet"
+    },
+    {
+      "name": "wrapping sum against a cap",
+      "genesis": {
+        "time": 1700000000,
+        "params": {
+          "base_fee": 1000,
+          "min_fee": 1000,
+          "max_priority_fee": 1000000000000,
+          "fee_burn_bps": 5000,
+          "fee_validator_bps": 3000,
+          "fee_treasury_bps": 2000,
+          "max_memo_bytes": 256,
+          "max_batch_items": 100,
+          "native_max_supply": 100000000000000000,
+          "max_tx_validity": 2592000,
+          "unbonding_seconds": 1814400
+        },
+        "assets": [
+          {
+            "id": "tok:devnet",
+            "class": "fiat",
+            "symbol": "TOK",
+            "name": "Supply Token",
+            "decimals": 2,
+            "policy": "capped",
+            "max_supply": 1000,
+            "issuer": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "registered": 0
+          }
+        ],
+        "allocations": [
+          {
+            "address": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "asset": "tok:devnet",
+            "amount": 18446744073709551615
+          },
+          {
+            "address": "arce-devnet1qx8ehqz4azl2h9fh635ejpg09r4gmsqwysyjk7ac",
+            "asset": "tok:devnet",
+            "amount": 11
+          }
+        ]
+      },
+      "accept": false,
+      "error_contains": "tok:devnet"
+    },
+    {
+      "name": "zero allocations accepted",
+      "genesis": {
+        "time": 1700000000,
+        "params": {
+          "base_fee": 1000,
+          "min_fee": 1000,
+          "max_priority_fee": 1000000000000,
+          "fee_burn_bps": 5000,
+          "fee_validator_bps": 3000,
+          "fee_treasury_bps": 2000,
+          "max_memo_bytes": 256,
+          "max_batch_items": 100,
+          "native_max_supply": 100000000000000000,
+          "max_tx_validity": 2592000,
+          "unbonding_seconds": 1814400
+        },
+        "assets": [
+          {
+            "id": "tok:devnet",
+            "class": "fiat",
+            "symbol": "TOK",
+            "name": "Supply Token",
+            "decimals": 2,
+            "policy": "capped",
+            "max_supply": 1000,
+            "issuer": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "registered": 0
+          }
+        ],
+        "allocations": [
+          {
+            "address": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "asset": "tok:devnet",
+            "amount": 0
+          },
+          {
+            "address": "arce-devnet1qx8ehqz4azl2h9fh635ejpg09r4gmsqwysyjk7ac",
+            "asset": "ghost:devnet",
+            "amount": 0
+          }
+        ]
+      },
+      "accept": true,
+      "state_root": "c467b48d6f9cf6be38f846898f1c9fa54b4b1e3ef044c19bc2c9fb616d8b2f99"
+    },
+    {
+      "name": "uncapped pool sum overflows",
+      "genesis": {
+        "time": 1700000000,
+        "params": {
+          "base_fee": 1000,
+          "min_fee": 1000,
+          "max_priority_fee": 1000000000000,
+          "fee_burn_bps": 5000,
+          "fee_validator_bps": 3000,
+          "fee_treasury_bps": 2000,
+          "max_memo_bytes": 256,
+          "max_batch_items": 100,
+          "native_max_supply": 100000000000000000,
+          "max_tx_validity": 2592000,
+          "unbonding_seconds": 1814400
+        },
+        "assets": [
+          {
+            "id": "unc:devnet",
+            "class": "fiat",
+            "symbol": "UNC",
+            "name": "Uncapped Token",
+            "decimals": 2,
+            "policy": "mintable",
+            "max_supply": 0,
+            "issuer": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "registered": 0
+          }
+        ],
+        "allocations": [
+          {
+            "address": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "asset": "unc:devnet",
+            "amount": 18446744073709551615
+          }
+        ],
+        "pools": {
+          "faucet": {
+            "unc:devnet": 1
+          }
+        }
+      },
+      "accept": false,
+      "error_contains": "unc:devnet"
+    }
+  ],
+  "mint_cases": [
+    {
+      "name": "uncapped at max minting one fails",
+      "genesis": {
+        "time": 1700000000,
+        "params": {
+          "base_fee": 1000,
+          "min_fee": 1000,
+          "max_priority_fee": 1000000000000,
+          "fee_burn_bps": 5000,
+          "fee_validator_bps": 3000,
+          "fee_treasury_bps": 2000,
+          "max_memo_bytes": 256,
+          "max_batch_items": 100,
+          "native_max_supply": 100000000000000000,
+          "max_tx_validity": 2592000,
+          "unbonding_seconds": 1814400
+        },
+        "assets": [
+          {
+            "id": "unc:devnet",
+            "class": "fiat",
+            "symbol": "UNC",
+            "name": "Uncapped Token",
+            "decimals": 2,
+            "policy": "mintable",
+            "max_supply": 0,
+            "issuer": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "registered": 0
+          }
+        ],
+        "allocations": [
+          {
+            "address": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "asset": "arce:devnet",
+            "amount": 100000000
+          },
+          {
+            "address": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "asset": "unc:devnet",
+            "amount": 18446744073709551615
+          }
+        ]
+      },
+      "blocks": [
+        {
+          "block": 1,
+          "time": 1700000100,
+          "txs": [
+            {
+              "signer": "alice",
+              "cbor": "ad6176016474797065646d696e7465636861696e6d61726e652d6465766e65742d31656e6f6e636500667369676e65727834617263652d6465766e6574317178716577343276653765643835303333373779707a666e636871717470686d6b75783579653474676d61785f666565192710676e6574776f726b6b61726e653a6465766e6574677061796c6f6164a362746f7834617263652d6465766e6574317178716577343276653765643835303333373779707a666e636871717470686d6b757835796534746561737365746a756e633a6465766e657466616d6f756e7401696665655f61737365746b617263653a6465766e65746a637265617465645f61741a6553f1006a657870697265735f61741a6553ff106a7369676e617475726573806c7072696f726974795f66656500"
+            }
+          ],
+          "receipts": [
+            {
+              "success": false,
+              "code": "SUPPLY_LIMIT",
+              "fee": 1000
+            }
+          ],
+          "state_root": "aad0625138e72f76cacded87be0c0c5970a27bcf4a267da08d19b7173cf93f4e"
+        }
+      ]
+    },
+    {
+      "name": "at max minus one minting one succeeds",
+      "genesis": {
+        "time": 1700000000,
+        "params": {
+          "base_fee": 1000,
+          "min_fee": 1000,
+          "max_priority_fee": 1000000000000,
+          "fee_burn_bps": 5000,
+          "fee_validator_bps": 3000,
+          "fee_treasury_bps": 2000,
+          "max_memo_bytes": 256,
+          "max_batch_items": 100,
+          "native_max_supply": 100000000000000000,
+          "max_tx_validity": 2592000,
+          "unbonding_seconds": 1814400
+        },
+        "assets": [
+          {
+            "id": "unc:devnet",
+            "class": "fiat",
+            "symbol": "UNC",
+            "name": "Uncapped Token",
+            "decimals": 2,
+            "policy": "mintable",
+            "max_supply": 0,
+            "issuer": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "registered": 0
+          }
+        ],
+        "allocations": [
+          {
+            "address": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "asset": "arce:devnet",
+            "amount": 100000000
+          },
+          {
+            "address": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "asset": "unc:devnet",
+            "amount": 18446744073709551614
+          }
+        ]
+      },
+      "blocks": [
+        {
+          "block": 1,
+          "time": 1700000100,
+          "txs": [
+            {
+              "signer": "alice",
+              "cbor": "ad6176016474797065646d696e7465636861696e6d61726e652d6465766e65742d31656e6f6e636500667369676e65727834617263652d6465766e6574317178716577343276653765643835303333373779707a666e636871717470686d6b75783579653474676d61785f666565192710676e6574776f726b6b61726e653a6465766e6574677061796c6f6164a362746f7834617263652d6465766e6574317178716577343276653765643835303333373779707a666e636871717470686d6b757835796534746561737365746a756e633a6465766e657466616d6f756e7401696665655f61737365746b617263653a6465766e65746a637265617465645f61741a6553f1006a657870697265735f61741a6553ff106a7369676e617475726573806c7072696f726974795f66656500"
+            }
+          ],
+          "receipts": [
+            {
+              "success": true,
+              "fee": 1000
+            }
+          ],
+          "state_root": "aad0625138e72f76cacded87be0c0c5970a27bcf4a267da08d19b7173cf93f4e"
+        }
+      ]
+    },
+    {
+      "name": "failing mint followed by a transfer",
+      "genesis": {
+        "time": 1700000000,
+        "params": {
+          "base_fee": 1000,
+          "min_fee": 1000,
+          "max_priority_fee": 1000000000000,
+          "fee_burn_bps": 5000,
+          "fee_validator_bps": 3000,
+          "fee_treasury_bps": 2000,
+          "max_memo_bytes": 256,
+          "max_batch_items": 100,
+          "native_max_supply": 100000000000000000,
+          "max_tx_validity": 2592000,
+          "unbonding_seconds": 1814400
+        },
+        "assets": [
+          {
+            "id": "unc:devnet",
+            "class": "fiat",
+            "symbol": "UNC",
+            "name": "Uncapped Token",
+            "decimals": 2,
+            "policy": "mintable",
+            "max_supply": 0,
+            "issuer": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "registered": 0
+          }
+        ],
+        "allocations": [
+          {
+            "address": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "asset": "arce:devnet",
+            "amount": 100000000
+          },
+          {
+            "address": "arce-devnet1qxqew42ve7ed8503377ypzfnchqqtphmkux5ye4t",
+            "asset": "unc:devnet",
+            "amount": 18446744073709551615
+          }
+        ]
+      },
+      "blocks": [
+        {
+          "block": 1,
+          "time": 1700000100,
+          "txs": [
+            {
+              "signer": "alice",
+              "cbor": "ad6176016474797065646d696e7465636861696e6d61726e652d6465766e65742d31656e6f6e636500667369676e65727834617263652d6465766e6574317178716577343276653765643835303333373779707a666e636871717470686d6b75783579653474676d61785f666565192710676e6574776f726b6b61726e653a6465766e6574677061796c6f6164a362746f7834617263652d6465766e6574317178716577343276653765643835303333373779707a666e636871717470686d6b757835796534746561737365746a756e633a6465766e657466616d6f756e7401696665655f61737365746b617263653a6465766e65746a637265617465645f61741a6553f1006a657870697265735f61741a6553ff106a7369676e617475726573806c7072696f726974795f66656500"
+            },
+            {
+              "signer": "alice",
+              "cbor": "ad6176016474797065687472616e7366657265636861696e6d61726e652d6465766e65742d31656e6f6e636501667369676e65727834617263652d6465766e6574317178716577343276653765643835303333373779707a666e636871717470686d6b75783579653474676d61785f666565192710676e6574776f726b6b61726e653a6465766e6574677061796c6f6164a362746f7834617263652d6465766e6574317178386568717a34617a6c3268396668363335656a706730397234676d7371777973796a6b3761636561737365746a756e633a6465766e657466616d6f756e740a696665655f61737365746b617263653a6465766e65746a637265617465645f61741a6553f1006a657870697265735f61741a6553ff106a7369676e617475726573806c7072696f726974795f66656500"
+            }
+          ],
+          "receipts": [
+            {
+              "success": false,
+              "code": "SUPPLY_LIMIT",
+              "fee": 1000
+            },
+            {
+              "success": true,
+              "fee": 1000
+            }
+          ],
+          "state_root": "7037738c88e6f68dcec54d2fcd6b44bc1727cb260fb85bfefbe0f3f74a7ee4a7"
+        }
+      ]
+    }
+  ],
+  "mnemonic": "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
+  "network": "arne:devnet"
+}

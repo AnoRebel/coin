@@ -16,7 +16,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from queue import Empty
@@ -124,6 +124,80 @@ def error_response(status: int, code: str, message: str) -> JSONResponse:
     )
 
 
+def _find_api_error(exc: BaseException) -> ApiError | None:
+    if isinstance(exc, ApiError):
+        return exc
+    if isinstance(exc, BaseExceptionGroup):
+        for sub in exc.exceptions:
+            found = _find_api_error(sub)
+            if found is not None:
+                return found
+    return None
+
+
+def _allowed_origin(request: Request, origin: str, allowed: list[str]) -> bool:
+    if origin in allowed:
+        return True
+    scheme = "https" if request.url.scheme == "https" else "http"
+    proto = request.headers.get("x-forwarded-proto", "")
+    if proto in ("http", "https"):
+        scheme = proto
+    return origin == f"{scheme}://{request.headers.get('host', '')}"
+
+
+class BodyLimitMiddleware:
+    """Refuse an oversized declared body, or stop reading once the stream
+    passes MAX_BODY. Raising from receive covers chunked bodies too."""
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        declared = None
+        for name, value in scope.get("headers") or []:
+            if name.lower() == b"content-length":
+                try:
+                    declared = int(value)
+                except ValueError:
+                    declared = None
+        if declared is not None and declared > MAX_BODY:
+            response = error_response(413, "BODY_TOO_LARGE", "request body above 2 MiB")
+            await response(scope, receive, send)
+            return
+        seen = 0
+
+        async def limited_receive() -> Any:
+            nonlocal seen
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > MAX_BODY:
+                    raise ApiError(413, "BODY_TOO_LARGE", "request body above 2 MiB")
+            return message
+
+        started = False
+
+        async def tracked_send(message: dict[str, Any]) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except BaseException as exc:  # noqa: BLE001 - unwrap errors from concurrent body checks
+            api_error = _find_api_error(exc)
+            if api_error is not None and not started:
+                await error_response(
+                    api_error.status, api_error.code, api_error.message
+                )(scope, receive, send)
+                return
+            raise
+
+
 def _status_for(code: str) -> int:
     if code == ledger.UNAUTHORIZED:
         return 403
@@ -147,14 +221,13 @@ def proof_view(proof) -> dict[str, Any]:
     }
 
 
-def asset_view(node: Node, asset: types.Asset) -> dict[str, Any]:
-    state = node.state
+def asset_view(asset: types.Asset, supply: int, burned: int) -> dict[str, Any]:
     return {
         "id": asset.id, "class": asset.asset_class, "symbol": asset.symbol,
         "name": asset.name, "decimals": asset.decimals, "policy": asset.policy,
         "max_supply": asset.max_supply, "issuer": asset.issuer,
         "metadata": asset.metadata, "registered": asset.registered,
-        "supply": state.supply(asset.id), "burned": state.burned(asset.id),
+        "supply": supply, "burned": burned,
     }
 
 
@@ -187,22 +260,49 @@ async def _read_body(request: Request) -> bytes:
     return body
 
 
+MAX_LIMITER_ENTRIES = 65536
+
+
 class RateLimiter:
-    def __init__(self, rate: int) -> None:
+    def __init__(
+        self, rate: int, burst: int | None = None,
+        now: Callable[[], float] | None = None,
+    ) -> None:
         self.rate = float(rate)
-        self.burst = float(rate * 2)
+        self.burst = float(rate * 2 if burst is None else burst)
+        self._now = now or time.monotonic
         self._lock = threading.Lock()
         self._buckets: dict[str, tuple[float, float]] = {}
 
     def allow(self, key: str) -> bool:
-        now = time.monotonic()
+        now = self._now()
         with self._lock:
-            tokens, last = self._buckets.get(key, (self.burst, now))
-            tokens = min(self.burst, tokens + (now - last) * self.rate)
-            if tokens < 1:
-                self._buckets[key] = (tokens, now)
+            def sweep() -> None:
+                while self._buckets:
+                    oldest_key = next(iter(self._buckets))
+                    _, last = self._buckets[oldest_key]
+                    if (now - last) * self.rate < self.burst:
+                        break
+                    del self._buckets[oldest_key]
+
+            existing = self._buckets.pop(key, None)
+            if existing is not None:
+                tokens, last = existing
+                tokens = min(self.burst, tokens + (now - last) * self.rate)
+                if tokens < 1:
+                    self._buckets[key] = (tokens, now)
+                    sweep()
+                    return False
+                self._buckets[key] = (tokens - 1, now)
+                sweep()
+                return True
+            sweep()
+            while len(self._buckets) >= MAX_LIMITER_ENTRIES:
+                del self._buckets[next(iter(self._buckets))]
+            if self.burst < 1:
+                self._buckets[key] = (self.burst, now)
                 return False
-            self._buckets[key] = (tokens - 1, now)
+            self._buckets[key] = (self.burst - 1, now)
             return True
 
 
@@ -266,9 +366,30 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
         openapi_url="/openapi.json",
     )
 
-    @app.middleware("http")
     async def guard(request: Request, call_next):
+        try:
+            return await guard_inner(request, call_next)
+        except ApiError as exc:
+            return error_response(exc.status, exc.code, exc.message)
+        except BaseExceptionGroup as exc:
+            api_error = _find_api_error(exc)
+            if api_error is not None:
+                return error_response(
+                    api_error.status, api_error.code, api_error.message
+                )
+            raise
+
+    async def guard_inner(request: Request, call_next):
         origin = request.headers.get("origin", "")
+        if (
+            request.method not in ("GET", "HEAD", "OPTIONS")
+            and origin
+            and not _allowed_origin(request, origin, config.allowed_origins)
+        ):
+            return error_response(
+                403, "ORIGIN_REJECTED",
+                "the request came from an origin this node does not accept",
+            )
         if origin and origin in config.allowed_origins:
             if request.method == "OPTIONS":
                 response = Response(status_code=204)
@@ -311,7 +432,12 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
                 "Idempotency-Key must be 1-128 letters, digits, _, ., :, or -",
             )
         key = keys[0]
-        body = await request.body()
+        try:
+            rate_check(request)
+            check_keyed_credential(request)
+            body = await request.body()
+        except ApiError as exc:
+            return error_response(exc.status, exc.code, exc.message)
         if len(body) > MAX_BODY:
             return error_response(413, "BODY_TOO_LARGE", "request body above 2 MiB")
         fingerprint = hashlib.sha256(
@@ -378,12 +504,33 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             },
         )
 
+    app.add_middleware(BodyLimitMiddleware)
+    app.middleware("http")(guard)
+
+    def bearer_token(request: Request) -> str:
+        header = request.headers.get("authorization", "")
+        if not header:
+            return ""
+        if not header.startswith("Bearer "):
+            raise ApiError(401, "UNAUTHORIZED", "Authorization must be a Bearer token")
+        token = header[len("Bearer "):]
+        if not token:
+            raise ApiError(401, "UNAUTHORIZED", "empty bearer token")
+        return token
+
     def require(scope: str):
         def check(request: Request) -> None:
             if not config.api_keys:
+                if scope == "admin" and not config.devnet:
+                    raise ApiError(
+                        401, "AUTH_REQUIRED", "authentication required for admin routes"
+                    )
                 return
-            key = request.headers.get("authorization", "").removeprefix("Bearer ")
+            key = bearer_token(request)
             scopes = config.api_keys.get(key)
+            if scopes is None and config.workspace is not None:
+                if config.workspace.actor(key) is not None:
+                    scopes = ["read", "write"]
             if scopes is None:
                 raise ApiError(401, "UNAUTHORIZED", "missing or invalid API key")
             if scope not in scopes and "admin" not in scopes:
@@ -394,7 +541,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
     def ws_actor(request: Request) -> str:
         if config.workspace is None:
             raise ApiError(404, "NOT_FOUND", "workspace is not configured")
-        key = request.headers.get("authorization", "").removeprefix("Bearer ")
+        key = bearer_token(request)
         actor = config.workspace.actor(key)
         if actor is None:
             raise ApiError(401, "UNAUTHORIZED", "missing or invalid API key")
@@ -437,7 +584,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             raise ApiError(404, "NOT_FOUND", "audit grants are not configured")
         return config.audit_grants
 
-    def rate_check(request: Request) -> None:
+    def charge_rate(request: Request) -> None:
         if limiter is not None:
             client = request.client.host if request.client else "unknown"
             forwarded = request.headers.get("x-arne-peer")
@@ -446,6 +593,34 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
                 client = forwarded
             if not limiter.allow(client):
                 raise ApiError(429, "RATE_LIMITED", "too many requests")
+
+    def rate_check(request: Request) -> None:
+        if getattr(request.state, "rate_checked", False):
+            return
+        charge_rate(request)
+        request.state.rate_checked = True
+
+    def check_keyed_credential(request: Request) -> None:
+        if not config.api_keys and config.workspace is None:
+            return
+        token = bearer_token(request)
+        if token and token in config.api_keys:
+            return
+        if (
+            config.workspace is not None
+            and token
+            and config.workspace.actor(token) is not None
+        ):
+            return
+        raise ApiError(401, "UNAUTHORIZED", "missing or invalid API key")
+
+    def authorize_write(request: Request) -> str | None:
+        require("write")(request)
+        return require_ws(request, ws.PAYMENT_WRITE, "/rpc")
+
+    def audit_write(request: Request, actor: str | None, tx_hash: str) -> None:
+        if actor is not None and config.workspace is not None:
+            config.workspace.audit(actor, ws.PAYMENT_WRITE, tx_hash, "accepted")
 
     @app.exception_handler(ApiError)
     async def api_error_handler(_: Request, exc: ApiError) -> JSONResponse:
@@ -476,27 +651,40 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
 
     @app.get("/v1/assets")
     def list_assets() -> dict[str, Any]:
-        return {"items": [
-            asset_view(node, node.state.asset(asset_id))
-            for asset_id in node.state.assets()
-        ]}
+        def snapshot(state: ledger.State) -> list[dict[str, Any]]:
+            items = []
+            for asset_id in state.assets():
+                asset = state.asset(asset_id)
+                items.append(asset_view(asset, state.supply(asset_id), state.burned(asset_id)))
+            return items
+
+        return {"items": node.view(snapshot)}
 
     @app.get("/v1/assets/{asset_id}")
     def get_asset(asset_id: str) -> dict[str, Any]:
-        asset = node.state.asset(asset_id)
-        if asset is None:
+        def snapshot(state: ledger.State) -> dict[str, Any] | None:
+            asset = state.asset(asset_id)
+            if asset is None:
+                return None
+            return asset_view(asset, state.supply(asset_id), state.burned(asset_id))
+
+        result = node.view(snapshot)
+        if result is None:
             raise ApiError(404, ledger.UNKNOWN_ASSET, "asset not found")
-        return asset_view(node, asset)
+        return result
 
     @app.get("/v1/accounts/{address}")
     def get_account(address: str) -> dict[str, Any]:
-        info, exists = node.state.account(address)
-        if not exists:
-            return {"address": address, "exists": False, "balances": {}, "nonce": 0}
-        return {
-            "address": info.address, "exists": True, "nonce": info.nonce,
-            "auth": info.auth, "balances": info.balances,
-        }
+        def snapshot(state: ledger.State) -> dict[str, Any]:
+            info, exists = state.account(address)
+            if not exists:
+                return {"address": address, "exists": False, "balances": {}, "nonce": 0}
+            return {
+                "address": info.address, "exists": True, "nonce": info.nonce,
+                "auth": info.auth, "balances": dict(info.balances),
+            }
+
+        return node.view(snapshot)
 
     @app.get("/v1/accounts/{address}/proof")
     def account_proof(address: str, asset: str = "") -> dict[str, Any]:
@@ -525,18 +713,20 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
 
     @app.get("/v1/supply/{asset_id}")
     def supply(asset_id: str) -> dict[str, Any]:
-        if node.state.asset(asset_id) is None:
+        def snapshot(state: ledger.State) -> tuple[int, int] | None:
+            if state.asset(asset_id) is None:
+                return None
+            return state.supply(asset_id), state.burned(asset_id)
+
+        result = node.view(snapshot)
+        if result is None:
             raise ApiError(404, ledger.UNKNOWN_ASSET, "asset not found")
-        return {
-            "asset": asset_id, "supply": node.state.supply(asset_id),
-            "burned": node.state.burned(asset_id),
-        }
+        return {"asset": asset_id, "supply": result[0], "burned": result[1]}
 
     @app.get("/v1/intents/{intent_id}")
     def get_intent(intent_id: str, request: Request) -> dict[str, Any]:
         actor = require_ws(request, ws.PAYMENT_READ, intent_id)
-        with node._lock:
-            intent = node.state.intent(intent_id)
+        intent = node.view(lambda state: state.intent(intent_id))
         if intent is None:
             raise ApiError(404, "INTENT_NOT_FOUND", "intent not found")
         require_audit_scope(request, actor, intent.asset)
@@ -545,9 +735,12 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
     @app.get("/v1/transfers/{tx_hash}")
     def get_transfer(tx_hash: str, request: Request) -> dict[str, Any]:
         actor = require_ws(request, ws.PAYMENT_READ, tx_hash)
-        with node._lock:
-            transfer = node.state.transfer(tx_hash)
-            refunded = node.state.refunded(tx_hash) if transfer is not None else 0
+        transfer, refunded = node.view(
+            lambda state: (
+                state.transfer(tx_hash),
+                state.refunded(tx_hash) if state.transfer(tx_hash) is not None else 0,
+            )
+        )
         if transfer is None:
             raise ApiError(404, "TRANSFER_NOT_FOUND", "transfer not found")
         require_audit_scope(request, actor, transfer.asset)
@@ -561,8 +754,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
     @app.get("/v1/subscriptions/{sub_id}")
     def get_subscription(sub_id: str, request: Request) -> dict[str, Any]:
         actor = require_ws(request, ws.PAYMENT_READ, sub_id)
-        with node._lock:
-            subscription = node.state.subscription(sub_id)
+        subscription = node.view(lambda state: state.subscription(sub_id))
         if subscription is None:
             raise ApiError(404, "SUBSCRIPTION_NOT_FOUND", "subscription not found")
         require_audit_scope(request, actor, subscription.asset)
@@ -571,7 +763,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
     @app.get("/v1/escrows/{escrow_id}")
     def get_escrow(escrow_id: str, request: Request) -> dict[str, Any]:
         actor = require_ws(request, ws.PAYMENT_READ, escrow_id)
-        escrow = node.state.escrow(escrow_id)
+        escrow = node.view(lambda state: state.escrow(escrow_id))
         if escrow is None:
             raise ApiError(404, ledger.ESCROW_NOT_FOUND, "escrow not found")
         require_audit_scope(request, actor, escrow.asset)
@@ -579,15 +771,20 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
 
     @app.get("/v1/allowances/{owner}/{spender}/{asset_id}")
     def get_allowance(owner: str, spender: str, asset_id: str) -> dict[str, Any]:
+        remaining, expires_at = node.view(
+            lambda state: (
+                state.allowance(owner, spender, asset_id),
+                state.allowance_expiry(owner, spender, asset_id),
+            )
+        )
         return {
             "owner": owner, "spender": spender, "asset": asset_id,
-            "remaining": node.state.allowance(owner, spender, asset_id),
-            "expires_at": node.state.allowance_expiry(owner, spender, asset_id),
+            "remaining": remaining, "expires_at": expires_at,
         }
 
     @app.get("/v1/governance/params")
     def governance_params() -> dict[str, Any]:
-        return asdict(node.state.governance().params)
+        return node.view(lambda state: asdict(state.governance().params))
 
     @app.get("/v1/governance/proposals")
     def list_proposals(
@@ -601,22 +798,25 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             raise ApiError(400, "INVALID_ARGUMENT", "status must be a proposal lifecycle state")
         if cursor and not _PROPOSAL_ID.fullmatch(cursor):
             raise ApiError(400, "INVALID_ARGUMENT", "cursor must be a proposal id")
-        items = [
-            p for p in node.state.governance().proposals.values()
-            if not status or p.status == status
-        ]
-        items.sort(key=lambda p: (p.created_at, p.id), reverse=order == "desc")
-        start = 0
-        if cursor:
-            for i, proposal in enumerate(items):
-                if proposal.id == cursor:
-                    start = i + 1
-                    break
-        page = items[start:start + limit]
-        body: dict[str, Any] = {"items": [asdict(p) for p in page]}
-        if page and start + limit < len(items):
-            body["cursor"] = page[-1].id
-        return body
+        def snapshot(state: ledger.State) -> dict[str, Any]:
+            items = [
+                p for p in state.governance().proposals.values()
+                if not status or p.status == status
+            ]
+            items.sort(key=lambda p: (p.created_at, p.id), reverse=order == "desc")
+            start = 0
+            if cursor:
+                for i, proposal in enumerate(items):
+                    if proposal.id == cursor:
+                        start = i + 1
+                        break
+            page = items[start:start + limit]
+            body: dict[str, Any] = {"items": [asdict(p) for p in page]}
+            if page and start + limit < len(items):
+                body["cursor"] = page[-1].id
+            return body
+
+        return node.view(snapshot)
 
     @app.get("/v1/governance/proposals/{proposal_id}")
     def get_proposal(proposal_id: str) -> dict[str, Any]:
@@ -624,10 +824,16 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             raise ApiError(
                 400, "INVALID_ARGUMENT", "proposal id must be 32 lowercase hex characters"
             )
-        proposal = node.state.governance().proposals.get(proposal_id)
+        proposal = node.view(
+            lambda state: (
+                asdict(state.governance().proposals[proposal_id])
+                if proposal_id in state.governance().proposals
+                else None
+            )
+        )
         if proposal is None:
             raise ApiError(404, "PROPOSAL_NOT_FOUND", f"proposal {proposal_id} not found")
-        return asdict(proposal)
+        return proposal
 
     @app.get("/v1/blocks")
     def list_blocks(limit: int = 50, before: int = 0) -> dict[str, Any]:
@@ -681,6 +887,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             channels.read(channel, 0, 1)
         except messaging.ChannelError as exc:
             raise ApiError(400, "INVALID_ARGUMENT", "invalid channel") from exc
+        require_ws(request, ws.CHANNEL_READ, channel)
         cursor_raw = last_event_id or ""
         from_query = not cursor_raw and bool(raw_from)
         if not cursor_raw:
@@ -1237,6 +1444,18 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
     async def rpc(request: Request) -> Response:
         rate_check(request)
         body = await _read_body(request)
+        submission_count = 0
+
+        def authorize_submission() -> str | None:
+            nonlocal submission_count
+            if submission_count > 0:
+                charge_rate(request)
+            submission_count += 1
+            return authorize_write(request)
+
+        def audit_accept(actor: str | None, tx_hash: str) -> None:
+            audit_write(request, actor, tx_hash)
+
         try:
             payload = json.loads(body)
         except json.JSONDecodeError:
@@ -1245,9 +1464,9 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             )
         if isinstance(payload, dict) and payload.get("method"):
             if "id" not in payload:
-                dispatch(node, payload)
+                dispatch(node, payload, authorize_submission, audit_accept)
                 return Response(status_code=204)
-            return JSONResponse(dispatch(node, payload))
+            return JSONResponse(dispatch(node, payload, authorize_submission, audit_accept))
         if not isinstance(payload, list):
             return JSONResponse({
                 "jsonrpc": "2.0",
@@ -1259,9 +1478,9 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
                 out.append(_rpc_error(None, -32600, "invalid request"))
                 continue
             if "id" not in item:
-                dispatch(node, item)
+                dispatch(node, item, authorize_submission, audit_accept)
                 continue
-            out.append(dispatch(node, item))
+            out.append(dispatch(node, item, authorize_submission, audit_accept))
         if not out:
             return Response(status_code=204)
         return JSONResponse(out)
@@ -1289,7 +1508,17 @@ def _rpc_result(request_id: Any, result: Any) -> dict:
     return payload
 
 
-def dispatch(node: Node, request: dict) -> dict:
+class _RpcRefusal(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def dispatch(
+    node: Node, request: dict,
+    authorize_write: Any = None, audit_accept: Any = None,
+) -> dict:
     request_id = request.get("id")
     if request.get("jsonrpc") != "2.0":
         return _rpc_error(request_id, -32600, "invalid request")
@@ -1298,7 +1527,11 @@ def dispatch(node: Node, request: dict) -> dict:
         return _rpc_error(request_id, -32602, "params must be an object")
     method = request.get("method", "")
     try:
-        return _rpc_result(request_id, _call(node, method, params))
+        return _rpc_result(
+            request_id, _call(node, method, params, authorize_write, audit_accept)
+        )
+    except _RpcRefusal as exc:
+        return _rpc_error(request_id, -32001, exc.message, exc.code)
     except ApiError as exc:
         return _rpc_error(request_id, -32602, exc.message)
     except ledger.LedgerError as exc:
@@ -1309,7 +1542,10 @@ def dispatch(node: Node, request: dict) -> dict:
         return _rpc_error(request_id, -32601, str(exc))
 
 
-def _call(node: Node, method: str, params: dict) -> Any:
+def _call(
+    node: Node, method: str, params: dict,
+    authorize_write: Any = None, audit_accept: Any = None,
+) -> Any:
     if method in ("arne_status", "arne_chainId"):
         status = node.status()
         return {
@@ -1328,16 +1564,28 @@ def _call(node: Node, method: str, params: dict) -> Any:
             raise _RpcNotFound("block not found")
         return block.to_dict()
     if method == "arne_getBalance":
-        return node.state.balance(params.get("address", ""), params.get("asset", ""))
+        address, asset = params.get("address", ""), params.get("asset", "")
+        return node.view(lambda state: state.balance(address, asset))
     if method == "arne_getAccount":
-        info, exists = node.state.account(params.get("address", ""))
-        return {
-            "address": info.address, "nonce": info.nonce,
-            "balances": info.balances, "exists": exists,
-        }
+        address = params.get("address", "")
+
+        def account(state: ledger.State) -> dict[str, Any]:
+            info, exists = state.account(address)
+            return {
+                "address": info.address, "nonce": info.nonce,
+                "balances": dict(info.balances), "exists": exists,
+            }
+
+        return node.view(account)
     if method == "arne_listAssets":
-        return node.state.assets()
+        return node.view(lambda state: state.assets())
     if method == "arne_sendRawTransaction":
+        actor = None
+        if authorize_write is not None:
+            try:
+                actor = authorize_write()
+            except ApiError as exc:
+                raise _RpcRefusal(exc.code, exc.message) from exc
         raw_text = params.get("tx", "")
         if not isinstance(raw_text, str):
             raise ApiError(400, "INVALID_ARGUMENT", "tx must be base64 or hex")
@@ -1348,7 +1596,10 @@ def _call(node: Node, method: str, params: dict) -> Any:
                 raw = bytes.fromhex(raw_text)
             except ValueError as exc:
                 raise ApiError(400, "INVALID_ARGUMENT", "tx must be base64 or hex") from exc
-        return node.submit_tx(raw)
+        tx_hash = node.submit_tx(raw)
+        if audit_accept is not None:
+            audit_accept(actor, tx_hash)
+        return tx_hash
     if method == "arne_getTransactionReceipt":
         receipt = node.receipt(params.get("hash", ""))
         if receipt is None:

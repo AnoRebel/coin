@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from arne import slashing, staking
 
 VECTORS = Path(__file__).resolve().parent.parent / "spec" / "vectors"
@@ -66,6 +67,7 @@ def test_shared_vectors() -> None:
             if error is not None:
                 raise AssertionError((case["name"], index, step, error)) from error
 
+            assert result is not None
             wanted = expect["result"]
             assert result.kind == wanted["kind"]
             assert result.slashed == wanted["slashed"]
@@ -81,6 +83,51 @@ def test_shared_vectors() -> None:
             )
             for field, value in want.items():
                 assert view[field] == value, (case["name"], index, field, view)
+
+
+def test_downtime_large_counts() -> None:
+    def make_state() -> staking.State:
+        state = staking.new("arce:devnet", staking.Params(1, 1, 0, 10, 20))
+        state.validators["v1"] = staking.Validator(
+            "v1", "", "", 0, 10**17, status=staking.ACTIVE
+        )
+        state.delegations["v1"] = {"v1": 10**17}
+        return state
+
+    params = slashing.Params(
+        window_blocks=100,
+        jail_blocks=50,
+        double_sign_bps=1000,
+        downtime_bps=5000,
+        reporter_bps=0,
+        reporter_cap=0,
+        burn_bps=0,
+        downtime_threshold_bps=5000,
+        downtime_min_blocks=10,
+    )
+    total = 2 * 10**16
+    engine = slashing.new("arce:devnet", params)
+    result = slashing.downtime(
+        make_state(),
+        engine,
+        slashing.DowntimeEvidence(
+            validator="v1", from_=1, to=total, missed=total // 2, total=total
+        ),
+        total,
+    )
+    assert result.slashed == 5 * 10**16
+
+    below = slashing.new("arce:devnet", params)
+    with pytest.raises(slashing.SlashingError) as caught:
+        slashing.downtime(
+            make_state(),
+            below,
+            slashing.DowntimeEvidence(
+                validator="v1", from_=1, to=total, missed=total // 2 - 1, total=total
+            ),
+            total,
+        )
+    assert caught.value.code == "insufficient"
 
 
 def test_vote_message_matches_go_shape() -> None:

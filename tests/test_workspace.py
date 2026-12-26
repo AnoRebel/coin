@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 from arne import cbor, types
+from arne import channel as messaging
+from arne import workspace as ws_module
 from arne.api import ApiConfig, create_app
 from arne.workspace import (
     AUDITOR,
@@ -102,3 +104,79 @@ def test_http_enforcement(tmp_path: Path) -> None:
     assert any(e["actor"] == "dave" and e["result"] == "denied" for e in audit)
     assert any(e["actor"] == "bob" and e["action"] == PAYMENT_WRITE for e in audit)
     assert all(not e["actor"].startswith("key-") for e in audit)
+
+
+def test_message_stream_requires_channel_read(tmp_path: Path, monkeypatch) -> None:
+    node, _ = make_node()
+    node.produce_block(int(time.time()))
+    ws = make_workspace(tmp_path)
+    store = messaging.Store(retention=3600)
+    store.publish(messaging.Message(
+        channel="team", sender="alice", client_id="one", text="hi",
+    ))
+    client = TestClient(create_app(node, ApiConfig(
+        devnet=True, workspace=ws, channels=store,
+    )))
+    url = "/v1/events?stream=messages&channel=team"
+
+    anonymous = client.get(url)
+    assert anonymous.status_code == 401
+    assert "event: message" not in anonymous.text
+
+    monkeypatch.setitem(
+        ws_module.PERMISSIONS, ws_module.MEMBER, frozenset({ws_module.PAYMENT_READ}),
+    )
+    denied = client.get(url, headers={"Authorization": "Bearer key-carol"})
+    assert denied.status_code == 403
+    assert denied.json()["error"]["code"] == "FORBIDDEN"
+    assert any(
+        e["actor"] == "carol" and e["action"] == ws_module.CHANNEL_READ
+        and e["target"] == "team" and e["result"] == "denied"
+        for e in ws.entries()
+    )
+
+    with client.stream(
+        "GET", url, headers={"Authorization": "Bearer key-alice"},
+    ) as allowed:
+        assert allowed.status_code == 200
+        found = False
+        for line in allowed.iter_lines():
+            if line == "event: message":
+                found = True
+                break
+        assert found
+
+    open_node, _ = make_node()
+    open_node.produce_block(int(time.time()))
+    open_client = TestClient(create_app(open_node, ApiConfig(
+        devnet=True, channels=store,
+    )))
+    with open_client.stream("GET", url) as streamed:
+        assert streamed.status_code == 200
+        found = False
+        for line in streamed.iter_lines():
+            if line == "event: message":
+                found = True
+                break
+        assert found
+
+
+def test_workspace_token_still_writes_when_api_keys_are_configured(tmp_path: Path) -> None:
+    node, _ = make_node()
+    node.produce_block(int(time.time()))
+    ws = make_workspace(tmp_path)
+    client = TestClient(create_app(node, ApiConfig(
+        devnet=True, workspace=ws, api_keys={"service-key": ["read"]},
+    )))
+    # A read-only API key still cannot write, but a workspace principal can.
+    assert client.post(
+        "/v1/transactions",
+        headers={"Authorization": "Bearer service-key"},
+        content=b"\xa0",
+    ).status_code == 403
+    response = client.post(
+        "/v1/transactions",
+        headers={"Authorization": "Bearer key-alice"},
+        content=b"\xa0",
+    )
+    assert response.status_code == 400, response.text

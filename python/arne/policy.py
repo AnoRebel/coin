@@ -141,13 +141,20 @@ def _check_fields(obj: dict[str, Any], allowed: set[str], path: str) -> None:
 
 
 def _list_of_str(value: Any, path: str) -> tuple[str, ...]:
+    if value is None:
+        value = []
     if not isinstance(value, list) or any(not isinstance(v, str) for v in value):
         raise PolicyError(f"{path} must be a list of strings")
     return tuple(value)
 
 
 def _non_negative(value: Any, path: str) -> int:
-    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+    if (
+        not isinstance(value, int)
+        or isinstance(value, bool)
+        or value < 0
+        or value > 2**64 - 1
+    ):
         raise PolicyError(f"{path} must be a non-negative integer")
     return value
 
@@ -197,11 +204,14 @@ def _parse_rule(raw: Any, path: str) -> Rule:
     rule_id = raw.get("id", "")
     if not isinstance(rule_id, str) or not rule_id.strip():
         raise PolicyError(f"{path}: id is required")
+    reason = raw.get("reason", "")
+    if not isinstance(reason, str):
+        raise PolicyError(f"{path}.reason must be a string")
     return Rule(
         id=rule_id,
         priority=_non_negative(raw.get("priority", 0), f"{path}.priority"),
         decision=_decision(raw.get("decision", ""), f"{path}.decision"),
-        reason=raw.get("reason", ""),
+        reason=reason,
         requirements=_list_of_str(raw.get("requirements", []), f"{path}.requirements"),
         match=_parse_match(raw.get("match", {}), f"{path}.match"),
     )
@@ -211,9 +221,12 @@ def _parse_default(raw: Any, path: str) -> Default:
     if not isinstance(raw, dict):
         raise PolicyError(f"{path} must be an object")
     _check_fields(raw, {"decision", "reason", "requirements"}, path)
+    reason = raw.get("reason", "")
+    if not isinstance(reason, str):
+        raise PolicyError(f"{path}.reason must be a string")
     return Default(
         decision=_decision(raw.get("decision", ""), f"{path}.decision"),
-        reason=raw.get("reason", ""),
+        reason=reason,
         requirements=_list_of_str(raw.get("requirements", []), f"{path}.requirements"),
     )
 
@@ -225,9 +238,12 @@ def _parse_version(raw: Any, path: str) -> Version:
     version = _non_negative(raw.get("version", 0), f"{path}.version")
     if version == 0:
         raise PolicyError(f"{path}.version must be positive")
-    if not isinstance(raw.get("rules", []), list):
+    rules_raw = raw.get("rules", [])
+    if rules_raw is None:
+        rules_raw = []
+    if not isinstance(rules_raw, list):
         raise PolicyError(f"{path}.rules must be a list")
-    rules = tuple(_parse_rule(r, f"{path}.rules[{i}]") for i, r in enumerate(raw.get("rules", [])))
+    rules = tuple(_parse_rule(r, f"{path}.rules[{i}]") for i, r in enumerate(rules_raw))
     ids = [r.id for r in rules]
     if len(ids) != len(set(ids)):
         raise PolicyError(f"{path}: duplicate rule id")

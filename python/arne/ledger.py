@@ -274,7 +274,7 @@ class State:
         # Keys written since clear_changes, so storage persists a block's
         # changes instead of the whole state.
         self._changed: set[str] = set()
-        self._journal: list[tuple[str, bytes | None, str]] = []
+        self._journal: list[tuple[str, bytes | None, int]] = []
         self._depth = 0
         self._persist_params()
         self._put_governance(gov.new(network, gov.default_params()))
@@ -492,7 +492,7 @@ class State:
 
     def _require_asset(self, asset_id: str) -> None:
         if self.asset(asset_id) is None:
-            raise _err(UNKNOWN_ASSET, f"asset {asset_id!r}")
+            raise _err(UNKNOWN_ASSET, f"asset {asset_id}")
 
     # --- escrow / allowances / routes ---
 
@@ -1207,7 +1207,8 @@ class State:
         if asset.policy == "fixed":
             raise _err(SUPPLY_LIMIT, f"asset {asset_id!r} is fixed-supply")
         supply = self.supply(asset_id)
-        if asset.max_supply > 0 and amount > asset.max_supply - supply:
+        cap = asset.max_supply if asset.max_supply > 0 else 2**64 - 1
+        if supply > cap or amount > cap - supply:
             raise _err(SUPPLY_LIMIT, "mint exceeds cap")
         self._require_address(to)
         self._set_uint(K_SUPPLY % asset_id, supply + amount)
@@ -1528,8 +1529,12 @@ class State:
                 raise _err(INVALID_PAYLOAD, f"{name} above 10000")
             setattr(updated, name, value)
         elif name == "max_memo_bytes":
+            if value > 2**63 - 1:
+                raise _err(INVALID_PAYLOAD, "max_memo_bytes above max_int")
             updated.max_memo_bytes = value
         elif name == "max_batch_items":
+            if value > 2**63 - 1:
+                raise _err(INVALID_PAYLOAD, "max_batch_items above max_int")
             updated.max_batch_items = value
         elif name == "native_max_supply":
             if value < self.supply(types.native_asset(self.network)):
@@ -1540,7 +1545,7 @@ class State:
         elif name == "unbonding_seconds":
             updated.unbonding_seconds = value
         else:
-            raise _err(INVALID_PAYLOAD, f"unknown parameter {name!r}")
+            raise _err(INVALID_PAYLOAD, f"unknown parameter {name}")
         try:
             updated.validate()
         except types.ValidationError as exc:
@@ -1605,11 +1610,11 @@ class State:
         try:
             parsed = policy.parse(json.loads(doc))
         except (json.JSONDecodeError, policy.PolicyError) as exc:
-            raise _err(INVALID_PAYLOAD, str(exc)) from exc
+            raise _err(INVALID_PAYLOAD, "invalid policy document") from exc
         if parsed.network != self.network:
             raise _err(
                 INVALID_PAYLOAD,
-                f"policy network {parsed.network!r} does not match {self.network!r}",
+                f"policy network {parsed.network} does not match {self.network}",
             )
         _validate_shielded_policy(parsed)
         previous = self._get(K_SHIELDED_POLICY)
@@ -1653,7 +1658,10 @@ class State:
         if not category.strip():
             raise _err(INVALID_PAYLOAD, "category is required")
         self._require_asset(asset)
-        self._require_address(to)
+        try:
+            self._require_address(to)
+        except LedgerError as exc:
+            raise _err(INVALID_PAYLOAD, "to must be a valid address") from exc
         if proposal.kind != gov.TREASURY:
             raise _err(UNAUTHORIZED, "treasury actions require a treasury proposal")
         # Budgets are cumulative per category and asset, and a category without
@@ -1908,9 +1916,7 @@ def _payload_actions(payload: dict[str, Any]) -> list[gov.Action]:
         action_type = item.get("type")
         if not isinstance(action_type, str):
             raise _err(INVALID_PAYLOAD, f"action {index} type must be text")
-        params = item.get("params")
-        if params is None:
-            params = {}
+        params = item.get("params", {})
         if not isinstance(params, dict):
             raise _err(INVALID_PAYLOAD, f"action {index} params must be a map")
         actions.append(gov.Action(type=action_type, params=params))
@@ -2010,7 +2016,7 @@ def _validate_shielded_policy(ps: policy.PolicySet) -> None:
             if shielded.attestation_key(requirement) is None:
                 raise _err(
                     INVALID_PAYLOAD,
-                    f"requirement {requirement!r} must be attestation:<64 hex>",
+                    f"requirement {requirement} must be attestation:<64 hex>",
                 )
 
 
@@ -2068,7 +2074,7 @@ def _escrow_id(signer: str, asset: str, amount: int, timeout: int, nonce: int,
     return "esc_" + types.hash_hex(body)[:32]
 
 
-_TX_ERRORS = (types.ValidationError, types.SignatureError, LedgerError, ValueError)
+_TX_ERRORS = (types.ValidationError, types.SignatureError, LedgerError, ValueError, OverflowError)
 
 
 def _failed(receipt: Receipt, exc: Exception) -> Receipt:
@@ -2128,31 +2134,51 @@ def new_genesis(genesis: Genesis) -> State:
             raise InvariantError(f"genesis: duplicate asset {asset.id}")
         state._put_asset(asset)
 
+    limit = 2**64 - 1
+
+    def add_supply(asset_id: str, amount: int) -> None:
+        if amount < 0 or amount > limit:
+            raise InvariantError(f"genesis: {asset_id} amount outside 64 bits")
+        total = supply.get(asset_id, 0) + amount
+        if total > limit:
+            raise InvariantError(f"genesis: {asset_id} supply overflows 64 bits")
+        supply[asset_id] = total
+
     supply: dict[str, int] = {}
 
     def credit(addr: str, asset_id: str, amount: int) -> None:
+        if amount < 0 or amount > limit:
+            raise InvariantError(f"genesis: {asset_id} amount outside 64 bits")
         if amount == 0:
             return
+        add_supply(asset_id, amount)
         state._require_asset(asset_id)
         validate_address(addr, genesis.network)
         state._ensure_account(addr)
         state._add_balance(addr, asset_id, amount)
-        supply[asset_id] = supply.get(asset_id, 0) + amount
 
     for allocation in genesis.allocations:
         credit(allocation.address, allocation.asset, allocation.amount)
     for pool_name in sorted(genesis.pools):
         for asset_id in sorted(genesis.pools[pool_name]):
             amount = genesis.pools[pool_name][asset_id]
+            if amount < 0 or amount > limit:
+                raise InvariantError(f"genesis: {asset_id} amount outside 64 bits")
             if amount == 0:
                 continue
+            add_supply(asset_id, amount)
             state._require_asset(asset_id)
             state._add_pool(pool_name, asset_id, amount)
-            supply[asset_id] = supply.get(asset_id, 0) + amount
-    for asset_id, total in supply.items():
-        state._set_uint(K_SUPPLY % asset_id, total)
-    if arce.max_supply > 0 and supply.get(native, 0) > arce.max_supply:
-        raise InvariantError("genesis ARCE above cap")
+    for asset_id in sorted(supply):
+        asset_record = state.asset(asset_id)
+        if asset_record is None:
+            raise InvariantError(f"genesis: unknown asset {asset_id}")
+        if asset_record.max_supply > 0 and supply[asset_id] > asset_record.max_supply:
+            raise InvariantError(
+                f"genesis: {asset_id} supply {supply[asset_id]} above max_supply {asset_record.max_supply}"
+            )
+    for asset_id in sorted(supply):
+        state._set_uint(K_SUPPLY % asset_id, supply[asset_id])
     state.set_block_time(genesis.time)
     state.check_all()
     return state

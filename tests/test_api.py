@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import json
 import threading
 import time
 
@@ -12,6 +14,7 @@ from arne import cbor, ledger, types
 from arne.api import ApiConfig, create_app
 from arne.keys import keypair_from_mnemonic
 from arne.node import Config, MemoryStore, Node, devnet_genesis
+from arne.workspace import ADMIN, AUDITOR, OWNER, Workspace
 from fastapi.testclient import TestClient
 
 NETWORK = "arne:devnet"
@@ -108,6 +111,57 @@ def test_faucet_and_payment_flow(client: TestClient, setup) -> None:
         "/v1/transactions/simulate", content=cbor.encode(tx.to_cbor())
     ).json()
     assert simulated["success"] is False  # nonce already spent
+
+
+def test_balance_read_during_simulation_sees_committed_value(setup, monkeypatch) -> None:
+    node, keys = setup
+    funder, recipient = keys["funder"], keys["recipient"]
+    app = create_app(node, ApiConfig(devnet=True))
+    read_account = next(
+        route.endpoint for route in app.routes  # type: ignore[attr-defined]
+        if route.path == "/v1/accounts/{address}"  # type: ignore[attr-defined]
+    )
+    before = read_account(recipient.address)["balances"].get("arce:devnet", 0)
+    now = int(time.time())
+    tx = types.Tx(
+        version=1, network=NETWORK, chain=types.chain_id(NETWORK),
+        tx_type=types.TX_TRANSFER, signer=funder.address, nonce=0,
+        created_at=now, expires_at=now + 3600, fee_asset="arce:devnet", max_fee=10_000,
+        payload={"asset": "arce:devnet", "to": recipient.address, "amount": 5_000_000},
+    )
+    tx.sign(funder)
+    raw = cbor.encode(tx.to_cbor())
+    started, release = threading.Event(), threading.Event()
+    original = node.state._exec_transfer
+
+    def paused(tx_arg, now_arg, receipt_arg):
+        original(tx_arg, now_arg, receipt_arg)
+        started.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(node.state, "_exec_transfer", paused)
+    simulated = {}
+
+    def simulate() -> None:
+        simulated["receipt"] = node.simulate(raw)
+
+    sim_thread = threading.Thread(target=simulate)
+    sim_thread.start()
+    assert started.wait(5)
+    read_result = {}
+
+    def read() -> None:
+        read_result["account"] = read_account(recipient.address)
+
+    reader = threading.Thread(target=read)
+    reader.start()
+    reader.join(0.5)
+    release.set()
+    sim_thread.join(5)
+    reader.join(5)
+    assert simulated["receipt"].success
+    after = read_result["account"]["balances"].get("arce:devnet", 0)
+    assert after == before
 
 
 def test_submit_rejects_garbage(client: TestClient) -> None:
@@ -521,3 +575,360 @@ def test_block_plan_builds_on_earlier_transactions() -> None:
     assert node.status()["mempool"] == 1
     node.produce_block(now + 601)
     assert node.status()["mempool"] == 0
+
+
+def _rpc_transfer(funder, nonce: int = 0):
+    now = int(time.time())
+    tx = types.Tx(
+        version=1, network=NETWORK, chain=types.chain_id(NETWORK), tx_type=types.TX_TRANSFER,
+        signer=funder.address, nonce=nonce, created_at=now, expires_at=now + 3600,
+        fee_asset="arce:devnet", max_fee=10_000,
+        payload={"asset": "arce:devnet", "to": funder.address, "amount": 1},
+    )
+    tx.sign(funder)
+    return tx, base64.b64encode(cbor.encode(tx.to_cbor())).decode()
+
+
+def _rpc_call(client: TestClient, tx_text: str, token: str = ""):
+    headers = {"Authorization": "Bearer " + token} if token else {}
+    request = {
+        "jsonrpc": "2.0", "id": 1, "method": "arne_sendRawTransaction",
+        "params": {"tx": tx_text},
+    }
+    response = client.post("/rpc", json=request, headers=headers)
+    if response.status_code == 204:
+        return response, None
+    return response, response.json().get("error")
+
+
+def test_rpc_submit_authorization(tmp_path) -> None:
+    # Anonymous and read-only keys are refused by the API key check.
+    for token, code in (("", "UNAUTHORIZED"), ("read-key", "FORBIDDEN")):
+        node, keys = make_node()
+        app = create_app(node, ApiConfig(
+            devnet=True, api_keys={"read-key": ["read"], "write-key": ["write"]},
+        ))
+        client = TestClient(app)
+        _, tx_text = _rpc_transfer(keys["funder"])
+        response, error = _rpc_call(client, tx_text, token)
+        assert response.status_code == 200
+        assert error is not None and error["code"] == -32001
+        assert error["data"] == code
+        assert node.status()["mempool"] == 0
+
+    node, keys = make_node()
+    client = TestClient(create_app(node, ApiConfig(
+        devnet=True, api_keys={"read-key": ["read"], "write-key": ["write"]},
+    )))
+    tx, tx_text = _rpc_transfer(keys["funder"])
+    response, error = _rpc_call(client, tx_text, "write-key")
+    assert error is None and response.json()["result"] == tx.hash()
+    assert node.status()["mempool"] == 1
+
+    # Workspace roles: a denial is audited with target /rpc, an acceptance with the hash.
+    ws = Workspace(
+        {"alice": OWNER, "bob": ADMIN, "dave": AUDITOR},
+        {"key-alice": "alice", "key-bob": "bob", "key-dave": "dave"},
+        audit_path=str(tmp_path / "audit.jsonl"),
+    )
+    node, keys = make_node()
+    client = TestClient(create_app(node, ApiConfig(devnet=True, workspace=ws)))
+    _, tx_text = _rpc_transfer(keys["funder"])
+    _, error = _rpc_call(client, tx_text, "key-dave")
+    assert error is not None and error["code"] == -32001 and error["data"] == "FORBIDDEN"
+    assert node.status()["mempool"] == 0
+    assert any(
+        e["actor"] == "dave" and e["action"] == "payment.write"
+        and e["target"] == "/rpc" and e["result"] == "denied"
+        for e in ws.entries()
+    )
+    tx, tx_text = _rpc_transfer(keys["funder"])
+    response, error = _rpc_call(client, tx_text, "key-bob")
+    assert error is None and response.json()["result"] == tx.hash()
+    assert node.status()["mempool"] == 1
+    assert any(
+        e["actor"] == "bob" and e["action"] == "payment.write"
+        and e["target"] == tx.hash() and e["result"] == "accepted"
+        for e in ws.entries()
+    )
+
+    # A mixed anonymous batch decides authorization per call.
+    node, keys = make_node()
+    client = TestClient(create_app(node, ApiConfig(
+        devnet=True, api_keys={"write-key": ["write"]},
+    )))
+    _, tx_text = _rpc_transfer(keys["funder"])
+    response = client.post("/rpc", json=[
+        {"jsonrpc": "2.0", "id": 1, "method": "arne_blockNumber", "params": {}},
+        {"jsonrpc": "2.0", "id": 2, "method": "arne_sendRawTransaction",
+         "params": {"tx": tx_text}},
+    ])
+    items = response.json()
+    assert "result" in items[0]
+    assert items[1]["error"]["code"] == -32001
+    assert items[1]["error"]["data"] == "UNAUTHORIZED"
+    assert node.status()["mempool"] == 0
+
+    # A notification returns 204 and submits nothing when unauthorized.
+    response = client.post("/rpc", json={
+        "jsonrpc": "2.0", "method": "arne_sendRawTransaction",
+        "params": {"tx": tx_text},
+    })
+    assert response.status_code == 204
+    assert node.status()["mempool"] == 0
+
+    # Open devnet accepts the submission without a credential.
+    node, keys = make_node()
+    client = TestClient(create_app(node, ApiConfig(devnet=True)))
+    tx, tx_text = _rpc_transfer(keys["funder"])
+    response, error = _rpc_call(client, tx_text)
+    assert error is None and response.json()["result"] == tx.hash()
+    assert node.status()["mempool"] == 1
+
+
+def test_rpc_batch_rate_limit(monkeypatch) -> None:
+    frozen = 1000.0
+
+    class FrozenLimiter(api_module.RateLimiter):
+        def __init__(self, rate: int) -> None:
+            super().__init__(rate, burst=3, now=lambda: frozen)
+
+    monkeypatch.setattr(api_module, "RateLimiter", FrozenLimiter)
+    node, keys = make_node()
+    client = TestClient(create_app(node, ApiConfig(devnet=True, rate_limit=1)))
+    funder = keys["funder"]
+    batch = []
+    for nonce in range(5):
+        _, tx_text = _rpc_transfer(funder, nonce)
+        batch.append({
+            "jsonrpc": "2.0", "id": nonce + 1, "method": "arne_sendRawTransaction",
+            "params": {"tx": tx_text},
+        })
+    response = client.post("/rpc", json=batch)
+    assert response.status_code == 200
+    items = response.json()
+    assert len(items) == 5
+    for item in items[:3]:
+        assert item["error"] is None if "error" in item else True
+    for item in items[3:]:
+        assert item["error"]["code"] == -32001
+        assert item["error"]["data"] == "RATE_LIMITED"
+    assert node.status()["mempool"] == 3
+
+
+def test_origin_check() -> None:
+    def new_client():
+        node, keys = make_node()
+        app = create_app(node, ApiConfig(
+            devnet=True, allowed_origins=["https://allowed.example"],
+        ))
+        return TestClient(app), node, keys
+
+    client, node, keys = new_client()
+    body = json.dumps({"address": keys["recipient"].address})
+    response = client.post(
+        "/v1/faucet", content=body,
+        headers={"Origin": "https://evil.example", "Content-Type": "text/plain"},
+    )
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "ORIGIN_REJECTED"
+    assert node.status()["mempool"] == 0
+
+    response = client.post("/rpc", json={"jsonrpc": "2.0", "id": 1, "method": "arne_blockNumber"},
+                           headers={"Origin": "null"})
+    assert response.status_code == 403
+    assert response.json()["error"]["code"] == "ORIGIN_REJECTED"
+
+    for headers in (
+        {"Origin": "http://testserver"},
+        {"Origin": "https://allowed.example"},
+        {"Origin": "https://testserver", "X-Forwarded-Proto": "https"},
+        {},
+    ):
+        client, node, keys = new_client()
+        response = client.post(
+            "/v1/faucet", json={"address": keys["recipient"].address}, headers=headers,
+        )
+        assert response.status_code == 202, (headers, response.text)
+
+    # A refused keyed write reserves nothing.
+    client, node, keys = new_client()
+    body = json.dumps({"address": keys["recipient"].address})
+    headers = {"Origin": "https://evil.example", "Idempotency-Key": "origin-key"}
+    response = client.post("/v1/faucet", content=body, headers=headers)
+    assert response.status_code == 403
+    assert node.status()["mempool"] == 0
+    retry = client.post("/v1/faucet", content=body, headers={"Idempotency-Key": "origin-key"})
+    assert retry.status_code == 202
+    assert retry.headers.get("Idempotent-Replay") != "true"
+
+    response = client.get("/v1/status", headers={"Origin": "https://evil.example"})
+    assert response.status_code == 200
+
+
+def test_admin_requires_credentials_outside_devnet() -> None:
+    node, _ = make_node()
+    client = TestClient(create_app(node, ApiConfig(devnet=False)))
+    response = client.post("/v1/blocks/produce")
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "AUTH_REQUIRED"
+    assert node.status()["height"] == 0
+
+    node, _ = make_node()
+    client = TestClient(create_app(node, ApiConfig(devnet=True)))
+    response = client.post("/v1/blocks/produce")
+    assert response.status_code == 200
+    assert node.status()["height"] == 1
+
+
+async def _asgi_call(app, method, path, chunks, headers=None):
+    raw_headers = {"host": "testserver"}
+    if headers:
+        raw_headers.update({key.lower(): value for key, value in headers.items()})
+    scope = {
+        "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+        "method": method, "scheme": "http", "path": path, "raw_path": path.encode(),
+        "query_string": b"", "root_path": "",
+        "headers": [(k.encode(), str(v).encode()) for k, v in raw_headers.items()],
+        "client": ("127.0.0.1", 12345), "server": ("testserver", 80),
+    }
+    queue = list(chunks)
+    received = 0
+
+    async def receive():
+        nonlocal received
+        if not queue:
+            return {"type": "http.disconnect"}
+        body = queue.pop(0)
+        received += 1
+        return {"type": "http.request", "body": body, "more_body": bool(queue)}
+
+    sent = []
+
+    async def send(message):
+        sent.append(message)
+
+    await app(scope, receive, send)
+    status = 0
+    response_headers = {}
+    body = b""
+    for message in sent:
+        if message["type"] == "http.response.start":
+            status = message["status"]
+            response_headers = {
+                k.decode().lower(): v.decode() for k, v in message.get("headers", [])
+            }
+        elif message["type"] == "http.response.body":
+            body += message.get("body", b"")
+    return status, response_headers, body, received
+
+
+@pytest.mark.parametrize(
+    "path,headers",
+    [
+        ("/rpc", {}),
+        ("/v1/transactions", {}),
+        ("/v1/faucet", {"idempotency-key": "body-limit"}),
+    ],
+)
+def test_body_limit(path, headers, setup) -> None:
+    node, _ = setup
+    app = create_app(node, ApiConfig(devnet=True))
+    chunk = b"x" * (api_module.MAX_BODY // 2)
+    status, _, body, received = asyncio.run(
+        _asgi_call(app, "POST", path, [chunk, chunk, chunk], headers)
+    )
+    assert status == 413 and b"BODY_TOO_LARGE" in body
+    assert received <= 3
+
+    status, _, body, received = asyncio.run(_asgi_call(
+        app, "POST", path, [b"x"],
+        {**headers, "content-length": str(api_module.MAX_BODY + 1)},
+    ))
+    assert status == 413 and b"BODY_TOO_LARGE" in body
+    assert received == 0
+
+    status, _, _, received = asyncio.run(_asgi_call(
+        app, "POST", path, [b"x" * api_module.MAX_BODY], headers,
+    ))
+    assert status != 413 and received >= 1
+
+
+def test_keyed_write_screens_before_body(monkeypatch) -> None:
+    node, keys = make_node()
+    app = create_app(node, ApiConfig(
+        devnet=True, api_keys={"key-one": ["write"]},
+    ))
+    body = json.dumps({"address": keys["recipient"].address}).encode()
+    status, _, response, received = asyncio.run(_asgi_call(
+        app, "POST", "/v1/faucet", [body], {"idempotency-key": "screen-1"},
+    ))
+    assert status == 401 and b"UNAUTHORIZED" in response
+    assert received == 0
+    status, headers, response, _ = asyncio.run(_asgi_call(
+        app, "POST", "/v1/faucet", [body],
+        {"idempotency-key": "screen-1", "authorization": "Bearer key-one"},
+    ))
+    assert status == 202, response
+    assert headers.get("idempotent-replay") != "true"
+    status, _, response, received = asyncio.run(_asgi_call(
+        app, "POST", "/v1/faucet", [body],
+        {"idempotency-key": "raw-key", "authorization": "key-one"},
+    ))
+    assert status == 401 and b"UNAUTHORIZED" in response
+    assert received == 0
+
+    frozen = 1000.0
+    instances: list[api_module.RateLimiter] = []
+
+    class FrozenLimiter(api_module.RateLimiter):
+        def __init__(self, rate: int) -> None:
+            super().__init__(rate, burst=2, now=lambda: frozen)
+            instances.append(self)
+
+    monkeypatch.setattr(api_module, "RateLimiter", FrozenLimiter)
+    node2, _ = make_node()
+    app2 = create_app(node2, ApiConfig(devnet=True, rate_limit=1))
+    for key in ("budget-1", "budget-2"):
+        status, _, response, _ = asyncio.run(_asgi_call(
+            app2, "POST", "/v1/blocks/produce", [b""], {"idempotency-key": key},
+        ))
+        assert status == 200, response
+    status, _, response, received = asyncio.run(_asgi_call(
+        app2, "POST", "/v1/blocks/produce", [b""], {"idempotency-key": "budget-3"},
+    ))
+    assert status == 429 and b"RATE_LIMITED" in response
+    assert received == 0
+    instances[0]._buckets.clear()
+    status, _, response, _ = asyncio.run(_asgi_call(
+        app2, "POST", "/v1/blocks/produce", [b""], {"idempotency-key": "budget-3"},
+    ))
+    assert status == 200, response
+
+
+def test_rate_limiter_evicts_idle() -> None:
+    now = 1000.0
+    limiter = api_module.RateLimiter(10, burst=10, now=lambda: now)
+    for i in range(1000):
+        assert limiter.allow(f"ip-{i}")
+    now += 2.0
+    assert limiter.allow("ip-500")
+    assert len(limiter._buckets) == 1
+
+
+def test_rate_limiter_cap() -> None:
+    limiter = api_module.RateLimiter(1, burst=2, now=lambda: 1000.0)
+    for i in range(70000):
+        assert limiter.allow(f"ip-{i}")
+    assert len(limiter._buckets) <= 65536
+    assert limiter.allow("late")
+
+
+def test_rate_limiter_keeps_active_client_limited() -> None:
+    limiter = api_module.RateLimiter(1, burst=2, now=lambda: 1000.0)
+    assert limiter.allow("attacker")
+    assert limiter.allow("attacker")
+    assert not limiter.allow("attacker")
+    for i in range(100):
+        assert limiter.allow(f"client-{i}")
+    assert not limiter.allow("attacker")

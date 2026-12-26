@@ -128,6 +128,65 @@ def test_nested_commit_joins_enclosing_section(f: Fixture) -> None:
     assert f.state.root() == root
 
 
+def test_genesis_rejects_negative_and_over_64_bit_amounts() -> None:
+    alice = keypair_from_mnemonic(MNEMONIC, "", 0, 0, 0, NETWORK)
+    asset = types.Asset("tok:devnet", "fiat", "TOK", "Token", 2, "mintable", 0, alice.address)
+    for amount in (-1, 2**64):
+        with pytest.raises(ledger.InvariantError):
+            ledger.new_genesis(
+                ledger.Genesis(
+                    network=NETWORK, chain=CHAIN, time=1_700_000_000,
+                    params=ledger.default_params(), assets=[asset],
+                    allocations=[ledger.Allocation(alice.address, asset.id, amount)],
+                )
+            )
+
+
+def test_mint_rejects_stored_supply_above_cap() -> None:
+    alice = keypair_from_mnemonic(MNEMONIC, "", 0, 0, 0, NETWORK)
+    asset = types.Asset("tok:devnet", "fiat", "TOK", "Token", 2, "capped", 1000, alice.address)
+    state = ledger.new_genesis(
+        ledger.Genesis(
+            network=NETWORK, chain=CHAIN, time=1_700_000_000,
+            params=ledger.default_params(), assets=[asset],
+            allocations=[
+                ledger.Allocation(alice.address, NATIVE, 10_000_000),
+                ledger.Allocation(alice.address, asset.id, 1000),
+            ],
+        )
+    )
+    state._set_uint(ledger.K_SUPPLY % asset.id, 1001)
+    state._add_balance(alice.address, asset.id, 1)
+    tx = types.Tx(
+        version=1, network=NETWORK, chain=CHAIN, tx_type=types.TX_MINT,
+        signer=alice.address, nonce=0, created_at=1_700_000_000,
+        expires_at=1_700_003_600, fee_asset=NATIVE, max_fee=10_000,
+        payload={"asset": asset.id, "to": alice.address, "amount": 1},
+    )
+    tx.sign(alice)
+    receipt = state.apply_tx(tx, NOW, 1)
+    assert not receipt.success
+    assert receipt.code == ledger.SUPPLY_LIMIT
+
+
+def test_overflow_error_is_a_failed_receipt(f: Fixture, monkeypatch) -> None:
+    def boom(*_args, **_kwargs):
+        raise OverflowError("forced")
+
+    monkeypatch.setattr(f.state, "_exec_transfer", boom)
+    failed = f.apply(f.tx(f.alice, types.TX_TRANSFER, {
+        "asset": NATIVE, "to": f.bob.address, "amount": 5_000_000,
+    }, 0))
+    assert not failed.success
+    assert f.state.balance(f.bob.address, NATIVE) == 100_000_000
+    monkeypatch.undo()
+    applied = f.apply(f.tx(f.alice, types.TX_TRANSFER, {
+        "asset": NATIVE, "to": f.bob.address, "amount": 5_000_000,
+    }, 0))
+    assert applied.success, applied.error
+    assert f.state.balance(f.bob.address, NATIVE) == 105_000_000
+
+
 def test_intent_payable_once(f: Fixture) -> None:
     created = f.apply(f.tx(f.bob, "create_intent", {
         "asset": NATIVE, "amount": 5_000_000, "reference": "invoice_42",

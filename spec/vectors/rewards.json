@@ -128,6 +128,87 @@
         "total": 1000,
         "validators": {}
       }
+    },
+    {
+      "name": "sole validator at modest size",
+      "budget": 10000000000,
+      "treasury_bps": 0,
+      "validators": [
+        {
+          "address": "v1",
+          "status": "active",
+          "commission_bps": 0,
+          "delegations": {"v1": 10000000000}
+        }
+      ],
+      "expect": {
+        "treasury": 0,
+        "total": 10000000000,
+        "validators": {
+          "v1": {
+            "stake": 10000000000,
+            "commission": 0,
+            "total": 10000000000,
+            "delegators": {"v1": 10000000000}
+          }
+        }
+      }
+    },
+    {
+      "name": "sole validator at full supply",
+      "budget": 1000000000000000,
+      "treasury_bps": 1000,
+      "validators": [
+        {
+          "address": "v1",
+          "status": "active",
+          "commission_bps": 0,
+          "delegations": {"v1": 100000000000000000}
+        }
+      ],
+      "expect": {
+        "treasury": 100000000000000,
+        "total": 1000000000000000,
+        "validators": {
+          "v1": {
+            "stake": 100000000000000000,
+            "commission": 0,
+            "total": 900000000000000,
+            "delegators": {"v1": 900000000000000}
+          }
+        }
+      }
+    },
+    {
+      "name": "delegator share at large stake",
+      "budget": 1000000000000000,
+      "treasury_bps": 0,
+      "validators": [
+        {
+          "address": "v1",
+          "status": "active",
+          "commission_bps": 0,
+          "delegations": {
+            "d1": 75000000000000000,
+            "d2": 25000000000000000
+          }
+        }
+      ],
+      "expect": {
+        "treasury": 0,
+        "total": 1000000000000000,
+        "validators": {
+          "v1": {
+            "stake": 100000000000000000,
+            "commission": 0,
+            "total": 1000000000000000,
+            "delegators": {
+              "d1": 750000000000000,
+              "d2": 250000000000000
+            }
+          }
+        }
+      }
     }
   ],
   "invalid": [

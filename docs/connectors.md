@@ -379,6 +379,12 @@ The ID is not free-form: the guard recomputes it from
 `chain_id`, `tx_hash`, and `log_index` and rejects a mismatch. It also enforces
 the configured chain, a 0x-prefixed 64-character lowercase hash, at least
 `finality` confirmations, a positive amount, and a rolling per-asset limit.
+An asset with no configured limit is refused with `ErrUnlisted`
+(`no configured limit` in Python), distinct from an exceeded limit; the refusal
+records no replay state and charges no limit. An empty limit list is valid and
+refuses every asset. There is no unlimited setting: to allow a very high
+ceiling, configure it explicitly (for example `18446744073709551615`) so it
+shows up in review.
 `Pause(reason)` refuses every later submission without losing state;
 `Resume` clears it. `ErrReplay` means the same log was submitted twice, not
 that the transfer failed.

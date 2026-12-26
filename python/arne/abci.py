@@ -30,6 +30,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+from . import governance as gov
 from . import ledger, node, types
 from .keys import KeyPair, keypair_from_mnemonic
 
@@ -54,10 +55,22 @@ def genesis_from_document(document: dict[str, Any]) -> ledger.Genesis:
         ledger.Allocation(address=item["address"], asset=item["asset"], amount=item["amount"])
         for item in app_state.get("allocations") or []
     ]
+    governance_raw = app_state.get("governance")
+    governance_params = None
+    if governance_raw is not None:
+        if not isinstance(governance_raw, dict):
+            raise ValueError("app_state.governance must be an object")
+        fields = {}
+        for name in gov.Params.__dataclass_fields__:
+            value = governance_raw.get(name, 0)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise ValueError(f"app_state.governance.{name} must be a non-negative integer")
+            fields[name] = value
+        governance_params = gov.Params(**fields)
     genesis = ledger.Genesis(
         network=app_state["network"], chain=app_state["chain"], time=app_state["time"],
         params=params, assets=assets, allocations=allocations,
-        pools=app_state.get("pools") or {},
+        pools=app_state.get("pools") or {}, governance=governance_params,
     )
     if document.get("chain_id") and document["chain_id"] != genesis.chain:
         raise ValueError(
@@ -84,10 +97,10 @@ class App:
 
     def info(self) -> dict[str, Any]:
         with self.lock:
-            return {
-                "height": self.node.state.height(),
-                "app_hash": self.node.state.root().hex(),
-            }
+            height, app_hash = self.node.view(
+                lambda state: (state.height(), state.root().hex())
+            )
+            return {"height": height, "app_hash": app_hash}
 
     def init_chain(
         self, chain_id: str, validators: list[tuple[bytes, int]] | None = None
@@ -99,7 +112,8 @@ class App:
                     f"{self.node.cfg.chain!r}"
                 )
             self.node.init_validators(validators or [])
-            return {"app_hash": self.node.state.root().hex()}
+            app_hash = self.node.view(lambda state: state.root().hex())
+            return {"app_hash": app_hash}
 
     def check_tx(self, raw: bytes) -> dict[str, Any]:
         with self.lock:
@@ -127,16 +141,19 @@ class App:
         self, raws: list[bytes], height: int, now: int, proposer: str
     ) -> dict[str, Any]:
         with self.lock:
-            _, receipts = self.node.finalize_txs(raws, height, now, proposer)
-            results = []
+            block, receipts = self.node.finalize_txs(raws, height, now, proposer)
+            results: list[dict[str, Any]] = []
             for receipt in receipts:
-                result = {"codespace": "arne", "log": receipt.error}
-                if not receipt.success:
-                    result["code"] = 1
-                    result["info"] = receipt.code
+                if receipt.success:
+                    result: dict[str, Any] = {"codespace": "arne", "log": receipt.error}
+                else:
+                    result = {
+                        "codespace": "arne", "log": receipt.error,
+                        "code": 1, "info": receipt.code,
+                    }
                 results.append(result)
             return {
-                "app_hash": self.node.state.root().hex(),
+                "app_hash": block.state_root,
                 "tx_results": results,
                 "validator_updates": [
                     {"pub_key": pub.hex(), "power": power}
@@ -166,11 +183,13 @@ class App:
                         raise ValueError
                 except (ValueError, TypeError):
                     return {"code": 1, "log": "balance query wants JSON {address,asset}"}
-                balance = self.node.state.balance(address, asset)
+                balance, height = self.node.view(
+                    lambda state: (state.balance(address, asset), state.height())
+                )
                 return {
                     "code": 0,
                     "value": json.dumps({"balance": balance}).encode().hex(),
-                    "height": self.node.state.height(),
+                    "height": height,
                 }
             return {"code": 1, "log": "unknown query path: " + path}
 

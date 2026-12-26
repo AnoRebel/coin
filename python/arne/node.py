@@ -169,6 +169,7 @@ class FileStore:
         self.root = Path(directory)
         (self.root / "blocks").mkdir(parents=True, exist_ok=True)
         self._lock_fd: int | None = self._lock()
+        self._log_trimmed = False
         try:
             # Refuse a store written by a newer binary before reading it.
             if auto_migrate:
@@ -256,10 +257,44 @@ class FileStore:
         self._write(self.root / "state.json", _checksum(body) + body)
         self._write(self.root / "state.log", b"")
         self._log_lines = 0
+        self._log_trimmed = True
+
+    def _trim_log(self) -> int:
+        """Drop torn or uncommitted trailing log lines before appending a new
+        commit, so a crash tail cannot swallow the next block. Returns the
+        number of lines kept."""
+        path = self.root / "state.log"
+        if not path.exists():
+            return 0
+        last = self.last_block()
+        committed = last.height if last is not None else 0
+        raw = path.read_bytes()
+        kept: list[bytes] = []
+        for line in raw.split(b"\n"):
+            if not line:
+                continue
+            digest, sep, body = line.partition(b" ")
+            if not sep or _checksum(body).hex().encode() != digest:
+                break
+            try:
+                record = json.loads(body)
+            except (ValueError, TypeError):
+                break
+            height = record.get("height") if isinstance(record, dict) else None
+            if not isinstance(height, int) or height > committed:
+                break
+            kept.append(line)
+        good = b"".join(line + b"\n" for line in kept)
+        if good != raw:
+            self._write(path, good)
+        return len(kept)
 
     def save_commit(self, block: ledger.Block, changes: dict[str, bytes | None]) -> None:
         """Append the block's changed keys, then write the block, which commits
         both. Every LOG_COMPACT_EVERY blocks the log becomes a new snapshot."""
+        if not self._log_trimmed:
+            self._log_lines = self._trim_log()
+            self._log_trimmed = True
         body = json.dumps(
             {"height": block.height,
              "changes": {k: (v.hex() if v is not None else None) for k, v in changes.items()}},
@@ -271,7 +306,7 @@ class FileStore:
             handle.flush()
             os.fsync(handle.fileno())
         self.save_block(block)
-        self._log_lines = getattr(self, "_log_lines", 0) + 1
+        self._log_lines += 1
         if self._log_lines >= LOG_COMPACT_EVERY:
             loaded = self.load_state()
             if loaded is not None:
@@ -366,13 +401,40 @@ class Node:
     def open(cls, cfg: Config, genesis: ledger.Genesis, store: Store) -> Node:
         loaded = store.load_state()
         if loaded and loaded[1] > 0:
-            snapshot, _ = loaded
+            snapshot, height = loaded
             state = ledger.State.from_snapshot(cfg.network, cfg.chain, cfg.params, snapshot)
-            return cls(cfg, store, state)
+            node = cls(cfg, store, state)
+            node._check_stored_root(height)
+            return node
+        last = store.last_block()
+        if last is not None:
+            raise ledger.InvariantError(
+                f"refusing to initialize genesis: last stored block {last.height} "
+                f"(root {last.state_root})"
+            )
         state = ledger.new_genesis(genesis)
         store.save_state(0, state.snapshot())
         state.clear_changes()
         return cls(cfg, store, state)
+
+    def _check_stored_root(self, height: int) -> None:
+        """Halt when the persisted last block does not match the loaded state."""
+        try:
+            last = self.store.last_block()
+        except Exception as exc:  # noqa: BLE001 - a storage failure halts the node
+            self.halted = f"storage failure: {exc}"
+            return
+        if last is None:
+            self.halted = (
+                f"state-root divergence: state height {height} has no stored block"
+            )
+            return
+        root = self.state.root()
+        if last.height != height or last.state_root != root.hex():
+            self.halted = (
+                f"state-root divergence: block {last.height} root {last.state_root}, "
+                f"state {height} root {root.hex()}"
+            )
 
     def _load_blocks(self) -> None:
         for height in range(1, self.state.height() + 1):
@@ -386,6 +448,13 @@ class Node:
             self._index_block(block)
 
     # --- queries ---
+
+    def view(self, fn: Callable[[ledger.State], Any]) -> Any:
+        """Run fn while holding the node lock, so every value read inside
+        comes from one committed state. fn must not call another Node method,
+        write a response, or do heavy cryptography."""
+        with self._lock:
+            return fn(self.state)
 
     def status(self) -> dict:
         with self._lock:
@@ -596,13 +665,15 @@ class Node:
 
     def commit_block(self) -> None:
         with self._lock:
+            if self.halted:
+                raise ledger.InvariantError(f"node is halted: {self.halted}")
             block = self._pending
             if block is None:
                 return
             try:
                 self.store.save_commit(block, self.state.changes())
                 self.state.clear_changes()
-            except OSError as exc:
+            except Exception as exc:
                 self.halted = f"storage failure: {exc}"
                 raise
             self.blocks[block.height] = block
@@ -638,7 +709,7 @@ class Node:
             try:
                 self.store.save_commit(block, self.state.changes())
                 self.state.clear_changes()
-            except OSError as exc:
+            except Exception as exc:
                 self.halted = f"storage failure: {exc}"
                 raise
             self.blocks[block.height] = block

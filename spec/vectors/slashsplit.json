@@ -59,6 +59,30 @@
         "burn": 0,
         "treasury": 0
       }
+    },
+    {
+      "name": "large penalty split",
+      "slashed": 100000000000000000,
+      "reporter_bps": 1000,
+      "reporter_cap": 0,
+      "burn_bps": 2000,
+      "expect": {
+        "reporter": 10000000000000000,
+        "burn": 20000000000000000,
+        "treasury": 70000000000000000
+      }
+    },
+    {
+      "name": "clamped burn at maximum amount",
+      "slashed": 18446744073709551615,
+      "reporter_bps": 9000,
+      "reporter_cap": 0,
+      "burn_bps": 2000,
+      "expect": {
+        "reporter": 16602069666338596453,
+        "burn": 1844674407370955162,
+        "treasury": 0
+      }
     }
   ]
 }
