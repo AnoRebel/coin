@@ -7,18 +7,39 @@ import "github.com/anorebel/coin/internal/safemath"
 // adjusts both together.
 const ShieldedOutputFee = 100
 
-// MaxBlockShieldedOutputs bounds the proof checking one block can demand. A
-// proposer leaves the rest for later blocks, and a proposal above it is refused.
-const MaxBlockShieldedOutputs = 16
+// MaxBlockShieldedOutputs and MaxBlockShieldedInputs bound the proof checking one
+// block can demand. A proposer leaves the rest for later blocks, and a proposal
+// above either is refused.
+const (
+	MaxBlockShieldedOutputs = 16
+	MaxBlockShieldedInputs  = 128
+)
+
+// ShieldedLoad counts the shielded outputs and inputs of a block.
+type ShieldedLoad struct{ outputs, inputs int }
+
+// Add counts a transaction and reports whether the block is still within bounds.
+func (l *ShieldedLoad) Add(typ string, payload map[string]any) bool {
+	l.outputs += ShieldedOutputs(typ, payload)
+	if IsShielded(typ) {
+		inputs, _ := payload["inputs"].([]any)
+		l.inputs += len(inputs)
+	}
+	return l.outputs <= MaxBlockShieldedOutputs && l.inputs <= MaxBlockShieldedInputs
+}
+
+// IsShielded reports whether a transaction type carries shielded proofs.
+func IsShielded(typ string) bool {
+	return typ == TxShield || typ == TxShieldedTransfer || typ == TxUnshield
+}
 
 // ShieldedOutputs counts the range proofs a node must verify for a transaction.
 func ShieldedOutputs(typ string, payload map[string]any) int {
-	switch typ {
-	case TxShield, TxShieldedTransfer, TxUnshield:
-		outputs, _ := payload["outputs"].([]any)
-		return len(outputs)
+	if !IsShielded(typ) {
+		return 0
 	}
-	return 0
+	outputs, _ := payload["outputs"].([]any)
+	return len(outputs)
 }
 
 // BaseFeeUnits is how many base fees a transaction owes before any priority fee.

@@ -107,7 +107,11 @@ func TestVectors(t *testing.T) {
 					t.Fatalf("counterparty exposure = %d, want %d", got, c.Expect.CounterpartyExposure)
 				}
 			case "release":
-				reservation, err := book.Release(c.ID)
+				id := c.ID
+				if id == "$first" { // IDs are random
+					id = book.order[0].ID
+				}
+				reservation, err := book.Release(id)
 				if c.Expect.Error != "" {
 					expectError(t, err, c.Expect.Error)
 					return

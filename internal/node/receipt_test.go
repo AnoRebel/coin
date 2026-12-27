@@ -14,4 +14,9 @@ func TestReplayDoesNotHideAPayment(t *testing.T) {
 	if !n.receipts["h"].Success {
 		t.Fatal("a replay replaced the receipt of an executed transaction")
 	}
+	n.keepReceipt("f", ledger.Receipt{Code: "UNAUTHORIZED", Fee: 1000})
+	n.keepReceipt("f", ledger.Receipt{Code: "BAD_NONCE"})
+	if n.receipts["f"].Fee == 0 {
+		t.Fatal("a replay replaced the receipt of a charged failure")
+	}
 }

@@ -133,7 +133,7 @@ func (a *App) Query(ctx context.Context, req *abci.QueryRequest) (*abci.QueryRes
 func (a *App) CheckTx(ctx context.Context, req *abci.CheckTxRequest) (*abci.CheckTxResponse, error) {
 	_, span := a.start(ctx, "abci.check_tx")
 	defer span.End()
-	if _, err := a.node.CheckRaw(req.Tx); err != nil {
+	if _, err := a.node.CheckRaw(req.Tx, req.Type == abci.CHECK_TX_TYPE_RECHECK); err != nil {
 		span.SetAttributes(attribute.Bool("abci.rejected", true))
 		return &abci.CheckTxResponse{Code: 1, Codespace: "arne", Log: err.Error()}, nil
 	}
@@ -152,21 +152,25 @@ func (a *App) PrepareProposal(ctx context.Context, req *abci.PrepareProposalRequ
 // ProcessProposal accepts a block whose transactions all decode for this
 // network. Invalid transactions are allowed to fail during execution (they pay
 // their fee and roll back the rest), so this only rejects malformed data and
-// blocks with more shielded outputs than a node can verify in time.
+// blocks that repeat a transaction or hold more shielded proofs than a node can
+// verify in time.
 func (a *App) ProcessProposal(ctx context.Context, req *abci.ProcessProposalRequest) (*abci.ProcessProposalResponse, error) {
 	_, span := a.start(ctx, "abci.process_proposal",
 		attribute.Int("abci.tx_count", len(req.Txs)))
 	defer span.End()
-	outputs := 0
+	var load protocol.ShieldedLoad
+	txs := make([]protocol.Tx, 0, len(req.Txs))
 	for _, raw := range req.Txs {
 		tx, err := a.node.DecodeTx(raw)
-		if err == nil {
-			outputs += protocol.ShieldedOutputs(tx.Type, tx.Payload)
-		}
-		if err != nil || outputs > protocol.MaxBlockShieldedOutputs {
+		if err != nil || !load.Add(tx.Type, tx.Payload) {
 			span.SetAttributes(attribute.Bool("abci.rejected", true))
 			return &abci.ProcessProposalResponse{Status: abci.PROCESS_PROPOSAL_STATUS_REJECT}, nil
 		}
+		txs = append(txs, tx)
+	}
+	if a.node.Replays(txs) {
+		span.SetAttributes(attribute.Bool("abci.rejected", true))
+		return &abci.ProcessProposalResponse{Status: abci.PROCESS_PROPOSAL_STATUS_REJECT}, nil
 	}
 	return &abci.ProcessProposalResponse{Status: abci.PROCESS_PROPOSAL_STATUS_ACCEPT}, nil
 }

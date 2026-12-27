@@ -77,3 +77,5 @@ def test_block_proof_limit() -> None:
     limit = types.MAX_BLOCK_SHIELDED_OUTPUTS
     assert types.shielded_outputs(types.TX_SHIELD, {"outputs": [{}] * (limit + 1)}) > limit
     assert types.shielded_outputs(types.TX_TRANSFER, {"outputs": [{}] * 99}) == 0
+    assert types.shielded_inputs(types.TX_UNSHIELD, {"inputs": [{}] * 9}) == 9
+    assert types.shielded_inputs(types.TX_TRANSFER, {"inputs": [{}] * 9}) == 0

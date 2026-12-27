@@ -31,7 +31,6 @@ func verifyOnce(v Value, version uint64) error {
 	h.Write(v.Commitment)
 	h.Write(v.Proof)
 	key := [32]byte(h.Sum(nil))
-
 	verified.Lock()
 	err, ok := verified.results[key]
 	verified.Unlock()

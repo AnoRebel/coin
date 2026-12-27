@@ -17,6 +17,7 @@ import (
 	"github.com/cockroachdb/pebble/v2/vfs"
 
 	"github.com/anorebel/coin/internal/connector/iso20022"
+	"github.com/anorebel/coin/internal/connector/limits"
 	"github.com/anorebel/coin/internal/protocol"
 	"github.com/anorebel/coin/sdk/go/arne"
 )
@@ -168,6 +169,16 @@ func (p *Pipeline) resolve(ctx context.Context) error {
 			// operator has looked.
 			return fmt.Errorf("%w: unreadable journal file %s: %v", ErrPending, path, err)
 		}
+		// Its exposure is missing after a crash, or when another connector that
+		// shares this journal opened it.
+		if p.Limits.Hold(limits.Reservation{
+			ID: e.Result.Reservation, Asset: e.Result.Asset, Counterparty: e.Result.To,
+			Amount: e.Result.Amount, At: p.now().Unix(),
+		}) && p.Save != nil {
+			if err := p.Save(p.Limits); err != nil {
+				return fmt.Errorf("%w: save limits: %v", ErrPending, err)
+			}
+		}
 		// A failed payment is closed; settling its message again starts afresh.
 		if err := p.confirm(ctx, e, true); err != nil && !errors.Is(err, ErrFailed) {
 			return err
@@ -185,12 +196,15 @@ func (p *Pipeline) confirm(ctx context.Context, e entry, resend bool) error {
 	}
 	deadline := time.Now().Add(p.Confirm)
 	for {
+		// Read before the receipt. Once the chain is past the expiry nothing can
+		// change the outcome, so the receipt that follows is the last one.
+		over := p.expired(ctx, tx)
 		receipt, err := p.Node.Receipt(ctx, e.Result.Hash)
 		var apiErr *arne.Error
 		switch {
 		case err == nil && receipt.Success:
 			return p.Journal.finish(e)
-		case err == nil && receipt.Fee > 0:
+		case err == nil && (receipt.Fee > 0 || over && executed(string(receipt.Code))):
 			return p.fail(e, fmt.Errorf("%w: %s: %s", ErrFailed, receipt.Code, receipt.Error))
 		// A failure that cost nothing did not use the nonce, so the transaction
 		// can still be included and is as undecided as one with no receipt.
@@ -218,16 +232,31 @@ func (p *Pipeline) confirm(ctx context.Context, e entry, resend bool) error {
 	}
 }
 
+// executed reports that a failure came after the nonce check, so it is not a
+// repeat of a transaction that ran. It may still have failed on its fee, without
+// using the nonce, so it is final only once the transaction has expired.
+func executed(code string) bool {
+	switch code {
+	case "INVALID_SCHEMA", "WRONG_NETWORK", "EXPIRED", "BAD_SIGNATURE", "BAD_NONCE":
+		return false
+	}
+	return true
+}
+
 // dead reports that a transaction can never be included. The chain itself must
 // be past the expiry, not just the local clock, with the nonce still unused: a
 // node that is catching up shows an old nonce, but also an old block time.
 func (p *Pipeline) dead(ctx context.Context, tx arne.Tx) bool {
-	status, err := p.Node.Status(ctx)
-	if err != nil || status.Chain != tx.Chain || tx.ExpiresAt == 0 || status.Time <= tx.ExpiresAt {
+	if !p.expired(ctx, tx) {
 		return false
 	}
 	account, err := p.Node.Account(ctx, tx.Signer)
 	return err == nil && account.Nonce <= tx.Nonce
+}
+
+func (p *Pipeline) expired(ctx context.Context, tx arne.Tx) bool {
+	status, err := p.Node.Status(ctx)
+	return err == nil && status.Chain == tx.Chain && tx.ExpiresAt != 0 && status.Time > tx.ExpiresAt
 }
 
 // transaction decodes the stored transaction and checks it is the recorded one.
@@ -252,10 +281,12 @@ func (e entry) transaction() (arne.Tx, error) {
 
 // fail closes a payment that did not move money and frees its exposure.
 func (p *Pipeline) fail(e entry, cause error) error {
+	// Exposure first: a crash in between leaves the entry, which holds it again.
+	cause = p.release(e.Result.Reservation, cause)
 	if err := p.Journal.drop(e); err != nil {
 		return fmt.Errorf("%w: %v (journal: %v)", ErrPending, cause, err)
 	}
-	return p.release(e.Result.Reservation, cause)
+	return cause
 }
 
 // refused reports that the node definitely did not take a transaction. A lost

@@ -380,6 +380,9 @@ def _load_payment(raw: bytes, body_name: str, namespace: str) -> ElementTree.Ele
     """_load, requiring the message's namespace family and no repeated elements."""
     # Go reads UTF-8 only and expands no entities, so nothing else is accepted.
     declared = re.match(rb"<\?xml[^>]*?encoding\s*=\s*[\"']([^\"']*)", raw)
+    version = re.match(rb"<\?xml\s+version\s*=\s*[\"']([^\"']*)", raw)
+    if version and version[1] != b"1.0":
+        _fail("invalid", "only XML 1.0 is accepted")
     try:
         raw.decode("utf-8")
     except UnicodeDecodeError:

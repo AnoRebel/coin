@@ -57,7 +57,7 @@ func TestConcurrentSimulationKeepsStateIntact(t *testing.T) {
 					t.Errorf("simulate: %+v %v", r, err)
 					return
 				}
-				if _, err := n.CheckRaw(raw); err != nil {
+				if _, err := n.CheckRaw(raw, false); err != nil {
 					t.Errorf("check: %v", err)
 					return
 				}

@@ -211,23 +211,76 @@ def test_proposal_proof_limit() -> None:
     app = abci.App.__new__(abci.App)
     app.node, app.lock = node, __import__("threading").RLock()
 
-    def status(outputs: int) -> str:
+    def encoded(outputs: int, nonce: int) -> bytes:
         tx = types.Tx(
             version=1, network=node.cfg.network, chain=node.cfg.chain, tx_type=types.TX_SHIELD,
-            signer=keys["funder"].address, nonce=0, created_at=1, expires_at=0,
+            signer=keys["funder"].address, nonce=nonce, created_at=1, expires_at=0,
             fee_asset=types.native_asset(node.cfg.network), max_fee=0,
             payload={"outputs": [{}] * outputs},
         )
         tx.sign(keys["funder"])
-        return app.process_proposal([cbor.encode(tx.to_cbor())] * 2)["status"]
+        return cbor.encode(tx.to_cbor())
+
+    def status(half: int) -> str:
+        return app.process_proposal([encoded(half, 0), encoded(half, 1)])["status"]
 
     assert status(types.MAX_BLOCK_SHIELDED_OUTPUTS // 2) == abci.ACCEPT
     assert status(types.MAX_BLOCK_SHIELDED_OUTPUTS // 2 + 1) == abci.REJECT
+    # No honest proposer repeats a transaction, in one block or a later one.
+    assert app.process_proposal([encoded(1, 0)])["status"] == abci.ACCEPT
+    assert app.process_proposal([encoded(1, 0)] * 2)["status"] == abci.REJECT
+    node.finalize_txs([encoded(1, 0)], 1, NOW, "")
+    assert app.process_proposal([encoded(1, 0)])["status"] == (
+        abci.REJECT if node.state.nonce(keys["funder"].address) else abci.ACCEPT
+    )
 
 
 def test_replay_does_not_hide_a_payment() -> None:
     index = SimpleNamespace(receipts={})
-    paid, replayed = SimpleNamespace(success=True), SimpleNamespace(success=False)
+    paid = SimpleNamespace(success=True, fee=1000)
+    replayed = SimpleNamespace(success=False, fee=0)
     for receipt in (replayed, paid, replayed):
         node.Node._keep_receipt(index, "h", receipt)
     assert index.receipts["h"] is paid
+    charged = SimpleNamespace(success=False, fee=1000)
+    for receipt in (charged, replayed):
+        node.Node._keep_receipt(index, "f", receipt)
+    assert index.receipts["f"] is charged
+
+
+def test_recheck_verifies_no_proofs(monkeypatch) -> None:
+    from test_api import make_node
+
+    served, keys = make_node()
+    monkeypatch.setattr(ledger, "warm_proofs", lambda tx: pytest.fail("verified a proof"))
+    native = types.native_asset(served.cfg.network)
+
+    def recheck(**changed) -> None:
+        fields = {
+            "tx_type": types.TX_SHIELD, "nonce": 1, "expires_at": 0, "max_fee": 1_000_000,
+            "payload": {"asset": native, "amount": 1, "outputs": [{"cm": b"\x02" * 48}]}, **changed,
+        }
+        tx = types.Tx(
+            version=1, network=served.cfg.network, chain=served.cfg.chain,
+            signer=keys["funder"].address, created_at=1, fee_asset=native, **fields,
+        )
+        tx.sign(keys["funder"])
+        served.check_raw(cbor.encode(tx.to_cbor()), recheck=True)
+
+    recheck()
+    point = b"\x01" * 48
+    for code, changed in (
+        (ledger.EXPIRED, {"expires_at": 1}),
+        (ledger.BAD_NONCE, {"nonce": 65}),
+        (ledger.FEE_TOO_LOW, {"max_fee": 1}),
+        (ledger.INSUFFICIENT_FUNDS, {
+            "payload": {"asset": native, "amount": 2**62, "outputs": [{"cm": b"\x02" * 48}]}}),
+        (ledger.INVALID_PAYLOAD, {
+            "tx_type": types.TX_UNSHIELD, "payload": {"inputs": [{"cm": point, "nf": point}]}}),
+    ):
+        with pytest.raises(ledger.LedgerError) as refused:
+            recheck(**changed)
+        assert refused.value.code == code
+    monkeypatch.setattr(shielded.Pool, "note", lambda self, cm: {"asset": native})
+    with pytest.raises(ledger.LedgerError, match="already exists"):
+        recheck()

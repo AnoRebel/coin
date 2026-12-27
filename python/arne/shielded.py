@@ -485,11 +485,15 @@ _verified: dict[bytes, str] = {}
 _MAX_VERIFIED = 4096
 
 
-def verify_once(commitment: bytes, proof: bytes, version: int) -> None:
-    """verify_value_at, remembering the result."""
-    key = hashlib.sha256(
+def _verified_key(commitment: bytes, proof: bytes, version: int) -> bytes:
+    return hashlib.sha256(
         version.to_bytes(8, "big") + len(commitment).to_bytes(8, "big") + commitment + proof
     ).digest()
+
+
+def verify_once(commitment: bytes, proof: bytes, version: int) -> None:
+    """verify_value_at, remembering the result."""
+    key = _verified_key(commitment, proof, version)
     error = _verified.get(key)
     if error is None:
         try:

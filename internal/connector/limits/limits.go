@@ -9,12 +9,11 @@ package limits
 
 import (
 	"bytes"
-	"crypto/sha256"
+	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -149,7 +148,7 @@ func (b *Book) Submit(asset, counterparty string, amount uint64, now int64) (Res
 
 	b.seq++
 	reservation := &Reservation{
-		ID:           reservationID(asset, counterparty, b.seq),
+		ID:           reservationID(),
 		Asset:        asset,
 		Counterparty: counterparty,
 		Amount:       amount,
@@ -161,6 +160,21 @@ func (b *Book) Submit(asset, counterparty string, amount uint64, now int64) (Res
 	b.counter[key] += amount
 	b.rates[key] = append(window, now)
 	return *reservation, nil
+}
+
+// Hold restores a reservation of a payment that is still open, whatever the
+// caps say: its money may already have moved. It reports whether the book
+// changed.
+func (b *Book) Hold(r Reservation) bool {
+	if old, ok := b.held[r.ID]; ok && !old.Released {
+		return false
+	}
+	r.Released = false
+	b.held[r.ID] = &r
+	b.order = append(b.order, &r)
+	b.exposure[r.Asset] += r.Amount
+	b.counter[counterKey(r.Asset, r.Counterparty)] += r.Amount
+	return true
 }
 
 // Release gives the exposure back. Releasing twice is a state error.
@@ -243,16 +257,12 @@ func counterKey(asset, counterparty string) string {
 	return asset + "\x00" + counterparty
 }
 
-func reservationID(asset, counterparty string, seq uint64) string {
-	h := sha256.New()
-	h.Write([]byte("arne-reservation-v1"))
-	h.Write([]byte{0})
-	h.Write([]byte(asset))
-	h.Write([]byte{0})
-	h.Write([]byte(counterparty))
-	h.Write([]byte{0})
-	h.Write([]byte(strconv.FormatUint(seq, 10)))
-	return hex.EncodeToString(h.Sum(nil)[:16])
+// reservationID is random: connectors that share a payment journal must not
+// give two reservations the same ID.
+func reservationID() string {
+	raw := make([]byte, 16)
+	_, _ = rand.Read(raw) // never fails
+	return hex.EncodeToString(raw)
 }
 
 // state is the part of a book that must survive a restart: outstanding

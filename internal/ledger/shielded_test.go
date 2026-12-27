@@ -181,11 +181,26 @@ func TestShieldedDoubleSpend(t *testing.T) {
 		"outputs": []any{outPayload(destOut)},
 		"net_r":   shielded.NetBlinding([]shielded.Note{note}, []shielded.Note{dest}),
 	}
+	precheck := func(typ string, payload map[string]any, nonce uint64) error {
+		return f.state.PrecheckShielded(f.tx(t, f.alice, typ, payload, nonce), 0)
+	}
+	if err := precheck(protocol.TxShieldedTransfer, payload, 1); err != nil {
+		t.Fatalf("precheck of a valid spend: %v", err)
+	}
 	if r := f.apply(t, f.tx(t, f.alice, protocol.TxShieldedTransfer, payload, 1)); !r.Success {
 		t.Fatalf("first spend failed: %s %s", r.Code, r.Error)
 	}
 	if r := f.apply(t, f.tx(t, f.alice, protocol.TxShieldedTransfer, payload, 2)); r.Success {
 		t.Fatal("replay accepted")
+	}
+	// The cheap mempool check drops a spent note and an output that exists.
+	spent := map[string]any{"asset": native, "amount": uint64(1), "inputs": payload["inputs"]}
+	if err := precheck(protocol.TxUnshield, spent, f.state.Nonce(f.alice.Address)); err == nil {
+		t.Fatal("precheck passed a spent note")
+	}
+	taken := map[string]any{"asset": native, "amount": uint64(1), "outputs": payload["outputs"]}
+	if err := precheck(protocol.TxShield, taken, f.state.Nonce(f.alice.Address)); err == nil {
+		t.Fatal("precheck passed an output that exists")
 	}
 }
 

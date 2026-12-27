@@ -164,11 +164,6 @@ func (p *Pipeline) settle(ctx context.Context, raw []byte) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if p.Save != nil {
-		if err := p.Save(p.Limits); err != nil {
-			return Result{}, p.release(reservation.ID, fmt.Errorf("settle: save limits: %w", err))
-		}
-	}
 	wallet := *p.Wallet
 	if p.MaxFee > 0 {
 		wallet.MaxFee = p.MaxFee
@@ -208,6 +203,17 @@ func (p *Pipeline) settle(ctx context.Context, raw []byte) (Result, error) {
 	if p.Journal != nil {
 		if err := p.Journal.write(p.Journal.open(key), e, true); err != nil {
 			return Result{}, p.release(reservation.ID, fmt.Errorf("settle: journal: %w", err))
+		}
+	}
+	// After the journal: a crash in between leaves an entry, and resolve holds
+	// its exposure again. The other order would leave exposure nobody owns.
+	if p.Save != nil {
+		if err := p.Save(p.Limits); err != nil {
+			err = fmt.Errorf("settle: save limits: %w", err)
+			if p.Journal != nil {
+				return Result{}, p.fail(e, err)
+			}
+			return Result{}, p.release(reservation.ID, err)
 		}
 	}
 	if _, err := p.Node.SubmitTx(ctx, tx); err != nil {

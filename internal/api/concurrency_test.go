@@ -165,7 +165,7 @@ func TestConcurrentAPIReads(t *testing.T) {
 				errs <- err.Error()
 				return
 			}
-			if _, err := n.CheckRaw(raw); err != nil {
+			if _, err := n.CheckRaw(raw, false); err != nil {
 				errs <- err.Error()
 				return
 			}

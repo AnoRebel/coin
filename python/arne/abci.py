@@ -203,10 +203,10 @@ class App:
             app_hash = self.node.view(lambda state: state.root().hex())
             return {"app_hash": app_hash}
 
-    def check_tx(self, raw: bytes) -> dict[str, Any]:
+    def check_tx(self, raw: bytes, recheck: bool = False) -> dict[str, Any]:
         with self.lock:
             try:
-                self.node.check_raw(raw)
+                self.node.check_raw(raw, recheck)
             except Exception as exc:  # noqa: BLE001 - ABCI turns any error into a code
                 return {"code": 1, "codespace": "arne", "log": str(exc)}
             return {"code": 0, "codespace": "arne", "log": ""}
@@ -218,16 +218,22 @@ class App:
 
     def process_proposal(self, raws: list[bytes]) -> dict[str, Any]:
         with self.lock:
-            outputs = 0
+            outputs = inputs = 0
+            txs = []
             for raw in raws:
                 try:
                     tx = self.node.decode_tx(raw)
                 except Exception:  # noqa: BLE001 - any malformed tx rejects the proposal
                     return {"status": REJECT}
                 outputs += types.shielded_outputs(tx.tx_type, tx.payload)
-                if outputs > types.MAX_BLOCK_SHIELDED_OUTPUTS:
+                inputs += types.shielded_inputs(tx.tx_type, tx.payload)
+                if (
+                    outputs > types.MAX_BLOCK_SHIELDED_OUTPUTS
+                    or inputs > types.MAX_BLOCK_SHIELDED_INPUTS
+                ):
                     return {"status": REJECT}
-            return {"status": ACCEPT}
+                txs.append(tx)
+            return {"status": REJECT if self.node.replays(txs) else ACCEPT}
 
     def finalize_block(
         self, raws: list[bytes], height: int, now: int, proposer: str
@@ -303,7 +309,7 @@ def dispatch(app: App, request: dict[str, Any]) -> dict[str, Any]:
             ],
         )
     if method == "check_tx":
-        return app.check_tx(_decode(request["tx"]))
+        return app.check_tx(_decode(request["tx"]), bool(request.get("recheck")))
     if method == "prepare_proposal":
         return app.prepare_proposal(
             [_decode(tx) for tx in request.get("txs") or []],

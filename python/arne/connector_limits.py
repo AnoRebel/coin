@@ -9,8 +9,8 @@ back.
 
 from __future__ import annotations
 
-import hashlib
 import json
+import secrets
 from dataclasses import dataclass, field, replace
 
 
@@ -130,7 +130,9 @@ class Book:
 
         self.seq += 1
         reservation = Reservation(
-            id=_reservation_id(asset, counterparty, self.seq),
+            # Random: connectors that share a payment journal must not give two
+            # reservations the same ID.
+            id=secrets.token_hex(16),
             asset=asset,
             counterparty=counterparty,
             amount=amount,
@@ -141,6 +143,22 @@ class Book:
         self.counterparty_exposure[key] = held + amount
         self.rates[key] = window + [now]
         return reservation
+
+    def hold(self, reservation: Reservation) -> bool:
+        """Restore a reservation of a payment that is still open, whatever the caps
+        say: its money may already have moved. Reports whether the book changed."""
+        old = self.held.get(reservation.id)
+        if old is not None and not old.released:
+            return False
+        self.held[reservation.id] = reservation
+        key = _key(reservation.asset, reservation.counterparty)
+        self.exposure_by_asset[reservation.asset] = (
+            self.exposure(reservation.asset) + reservation.amount
+        )
+        self.counterparty_exposure[key] = (
+            self.counterparty_exposure.get(key, 0) + reservation.amount
+        )
+        return True
 
     def release(self, reservation_id: str) -> Reservation:
         reservation = self.held.get(reservation_id)
@@ -232,15 +250,3 @@ class Book:
 
 def _key(asset: str, counterparty: str) -> str:
     return asset + "\x00" + counterparty
-
-
-def _reservation_id(asset: str, counterparty: str, seq: int) -> str:
-    h = hashlib.sha256()
-    h.update(b"arne-reservation-v1")
-    h.update(b"\x00")
-    h.update(asset.encode())
-    h.update(b"\x00")
-    h.update(counterparty.encode())
-    h.update(b"\x00")
-    h.update(str(seq).encode())
-    return h.hexdigest()[:32]

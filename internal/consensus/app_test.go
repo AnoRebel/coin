@@ -216,9 +216,9 @@ func TestABCISpans(t *testing.T) {
 // a node can finish in time.
 func TestProposalProofLimit(t *testing.T) {
 	app, funder := newApp(t)
-	block := func(outputs int) abci.ProcessProposalStatus {
+	encode := func(outputs int, nonce uint64) []byte {
 		tx := protocol.Tx{
-			Version: 1, Network: testNet, Chain: app.node.Status().Chain, Type: protocol.TxShield,
+			Version: 1, Nonce: nonce, Network: testNet, Chain: app.node.Status().Chain, Type: protocol.TxShield,
 			Signer: funder.Address, CreatedAt: 1, FeeAsset: protocol.NativeAsset(testNet),
 			Payload: map[string]any{"outputs": make([]any, outputs)},
 		}
@@ -232,13 +232,48 @@ func TestProposalProofLimit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		half, _ := app.ProcessProposal(context.Background(), &abci.ProcessProposalRequest{Txs: [][]byte{raw, raw}})
-		return half.Status
+		return raw
+	}
+	block := func(half int) abci.ProcessProposalStatus {
+		res, _ := app.ProcessProposal(context.Background(), &abci.ProcessProposalRequest{Txs: [][]byte{encode(half, 0), encode(half, 1)}})
+		return res.Status
 	}
 	if got := block(protocol.MaxBlockShieldedOutputs / 2); got != abci.PROCESS_PROPOSAL_STATUS_ACCEPT {
 		t.Fatalf("block at the limit: %v", got)
 	}
 	if got := block(protocol.MaxBlockShieldedOutputs/2 + 1); got != abci.PROCESS_PROPOSAL_STATUS_REJECT {
 		t.Fatalf("block above the limit: %v", got)
+	}
+	var load protocol.ShieldedLoad
+	spend := func(n int) map[string]any { return map[string]any{"inputs": make([]any, n)} }
+	if !load.Add(protocol.TxUnshield, spend(protocol.MaxBlockShieldedInputs)) || load.Add(protocol.TxUnshield, spend(1)) {
+		t.Fatal("spend limit")
+	}
+}
+
+// TestProposalMayNotRepeatATransaction covers a proposer that includes a
+// transaction twice, in one block or again after it ran.
+func TestProposalMayNotRepeatATransaction(t *testing.T) {
+	app, funder := newApp(t)
+	ctx := context.Background()
+	raw := encodeTx(t, funder, funder.Address)
+	status := func(txs ...[]byte) abci.ProcessProposalStatus {
+		res, _ := app.ProcessProposal(ctx, &abci.ProcessProposalRequest{Txs: txs})
+		return res.Status
+	}
+	if status(raw) != abci.PROCESS_PROPOSAL_STATUS_ACCEPT {
+		t.Fatal("an ordinary block was rejected")
+	}
+	if status(raw, raw) != abci.PROCESS_PROPOSAL_STATUS_REJECT {
+		t.Fatal("accepted a transaction twice in one block")
+	}
+	if _, err := app.FinalizeBlock(ctx, &abci.FinalizeBlockRequest{Height: 1, Time: time.Now(), Txs: [][]byte{raw}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.Commit(ctx, &abci.CommitRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if status(raw) != abci.PROCESS_PROPOSAL_STATUS_REJECT {
+		t.Fatal("accepted an executed transaction again")
 	}
 }

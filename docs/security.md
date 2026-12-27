@@ -190,16 +190,24 @@ a component requires a threat-model update in the same change.
   fee even when they fail, so failing transactions are not free spam in a block.
   Each shielded output costs 100 base fees, because it takes a Go node most of a
   second to verify and a Python node several seconds. A transaction refused at
-  the mempool pays nothing even though its proofs were checked. On a Go
-  validator the check does not hold up votes and proposals, but a block commit
-  waits for the checks already queued: in a test, eight senders of invalid
-  transactions stretched the gap between blocks to about 15 seconds. A Python
-  validator answers one consensus request at a time, so everything waits. Peers
-  can gossip such transactions for free, so do not open a network with shielded
-  transfers to untrusted peers or submitters. A block holds
-  at most 16 shielded outputs, which bounds the checking but also the throughput
-  of private transfers. A Python validator can still need a minute or
-  more for a full block it has not seen, so prefer Go validators there.
+  the mempool pays nothing even though its proofs were checked, so a validator
+  limits that work. It first checks expiry, nonce, funds, and unspent notes, which
+  is cheap. It then checks the proofs of at most two transactions from peers at a
+  time, refuses others as busy instead of queueing them, and makes a signer wait a
+  minute after a refusal. Pending shielded transactions get only the cheap checks
+  after each block. In tests on one machine, eight senders of invalid transactions
+  stretched the gap between blocks from about one second to between two and four,
+  and with 384 pending transactions that could never be included blocks kept
+  flowing, though in one run some took several times longer than usual.
+  Someone with many funded accounts can still keep the two checks busy, which
+  delays private transfers, and can fill the mempool, which delays everything.
+  Tests with separate machines and a full mempool are still missing, so do not open
+  a network with shielded transfers to untrusted peers or submitters yet. A Python
+  validator runs the proof check in its Go process, then verifies valid proofs again
+  itself while consensus waits. A block holds at most 16 shielded outputs and 128
+  shielded inputs, which bounds the checking but also the throughput of private
+  transfers. A Python validator can still need a minute or more for a full block it
+  has not seen, so prefer Go validators there.
 - Key compromise: no HSM or cloud KMS signer, and key rotation is a manual
   command. `arned signer` moves a consensus key to another process but still
   reads it from a file. Social recovery and passkeys are libraries, not account

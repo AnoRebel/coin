@@ -300,7 +300,7 @@ keeping currency mapping and exposure limits outside the node.
   stay with the signer.
 - Run it once per message with `connector settle`, or as a service: `connector
   run` settles files from an inbox directory, and `connector enqueue` adds them
-  safely. The service saves its exposure state, so limits survive a restart.
+  safely. Put one message in each file; a file with two is refused. The service saves its exposure state, so limits survive a restart.
 - Reconcile external confirmations with the reconciliation library. Bank
   connectivity and message transport are still your integration's job.
 - For EVM flows, the bridge guard refuses an asset with no configured limit;

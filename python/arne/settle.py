@@ -256,6 +256,14 @@ def _payment_key(network: str, transfer: iso20022.Transfer) -> str:
     return digest.hexdigest()
 
 
+# Failures from before the nonce check, which a repeat of an executed transaction
+# always gets. Any other failure without a fee may still have failed on its fee,
+# without using the nonce, so it is final only once the transaction has expired.
+_NOT_EXECUTED = frozenset((
+    "INVALID_SCHEMA", "WRONG_NETWORK", "EXPIRED", "BAD_SIGNATURE", "BAD_NONCE",
+))
+
+
 def _refused(exc: Exception) -> bool:
     """Whether the node definitely did not take the transaction."""
     # HTTP_ERROR came from a proxy in between, which cannot say.
@@ -287,8 +295,15 @@ class Pipeline:
     def _resolve(self) -> None:
         """Settle what earlier calls left open; one payment is in flight at a time."""
         for path in sorted(self.journal.dir.glob("*.open.json")):
+            entry = self.journal.read(path)
+            paid = entry["result"]
+            # Its exposure is missing after a crash, or when another connector that
+            # shares this journal opened it.
+            self.config.limits.hold(connector_limits.Reservation(
+                paid["reservation"], paid["asset"], paid["to"], paid["amount"], int(self.now()),
+            ))
             try:
-                self._confirm(self.journal.read(path), resend=True)
+                self._confirm(entry, resend=True)
             except SettleError as exc:
                 # A failed payment is closed; its message may be settled afresh.
                 if exc.code != FAILED:
@@ -306,6 +321,9 @@ class Pipeline:
         while True:
             reason = "no receipt yet"
             undecided = False
+            # Read before the receipt. Once the chain is past the expiry nothing can
+            # change the outcome, so the receipt that follows is the last one.
+            over = self._expired(tx)
             try:
                 receipt = self.client.receipt(tx_hash)
             except Exception as exc:
@@ -316,7 +334,7 @@ class Pipeline:
                 if receipt["success"]:
                     self.journal.finish(entry)
                     return
-                if receipt.get("fee"):
+                if receipt.get("fee") or (over and receipt.get("code") not in _NOT_EXECUTED):
                     self._close_failed(entry)
                     _fail(FAILED, f"{receipt.get('code')}: {receipt.get('error')}")
                 # A failure that cost nothing did not use the nonce, so the
@@ -341,19 +359,20 @@ class Pipeline:
         the expiry, not just the local clock, with the nonce still unused: a node
         that is catching up shows an old nonce, but also an old block time."""
         try:
+            return self._expired(tx) and self.client.account(tx.signer)["nonce"] <= tx.nonce
+        except Exception:
+            return False
+
+    def _expired(self, tx: types.Tx) -> bool:
+        try:
             status = self.client.status()
-            if status["chain"] != tx.chain or not 0 < tx.expires_at < status["time"]:
-                return False
-            return self.client.account(tx.signer)["nonce"] <= tx.nonce
+            return status["chain"] == tx.chain and 0 < tx.expires_at < status["time"]
         except Exception:
             return False
 
     def _close_failed(self, entry: dict[str, Any]) -> None:
+        self.config.limits.release(entry["result"]["reservation"])
         self.journal.drop(entry)
-        # The reservation belongs to the process that made it; it is unknown here
-        # when an earlier run left the payment open.
-        with contextlib.suppress(connector_limits.LimitsError):
-            self.config.limits.release(entry["result"]["reservation"])
 
     def settle(self, raw: bytes) -> Result:
         with self.journal.lock() if self.journal else contextlib.nullcontext():

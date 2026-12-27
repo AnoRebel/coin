@@ -24,6 +24,15 @@ func TestAmbiguousMessagesAreRefused(t *testing.T) {
 		{"<Document", "<!DOCTYPE Document><Document"},
 		{"<?xml", "\ufeff<?xml"},
 		{"UTF-8", "ISO-8859-1"},
+		{"</Document>", "</Document><Document/>"},
+		{"</Document>", "</Document>x"},
+		{`Ccy="TZS"`, `Ccy="TZS" xmlns:Ccy="USD"`},
+		{`Ccy="TZS"`, `xmlns:Ccy="USD"`},
+		{`Ccy="TZS"`, `Ccy="TZS" xmlns:q="xmlns" q:Ccy="USD"`},
+		{"</Document>", "</Document>&#32;"},
+		{"</Document>", "</Document><![CDATA[]]>"},
+		{"<Document", "<!doctype a><Document"},
+		{"<?xml", " <?xml"},
 	} {
 		bad := bytes.Replace(raw, []byte(change[0]), []byte(change[1]), 1)
 		if bytes.Equal(bad, raw) {

@@ -284,12 +284,18 @@ Standalone ordering (`ApplyBlock`):
 ABCI path:
 
 1. `CheckTx` calls `node.CheckRaw`: decode, network/chain match, signature,
-   expiration, fee, nonce window, simulation. Rejections return code 1.
+   expiration, fee, nonce window, simulation. Rejections return code 1. A
+   shielded transaction first gets `PrecheckShielded` (expiry, nonce, funds,
+   unspent notes, new outputs), then its proofs are checked outside the node lock, for at most
+   two transactions at a time; more are refused as busy. The recheck after each
+   block runs only `PrecheckShielded` for these. With `--app-cmd` the Go bridge
+   limits them before it calls the app.
 2. `PrepareProposal` decodes and filters, orders by the same fee/nonce rule,
    keeps only the next nonce per signer, plans the block cumulatively as above,
    and respects both the app transaction cap and `MaxTxBytes`.
-3. `ProcessProposal` rejects only undecodable data. A well-formed transaction that
-   fails execution is allowed in the block; it pays its fee, uses its nonce, and
+3. `ProcessProposal` rejects undecodable data, more than 16 shielded outputs
+   or 128 shielded inputs, and a nonce that was already used or appears twice for one signer. Any other
+   transaction that fails execution is allowed in the block; it pays its fee, uses its nonce, and
    rolls back everything else, so a proposer cannot fill blocks with failing
    transactions for free.
 4. `FinalizeBlock` calls `ApplyOrderedBlock` with the decided order, returns one

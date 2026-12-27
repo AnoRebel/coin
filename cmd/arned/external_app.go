@@ -81,7 +81,7 @@ func runExternalApp(x externalApp) error {
 	}()
 	logger := cmtlog.NewTMLogger(cmtlog.NewSyncWriter(os.Stderr))
 	cmtNode, err := cmtnode.NewNode(context.Background(), x.cfg, pv, nodeKey,
-		cmtproxy.NewLocalClientCreator(x.policy.FilterPeers(app)), cmtnode.DefaultGenesisDocProviderFunc(x.cfg),
+		cmtproxy.NewConsensusSyncLocalClientCreator(x.policy.FilterPeers(app)), cmtnode.DefaultGenesisDocProviderFunc(x.cfg),
 		cmtcfg.DefaultDBProvider, cmtnode.DefaultMetricsProvider(x.cfg.Instrumentation), logger,
 		cmtnode.CustomReactors(map[string]cmtp2p.Reactor{
 			"ARNE_TRACE": p2p.NewTraceReactor(tracer.Tracer("arne/p2p")),

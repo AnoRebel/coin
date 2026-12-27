@@ -299,9 +299,9 @@ func startCmd() *cobra.Command {
 				signer = &gatedPV{PrivValidator: pv, allowed: clock.AllowsSigning}
 			}
 			cmtNode, err := cmtnode.NewNode(context.Background(), cfg, signer, nodeKey,
-				// One lock per connection: checking a transaction for the mempool must
-				// not hold up consensus. The node has its own lock.
-				cmtproxy.NewConnSyncLocalClientCreator(policy.FilterPeers(app)), cmtnode.DefaultGenesisDocProviderFunc(cfg),
+				// Only consensus calls are serialized here: checking transactions
+				// for the mempool must not queue. The node has its own lock.
+				cmtproxy.NewConsensusSyncLocalClientCreator(policy.FilterPeers(app)), cmtnode.DefaultGenesisDocProviderFunc(cfg),
 				cmtcfg.DefaultDBProvider, cmtnode.DefaultMetricsProvider(cfg.Instrumentation), logger,
 				// One span per peer session, from connect to disconnect.
 				cmtnode.CustomReactors(map[string]cmtp2p.Reactor{

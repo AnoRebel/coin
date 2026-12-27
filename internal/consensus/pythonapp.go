@@ -15,6 +15,10 @@ import (
 
 	abci "github.com/cometbft/cometbft/abci/types"
 	"github.com/cometbft/cometbft/crypto/ed25519"
+
+	"github.com/anorebel/coin/internal/ledger"
+	"github.com/anorebel/coin/internal/node"
+	"github.com/anorebel/coin/internal/protocol"
 )
 
 // PythonApp runs the Python parity node as the ABCI application.
@@ -33,6 +37,7 @@ type PythonApp struct {
 	stdout  *bufio.Reader
 	network string
 	chain   string
+	proofs  node.ProofGate
 }
 
 // pyResponse carries every ABCI response shape; unused fields stay zero.
@@ -182,11 +187,57 @@ func (a *PythonApp) InitChain(_ context.Context, req *abci.InitChainRequest) (*a
 	return &abci.InitChainResponse{AppHash: hash}, nil
 }
 
+// enterProofs turns away shielded transactions here, outside the pipe: Python
+// needs seconds for a proof and answers nothing else meanwhile. Anything
+// malformed is left for the app to name.
+func (a *PythonApp) enterProofs(raw []byte) (done func(refused bool), err error) {
+	done = func(bool) {}
+	m, err := protocol.DecodeMap(raw)
+	if err != nil {
+		return done, nil
+	}
+	tx, err := protocol.TxFromCBOR(m)
+	if err != nil || !protocol.IsShielded(tx.Type) || tx.Validate() != nil || tx.Verify() != nil {
+		return done, nil
+	}
+	// The cheap checks; a recheck runs only those.
+	precheck := func() error {
+		cheap, err := a.call(map[string]any{"method": "check_tx", "tx": hex.EncodeToString(raw), "recheck": true})
+		if err == nil && cheap.Code != 0 {
+			err = errors.New(cheap.Log)
+		}
+		return err
+	}
+	if err := precheck(); err != nil {
+		return nil, err
+	}
+	leave, err := a.proofs.Enter(tx.Signer)
+	if err != nil {
+		return nil, err
+	}
+	// A block may have included it meanwhile; that is not the signer's fault.
+	done = func(refused bool) { leave(refused && precheck() == nil) }
+	if !ledger.WarmProofs(tx) {
+		done(true)
+		return nil, errors.New("invalid range proof")
+	}
+	return done, nil
+}
+
 // CheckTx admits a transaction to the mempool.
 func (a *PythonApp) CheckTx(_ context.Context, req *abci.CheckTxRequest) (*abci.CheckTxResponse, error) {
+	recheck := req.Type == abci.CHECK_TX_TYPE_RECHECK
+	done := func(bool) {}
+	if !recheck {
+		var err error
+		if done, err = a.enterProofs(req.Tx); err != nil {
+			return &abci.CheckTxResponse{Code: 1, Codespace: "arne", Log: err.Error()}, nil
+		}
+	}
 	response, err := a.call(map[string]any{
-		"method": "check_tx", "tx": hex.EncodeToString(req.Tx),
+		"method": "check_tx", "tx": hex.EncodeToString(req.Tx), "recheck": recheck,
 	})
+	done(err == nil && response.Code != 0)
 	if err != nil {
 		return nil, err
 	}

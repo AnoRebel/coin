@@ -263,6 +263,12 @@ def test_another_wallet_does_not_repay_an_entry(tmp_path) -> None:
     lambda raw: raw.replace(b"<Document", b"<!DOCTYPE Document><Document"),
     lambda raw: b"\xef\xbb\xbf" + raw,
     lambda raw: raw.replace(b"UTF-8", b"ISO-8859-1"),
+    lambda raw: raw.replace(b"</Document>", b"</Document><Document/>"),
+    lambda raw: raw.replace(b"</Document>", b"</Document>x"),
+    lambda raw: raw.replace(b'Ccy="TZS"', b'xmlns:Ccy="USD"'),
+    lambda raw: raw.replace(b'Ccy="TZS"', b'Ccy="TZS" xmlns:q="xmlns" q:Ccy="USD"'),
+    lambda raw: b" " + raw,
+    lambda raw: raw.replace(b'version="1.0"', b'version="1.1"'),
     lambda raw: raw.decode().replace("UTF-8", "UTF-16").encode("utf-16"),
 ])
 def test_ambiguous_messages_are_refused(change) -> None:
@@ -314,3 +320,31 @@ def test_parse_matches_documented_transfer() -> None:
     transfer = iso20022.parse_pacs008(PACS008.read_bytes())
     assert transfer.amount.currency == "TZS"
     assert transfer.creditor.account == "DE89370400440532013001"
+
+
+def test_resumed_payment_holds_its_exposure_once(tmp_path) -> None:
+    pipeline, client = _journaled(tmp_path)
+    client.hold = True
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+    pipeline.config = _config()  # a new process: nothing held in memory
+    for _ in range(2):
+        with pytest.raises(settle.SettleError):
+            pipeline._resolve()
+        assert pipeline.config.limits.exposure("tzs:devnet") == 150_050
+    client.hold, client.reject, pipeline.confirm = False, True, 5
+    pipeline._resolve()
+    assert pipeline.config.limits.exposure("tzs:devnet") == 0
+
+
+def test_failure_on_a_network_without_fees_is_final(tmp_path) -> None:
+    pipeline, client = _journaled(tmp_path)
+    client.lose_reply = True
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+    for tx_hash in client.receipts:
+        client.receipts[tx_hash] = {"success": False, "code": "INSUFFICIENT_FUNDS", "fee": 0}
+    # It may have failed on its fee, and then it can still run.
+    with pytest.raises(settle.SettleError):
+        pipeline._resolve()
+    client.time = NOW + 100_000
+    pipeline._resolve()
+    assert pipeline.config.limits.exposure("tzs:devnet") == 0

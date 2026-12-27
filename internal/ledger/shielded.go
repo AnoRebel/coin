@@ -245,16 +245,89 @@ func (s *State) spendInputs(asset string, inputs []spendInput) ([]shielded.Point
 
 // WarmProofs verifies the range proofs a transaction carries and remembers the
 // results. It reads no state, so it needs no lock.
-func WarmProofs(tx protocol.Tx) {
+func WarmProofs(tx protocol.Tx) bool {
 	outputs, err := payloadOutputs(tx.Payload)
 	if err != nil {
-		return
+		return true
 	}
 	for _, out := range outputs {
 		if shielded.WarmRange(out) != nil {
-			return
+			return false
 		}
 	}
+	return true
+}
+
+// PrecheckShielded is the part of CheckTx that costs almost nothing: expiry,
+// nonce, funds, unspent notes, and new outputs. It verifies no signature or proof, so passing
+// it admits nothing new. It decides whether a shielded transaction is worth
+// proof checking, and whether one that was admitted before is still worth keeping.
+func (s *State) PrecheckShielded(tx protocol.Tx, now uint64) error {
+	if tx.ExpiresAt != 0 && now > tx.ExpiresAt {
+		return txErr(CodeExpired, "expired at %d", tx.ExpiresAt)
+	}
+	cur := s.Nonce(tx.Signer)
+	if tx.Nonce < cur || tx.Nonce-cur > CheckTxWindow {
+		return txErr(CodeBadNonce, "expected between %d and %d, got %d", cur, cur+CheckTxWindow, tx.Nonce)
+	}
+	fee, ok := protocol.Fee(s.Params.BaseFee, tx.PriorityFee, tx.Type, tx.Payload)
+	if !ok || tx.MaxFee < fee {
+		return txErr(CodeFeeTooLow, "fee %d above max_fee %d", fee, tx.MaxFee)
+	}
+	if s.Balance(tx.Signer, tx.FeeAsset) < fee {
+		return txErr(CodeInsufficientFunds, "insufficient %s balance", tx.FeeAsset)
+	}
+	pool := s.ShieldedPool()
+	if _, ok := tx.Payload["outputs"]; ok {
+		outputs, err := payloadMaps(tx.Payload, "outputs", MaxShieldedItems)
+		if err != nil {
+			return err
+		}
+		for i, output := range outputs {
+			cm, err := payloadBytes(output, "cm")
+			if err != nil {
+				return err
+			}
+			if len(cm) != len(shielded.Point{}) {
+				return txErr(CodeInvalidPayload, "output %d: point length", i)
+			}
+			if _, ok := pool.Note(shielded.Point(cm)); ok {
+				return txErr(CodeInvalidPayload, "output %d: note already exists", i)
+			}
+		}
+	}
+	if tx.Type == protocol.TxShield {
+		asset, _ := tx.Payload["asset"].(string)
+		amount, _ := tx.Payload["amount"].(uint64)
+		if s.Balance(tx.Signer, asset) < amount {
+			return txErr(CodeInsufficientFunds, "insufficient %s balance", asset)
+		}
+		return nil
+	}
+	inputs, err := payloadMaps(tx.Payload, "inputs", MaxShieldedItems)
+	if err != nil {
+		return err
+	}
+	for i, input := range inputs {
+		cm, err := payloadBytes(input, "cm")
+		if err != nil {
+			return err
+		}
+		nf, err := payloadBytes(input, "nf")
+		if err != nil {
+			return err
+		}
+		if len(cm) != len(shielded.Point{}) || len(nf) != len(shielded.Point{}) {
+			return txErr(CodeInvalidPayload, "input %d: point length", i)
+		}
+		if _, ok := pool.Note(shielded.Point(cm)); !ok {
+			return txErr(CodeInvalidPayload, "input %d: %v", i, shielded.ErrUnknown)
+		}
+		if pool.SpentNote(shielded.Point(cm)) || pool.Spent(shielded.Point(nf)) {
+			return txErr(CodeInvalidPayload, "input %d: %v", i, shielded.ErrDoubleUse)
+		}
+	}
+	return nil
 }
 
 func (s *State) insertOutputs(asset string, outputs []shielded.Output) error {

@@ -135,7 +135,9 @@ func checkElements(raw []byte, namespace string) error {
 	space, text := "", ""
 	var seen []map[string]bool
 	leaf := 0 // depth of the open value element, if any
+	roots := 0
 	for {
+		start := dec.InputOffset()
 		token, err := dec.Token()
 		if err == io.EOF {
 			return nil
@@ -146,6 +148,9 @@ func checkElements(raw []byte, namespace string) error {
 		switch t := token.(type) {
 		case xml.StartElement:
 			if len(seen) == 0 {
+				if roots++; roots > 1 {
+					return fmt.Errorf("%w: more than one document", ErrInvalid)
+				}
 				if !strings.HasPrefix(t.Name.Space, family) {
 					return ErrMessageType
 				}
@@ -163,6 +168,8 @@ func checkElements(raw []byte, namespace string) error {
 				return fmt.Errorf("%w: %s is in another namespace", ErrInvalid, t.Name.Local)
 			}
 			// An amount carries exactly its currency, other values nothing.
+			// Namespace declarations count too: the decoder would take the value of
+			// xmlns:Ccy for the currency.
 			if leaves[t.Name.Local] && len(t.Attr) > 0 && (len(t.Attr) > 1 ||
 				t.Attr[0].Name != xml.Name{Local: "Ccy"} || !strings.HasSuffix(t.Name.Local, "Amt")) {
 				return fmt.Errorf("%w: unexpected attribute on %s", ErrInvalid, t.Name.Local)
@@ -172,7 +179,17 @@ func checkElements(raw []byte, namespace string) error {
 			if leaves[t.Name.Local] {
 				leaf = len(seen)
 			}
+		case xml.ProcInst:
+			if t.Target == "xml" && start != 0 {
+				return fmt.Errorf("%w: XML declaration is not at the start", ErrInvalid)
+			}
+		case xml.Directive:
+			return fmt.Errorf("%w: a DTD is not accepted", ErrInvalid)
 		case xml.CharData:
+			// The raw text: an entity or CDATA section is not allowed here either.
+			if len(seen) == 0 && len(bytes.Trim(raw[start:dec.InputOffset()], " \t\r\n")) > 0 {
+				return fmt.Errorf("%w: text outside the document", ErrInvalid)
+			}
 			text += string(t)
 		case xml.EndElement:
 			if leaf == len(seen) {

@@ -1060,8 +1060,6 @@ works.
 
 Pruned history is gone, not hidden:
 
-- If a proposer included an executed transaction again, pruning its first block
-  leaves only the later, failed receipt. Check payments against an archive node.
 - `GET /v1/blocks/<height>` returns `410 PRUNED` with the oldest available
   height; the JSON-RPC method returns `-32005` with the same message.
 - `GET /v1/transactions/<hash>` returns `404 TX_NOT_FOUND` once its block falls

@@ -46,7 +46,8 @@ def _run(book: limits.Book, case: dict) -> dict:
             "counterparty_exposure": book.held_for(case["asset"], case["counterparty"]),
         }
     if kind == "release":
-        released = book.release(case["id"])
+        # IDs are random; "$first" names the oldest reservation.
+        released = book.release(next(iter(book.held)) if case["id"] == "$first" else case["id"])
         return {"released": released.released, "amount": released.amount}
     if kind == "exposure":
         return {"exposure": book.exposure(case["asset"])}

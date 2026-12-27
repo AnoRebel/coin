@@ -77,7 +77,10 @@ type Node struct {
 	store    storage.Store
 	mempool  map[string]protocol.Tx
 	receipts map[string]ledger.Receipt
-	blocks   map[uint64]ledger.Block
+	// proofs limits shielded transactions from peers, apiProofs those from the API.
+	proofs    ProofGate
+	apiProofs sync.Mutex
+	blocks    map[uint64]ledger.Block
 	// accounts lists, per address, the retained transactions that involve
 	// it, oldest first. Like receipts it is rebuilt from blocks on start.
 	accounts map[string][]TxRef
@@ -209,9 +212,9 @@ func (n *Node) loadBlocks() error {
 
 // keepReceipt indexes a receipt by hash. A proposer can put an executed
 // transaction in a later block, where it fails on its used nonce; that failure
-// must not hide the payment that was made.
+// must not hide the payment that was made, or the charged failure.
 func (n *Node) keepReceipt(hash string, r ledger.Receipt) {
-	if old, ok := n.receipts[hash]; ok && old.Success && !r.Success {
+	if old, ok := n.receipts[hash]; ok && (old.Success || old.Fee > 0) && !r.Success && r.Fee == 0 {
 		return
 	}
 	n.receipts[hash] = r
@@ -355,7 +358,10 @@ func (n *Node) SubmitTx(raw []byte) (string, error) {
 		n.reportReject("INVALID_SCHEMA")
 		return "", err
 	}
-	n.checkProofs(tx)
+	if err := n.warmSubmitted(tx); err != nil {
+		n.reportReject(rejectionReason(err))
+		return "", err
+	}
 	n.mu.Lock()
 	if n.halted != "" {
 		n.mu.Unlock()
@@ -447,20 +453,61 @@ func (n *Node) DecodeTx(raw []byte) (protocol.Tx, error) {
 }
 
 // CheckRaw decodes and validates a transaction against current state. It is the
-// app-side CheckTx used by an external consensus engine.
-func (n *Node) CheckRaw(raw []byte) (protocol.Tx, error) {
-	tx, err := n.DecodeTx(raw)
+// app-side CheckTx used by an external consensus engine. A recheck runs after
+// every block for every pending transaction, while the next block waits, so a
+// shielded one gets only the cheap checks then: it passed the others before, and
+// building and executing a block repeats them all.
+func (n *Node) CheckRaw(raw []byte, recheck bool) (tx protocol.Tx, err error) {
+	tx, err = n.DecodeTx(raw)
 	if err != nil {
 		return tx, err
 	}
-	n.checkProofs(tx)
+	if protocol.IsShielded(tx.Type) {
+		if recheck {
+			return tx, n.PrecheckShielded(tx)
+		}
+		if signed(tx) {
+			if err := n.PrecheckShielded(tx); err != nil {
+				return tx, err
+			}
+			done, err := n.proofs.Enter(tx.Signer)
+			if err != nil {
+				return tx, err
+			}
+			ledger.WarmProofs(tx)
+			err = n.checkTx(tx)
+			// A block may have included it meanwhile; that is not the signer's fault.
+			done(err != nil && n.PrecheckShielded(tx) == nil)
+			return tx, err
+		}
+	}
+	return tx, n.checkTx(tx)
+}
+
+func (n *Node) checkTx(tx protocol.Tx) error {
 	// CheckTx writes to state and rolls back, so it needs the write lock.
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.halted != "" {
-		return tx, errors.New("node is halted: " + n.halted)
+		return errors.New("node is halted: " + n.halted)
 	}
-	return tx, n.state.CheckTx(tx, uint64(time.Now().Unix()))
+	return n.state.CheckTx(tx, uint64(time.Now().Unix()))
+}
+
+// Replays reports whether a proposed block reuses a nonce, of an executed
+// transaction or within the block. An honest proposer never does. The repeat
+// would fail without a fee and could pass for the outcome of the original.
+func (n *Node) Replays(txs []protocol.Tx) bool {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	last := map[string]uint64{}
+	for _, tx := range txs {
+		if nonce, ok := last[tx.Signer]; ok && tx.Nonce <= nonce || tx.Nonce < n.state.Nonce(tx.Signer) {
+			return true
+		}
+		last[tx.Signer] = tx.Nonce
+	}
+	return false
 }
 
 // PrepareTxs decodes, filters, and canonically orders candidate transactions
@@ -502,7 +549,8 @@ func (n *Node) PrepareTxs(raws [][]byte, maxTxs, maxBytes int) [][]byte {
 	now := uint64(time.Now().Unix())
 	height := n.state.Height() + 1
 	out := make([][]byte, 0, len(ordered))
-	size, outputs := 0, 0
+	size := 0
+	var load protocol.ShieldedLoad
 	// Plan on top of the transactions already chosen, then undo the plan.
 	n.state.Begin()
 	defer n.state.Rollback()
@@ -521,11 +569,18 @@ func (n *Node) PrepareTxs(raws [][]byte, maxTxs, maxBytes int) [][]byte {
 		if maxBytes > 0 && size+len(raw) > maxBytes {
 			continue
 		}
-		proofs := protocol.ShieldedOutputs(tx.Type, tx.Payload)
-		if outputs+proofs > protocol.MaxBlockShieldedOutputs || !n.state.TryTx(tx, now, height) {
+		grown := load
+		if !grown.Add(tx.Type, tx.Payload) {
 			continue
 		}
-		outputs += proofs
+		// Skip a note that an earlier transaction spends before checking proofs.
+		if protocol.IsShielded(tx.Type) && n.state.PrecheckShielded(tx, now) != nil {
+			continue
+		}
+		if !n.state.TryTx(tx, now, height) {
+			continue
+		}
+		load = grown
 		out = append(out, raw)
 		size += len(raw)
 		expected[tx.Signer] = tx.Nonce + 1
@@ -886,28 +941,32 @@ func (n *Node) Refunded(hash string) uint64 {
 	return n.state.Refunded(hash)
 }
 
-// proofSlots bounds how many callers verify range proofs at once.
-var proofSlots = make(chan struct{}, 2)
+// signed reports whether a transaction is well-formed and its signature good.
+// If not, the ledger names the problem before it looks at a proof.
+func signed(tx protocol.Tx) bool { return tx.Validate() == nil && tx.Verify() == nil }
 
-// checkProofs verifies a shielded transaction's range proofs before the node
-// lock is taken, so the slow part never holds up consensus. The results are
-// remembered and used again under the lock. A transaction that cannot pay or
-// has a used nonce is skipped: the ledger refuses it before it looks at a proof.
-func (n *Node) checkProofs(tx protocol.Tx) {
-	if protocol.BaseFeeUnits(tx.Type, tx.Payload) == 1 || tx.Validate() != nil {
-		return
-	}
+// PrecheckShielded runs the cheap checks of a shielded transaction.
+func (n *Node) PrecheckShielded(tx protocol.Tx) error {
 	n.mu.RLock()
-	fee, ok := protocol.Fee(n.state.Params.BaseFee, tx.PriorityFee, tx.Type, tx.Payload)
-	pays := ok && tx.MaxFee >= fee && n.state.Balance(tx.Signer, tx.FeeAsset) >= fee
-	fresh := tx.Nonce >= n.state.Nonce(tx.Signer)
-	n.mu.RUnlock()
-	if !pays || !fresh || tx.Verify() != nil {
-		return
+	defer n.mu.RUnlock()
+	return n.state.PrecheckShielded(tx, uint64(time.Now().Unix()))
+}
+
+// warmSubmitted verifies the range proofs of a shielded transaction from the
+// node's own API, one at a time, before the node lock is taken. The slow part
+// then never holds up consensus; the results are remembered and used again under
+// the lock. It returns the error of a transaction that is not worth checking.
+func (n *Node) warmSubmitted(tx protocol.Tx) error {
+	if !protocol.IsShielded(tx.Type) || !signed(tx) {
+		return nil
 	}
-	proofSlots <- struct{}{}
-	defer func() { <-proofSlots }()
+	n.apiProofs.Lock()
+	defer n.apiProofs.Unlock()
+	if err := n.PrecheckShielded(tx); err != nil {
+		return err
+	}
 	ledger.WarmProofs(tx)
+	return nil
 }
 
 // Simulate dry-runs a transaction without touching state.
@@ -920,7 +979,8 @@ func (n *Node) Simulate(raw []byte) (ledger.Receipt, error) {
 	if err != nil {
 		return ledger.Receipt{}, err
 	}
-	n.checkProofs(tx)
+	// A failed precheck is left for the simulation to report as a receipt.
+	_ = n.warmSubmitted(tx)
 	// SimulateTx writes to state and rolls back, so it needs the write lock.
 	n.mu.Lock()
 	defer n.mu.Unlock()

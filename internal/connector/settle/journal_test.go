@@ -214,3 +214,60 @@ func TestAnotherWalletDoesNotCloseOrRepayAnEntry(t *testing.T) {
 		t.Fatalf("%+v %v, %d payments", result, err, len(node.submitted))
 	}
 }
+
+// A crash after the journal entry was written loses the reservation from memory
+// and maybe from disk. So does another connector opening the entry.
+func TestResumedPaymentHoldsItsExposureOnce(t *testing.T) {
+	p, node := journaled(t)
+	node.hold = true
+	if _, err := p.Settle(context.Background(), pacs008(t)); !errors.Is(err, ErrPending) {
+		t.Fatal(err)
+	}
+	next, book := pipeline(t, node)
+	next.Journal, next.Now = p.Journal, p.Now
+	for range 2 {
+		if err := next.resolve(context.Background()); !errors.Is(err, ErrPending) || book.Exposure("tzs:devnet") != 150_050 {
+			t.Fatalf("resumed: %v, exposure %d", err, book.Exposure("tzs:devnet"))
+		}
+	}
+	node.hold, node.reject = false, true
+	next.Confirm = 5 * time.Second
+	if err := next.resolve(context.Background()); err != nil || book.Exposure("tzs:devnet") != 0 {
+		t.Fatalf("failed: %v, exposure %d", err, book.Exposure("tzs:devnet"))
+	}
+}
+
+// A shared journal must not let one connector release another's reservation.
+func TestReservationsOfTwoConnectorsDiffer(t *testing.T) {
+	p, node := journaled(t)
+	first, err := p.Settle(context.Background(), pacs008(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, _ := pipeline(t, node)
+	other.Journal = p.Journal
+	second, err := other.Settle(context.Background(), bytes.Replace(pacs008(t), []byte("ARNE-MSG-0001"), []byte("ARNE-MSG-0002"), 1))
+	if err != nil || second.Reservation == first.Reservation {
+		t.Fatalf("%v: %s and %s", err, first.Reservation, second.Reservation)
+	}
+}
+
+// With base_fee zero an executed failure costs nothing either.
+func TestFailureOnANetworkWithoutFeesIsFinal(t *testing.T) {
+	p, node := journaled(t)
+	node.loseReply = true
+	if _, err := p.Settle(context.Background(), pacs008(t)); !errors.Is(err, ErrPending) {
+		t.Fatal(err)
+	}
+	for hash := range node.receipts {
+		node.receipts[hash] = arne.Receipt{Code: "INSUFFICIENT_FUNDS"}
+	}
+	// It may have failed on its fee, and then it can still run.
+	if err := p.resolve(context.Background()); !errors.Is(err, ErrPending) {
+		t.Fatalf("closed before the expiry: %v", err)
+	}
+	node.time = uint64(p.now().Unix()) + 100_000
+	if err := p.resolve(context.Background()); err != nil || exposure(p) != 0 {
+		t.Fatalf("%v, exposure %d", err, exposure(p))
+	}
+}
