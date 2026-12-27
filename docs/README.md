@@ -4,6 +4,7 @@ Published at <https://coin.anorebel.net>. Start where you fit:
 
 | I want to... | Read |
 | --- | --- |
+| See real-world scenarios and runnable flows | [use-cases.md](use-cases.md) |
 | Create a wallet, get funds, send a payment | [user-guide.md](user-guide.md) |
 | Understand the protocol and change code | [developer-guide.md](developer-guide.md) |
 | Run or embed a node in a service | [embedding.md](embedding.md) |

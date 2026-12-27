@@ -3,7 +3,8 @@
 Everything on this page runs against a node you control, from a terminal. The
 panel below reads a running node directly in the browser, so you can watch
 blocks, assets, and governance parameters change as you work through the
-recipes.
+recipes. For end-to-end business scenarios built from these pieces, see
+[real-world use cases](use-cases.md).
 
 <ClientOnly>
   <demo-network />

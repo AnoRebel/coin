@@ -50,6 +50,12 @@ export default defineAppConfig({
         description: "Copy-paste recipes for every feature, plus a live node panel.",
       },
       {
+        slug: "use-cases",
+        group: "use",
+        title: "Use cases",
+        description: "Real-world patterns for payroll, checkout, escrow, treasury, settlement and private proofs.",
+      },
+      {
         slug: "user-guide",
         group: "use",
         title: "User guide",
