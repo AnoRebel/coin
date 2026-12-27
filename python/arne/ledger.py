@@ -212,16 +212,22 @@ def _encode_uint(value: int) -> bytes:
     return value.to_bytes(8, "big")
 
 
-def warm_proofs(tx: Tx) -> None:
-    """Verify a transaction's range proofs and remember the results.
+def warm_proofs(tx: Tx) -> bool:
+    """Verify a transaction's range proofs and remember the results. False means one
+    is invalid.
 
     It reads no state, so it needs no lock.
     """
     try:
-        for output in _payload_outputs(tx.payload):
-            shielded.warm_range(bytes(output["cv"]), bytes(output["proof"]))
+        outputs = [(bytes(o["cv"]), bytes(o["proof"])) for o in _payload_outputs(tx.payload)]
     except _TX_ERRORS:
-        return
+        return True
+    try:
+        for commitment, proof in outputs:
+            shielded.warm_range(commitment, proof)
+    except _TX_ERRORS:
+        return False
+    return True
 
 
 def _held_asset(key: str) -> str | None:
@@ -716,6 +722,47 @@ class State:
             return self.apply_tx(tx, now, height)
         finally:
             self.rollback()
+
+    def precheck_shielded(self, tx: Tx, now: int) -> None:
+        """The part of check_tx that costs almost nothing: expiry, nonce, funds,
+        unspent notes, and new outputs.
+
+        It verifies no signature or proof, so passing it admits nothing new. It
+        decides whether a shielded transaction is worth proof checking, and whether
+        one that was admitted before is still worth keeping.
+        """
+        if tx.expires_at and now > tx.expires_at:
+            raise _err(EXPIRED, f"expired at {tx.expires_at}")
+        current = self.nonce(tx.signer)
+        if not current <= tx.nonce <= current + CHECK_TX_WINDOW:
+            raise _err(
+                BAD_NONCE,
+                f"expected between {current} and {current + CHECK_TX_WINDOW}, got {tx.nonce}",
+            )
+        fee = (
+            self.params.base_fee * types.base_fee_units(tx.tx_type, tx.payload)
+            + tx.priority_fee
+        )
+        if tx.max_fee < fee:
+            raise _err(FEE_TOO_LOW, f"fee {fee} above max_fee {tx.max_fee}")
+        if self.balance(tx.signer, tx.fee_asset) < fee:
+            raise _err(INSUFFICIENT_FUNDS, f"insufficient {tx.fee_asset} balance")
+        pool = self.shielded_pool()
+        if "outputs" in tx.payload:
+            for index, item in enumerate(_payload_maps(tx.payload, "outputs")):
+                if pool.note(_payload_bytes(item, "cm")) is not None:
+                    raise _err(INVALID_PAYLOAD, f"output {index}: note already exists")
+        if tx.tx_type == types.TX_SHIELD:
+            asset = _payload_str(tx.payload, "asset")
+            if self.balance(tx.signer, asset) < _payload_uint(tx.payload, "amount"):
+                raise _err(INSUFFICIENT_FUNDS, f"insufficient {asset} balance")
+            return
+        for index, item in enumerate(_payload_maps(tx.payload, "inputs")):
+            cm, nf = _payload_bytes(item, "cm"), _payload_bytes(item, "nf")
+            if pool.note(cm) is None:
+                raise _err(INVALID_PAYLOAD, f"input {index}: unknown note commitment")
+            if pool.spent_note(cm) or pool.spent(nf):
+                raise _err(INVALID_PAYLOAD, f"input {index}: note already spent")
 
     def check_tx(self, tx: Tx, now: int) -> None:
         self.begin()

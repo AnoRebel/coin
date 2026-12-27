@@ -8,6 +8,7 @@ transactions (verified by tests/test_vectors.py).
 from __future__ import annotations
 
 import bisect
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -447,9 +448,9 @@ class Node:
     def _keep_receipt(self, tx_hash: str, receipt: ledger.Receipt) -> None:
         """Index a receipt by hash. A proposer can put an executed transaction in a
         later block, where it fails on its used nonce; that failure must not hide
-        the payment that was made."""
+        the payment that was made, or the charged failure."""
         old = self.receipts.get(tx_hash)
-        if old is None or receipt.success or not old.success:
+        if old is None or receipt.success or receipt.fee or not (old.success or old.fee):
             self.receipts[tx_hash] = receipt
 
     def _load_blocks(self) -> None:
@@ -565,7 +566,8 @@ class Node:
             tx.validate()
         except (cbor.CBORError, types.ValidationError, types.SignatureError) as exc:
             raise ledger.LedgerError(ledger.INVALID_SCHEMA, f"decode: {exc}") from exc
-        self._check_proofs(tx)
+        with self._proof_slot:
+            self._warm_proofs(tx)
         with self._lock:
             if self.halted:
                 raise ledger.InvariantError(f"node is halted: {self.halted}")
@@ -588,36 +590,35 @@ class Node:
         self.submit(raw)
         return tx_hash
 
-    def _check_proofs(self, tx: types.Tx) -> None:
-        """Verify range proofs before the node lock is taken.
+    def _warm_proofs(self, tx: types.Tx) -> None:
+        """Verify a shielded transaction's range proofs before the node lock is taken.
 
         The slow part then never holds up consensus; the results are remembered
-        and used again under the lock. A transaction that cannot pay or has a used
-        nonce is skipped, because the ledger refuses it before it looks at a proof.
+        and used again under the lock. Raises for a transaction that is not worth
+        checking.
         """
-        units = types.base_fee_units(tx.tx_type, tx.payload)
-        if units == 1:
-            return
-        with self._lock:
-            fee = self.state.params.base_fee * units + tx.priority_fee
-            pays = tx.max_fee >= fee and self.state.balance(tx.signer, tx.fee_asset) >= fee
-            fresh = tx.nonce >= self.state.nonce(tx.signer)
-        if not pays or not fresh:
+        if tx.tx_type not in types.SHIELDED_TYPES:
             return
         try:
             tx.validate()
             tx.verify()
         except (types.ValidationError, types.SignatureError):
-            return
-        with self._proof_slot:
-            ledger.warm_proofs(tx)
+            return  # the ledger names the problem before it looks at a proof
+        self._precheck(tx)
+        ledger.warm_proofs(tx)
+
+    def _precheck(self, tx: types.Tx) -> None:
+        with self._lock:
+            self.state.precheck_shielded(tx, int(time.time()))
 
     def simulate(self, raw: bytes) -> ledger.Receipt:
         try:
             tx = types.Tx.from_cbor(cbor.decode_map(raw))
         except (cbor.CBORError, types.ValidationError) as exc:
             raise ledger.LedgerError(ledger.INVALID_SCHEMA, f"decode: {exc}") from exc
-        self._check_proofs(tx)
+        # A failed precheck is left for the simulation to report as a receipt.
+        with contextlib.suppress(ledger.LedgerError), self._proof_slot:
+            self._warm_proofs(tx)
         with self._lock:
             return self.state.simulate_tx(tx, int(time.time()), self.state.height() + 1)
 
@@ -635,13 +636,32 @@ class Node:
             )
         return tx
 
-    def check_raw(self, raw: bytes) -> None:
+    def check_raw(self, raw: bytes, recheck: bool = False) -> None:
+        """The mempool check. A recheck runs after every block for every pending
+        transaction, while the next block waits, so a shielded one gets only the
+        cheap checks then: it passed the others before, and building and executing a
+        block repeats them all. The Go bridge limits how many arrive."""
         tx = self.decode_tx(raw)
-        self._check_proofs(tx)
+        if recheck and tx.tx_type in types.SHIELDED_TYPES:
+            self._precheck(tx)
+            return
+        self._warm_proofs(tx)
         with self._lock:
             if self.halted:
                 raise ledger.InvariantError(f"node is halted: {self.halted}")
             self.state.check_tx(tx, int(time.time()))
+
+    def replays(self, txs: list[types.Tx]) -> bool:
+        """Whether a proposed block reuses a nonce, of an executed transaction or
+        within the block. An honest proposer never does. The repeat would fail
+        without a fee and could pass for the outcome of the original."""
+        with self._lock:
+            following: dict[str, int] = {}
+            for tx in txs:
+                if tx.nonce < following.get(tx.signer, self.state.nonce(tx.signer)):
+                    return True
+                following[tx.signer] = tx.nonce + 1
+            return False
 
     def prepare_txs(
         self, raws: list[bytes], max_txs: int = 500, max_bytes: int = 0
@@ -669,7 +689,7 @@ class Node:
             now = int(time.time())
             height = self.state.height() + 1
             out: list[bytes] = []
-            size = outputs = 0
+            size = outputs = inputs = 0
             # Plan on top of the transactions already chosen, then undo it.
             self.state.begin()
             try:
@@ -682,11 +702,23 @@ class Node:
                     if max_bytes > 0 and size + len(raw) > max_bytes:
                         continue
                     proofs = types.shielded_outputs(tx.tx_type, tx.payload)
-                    if outputs + proofs > types.MAX_BLOCK_SHIELDED_OUTPUTS:
+                    spends = types.shielded_inputs(tx.tx_type, tx.payload)
+                    if (
+                        outputs + proofs > types.MAX_BLOCK_SHIELDED_OUTPUTS
+                        or inputs + spends > types.MAX_BLOCK_SHIELDED_INPUTS
+                    ):
                         continue
+                    # Skip a note that an earlier transaction spends before
+                    # checking proofs.
+                    if tx.tx_type in types.SHIELDED_TYPES:
+                        try:
+                            self.state.precheck_shielded(tx, now)
+                        except ledger.LedgerError:
+                            continue
                     if not self.state.try_tx(tx, now, height):
                         continue
                     outputs += proofs
+                    inputs += spends
                     out.append(raw)
                     size += len(raw)
                     expected[tx.signer] = tx.nonce + 1

@@ -286,7 +286,7 @@
         "released": true,
         "amount": 500
       },
-      "id": "cc3437fe4959a19f2a566433d2c28b86"
+      "id": "$first"
     },
     {
       "name": "exposure_after_release",
@@ -311,7 +311,7 @@
       "expect": {
         "error": "reservation is already released"
       },
-      "id": "cc3437fe4959a19f2a566433d2c28b86"
+      "id": "$first"
     },
     {
       "name": "govern_lowered_cap",

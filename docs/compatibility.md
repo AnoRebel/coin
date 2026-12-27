@@ -42,7 +42,8 @@ informational; these three identifiers decide whether components interoperate.
   stray nulls.
 - The minimum proposal deposit doubles for every 25 unfinished proposals, and
   governance, unbonding, and transaction-validity periods are at most ten years.
-- A block holds at most 16 shielded outputs.
+- A block holds at most 16 shielded outputs and 128 shielded inputs. A proposal that repeats an executed
+  transaction, or uses an account's nonce twice, is rejected.
 - State proofs of absence carry `leaf_path` and `leaf_value`. A verifier must
   check them, so older SDKs should not be used to verify absence.
 
@@ -56,6 +57,11 @@ These changes affect operators and clients, not the chain state:
   TLS and rate limits. It used to ignore them, `--api-key` included.
 - Consortium networks start and enforce `--p2p-allowlist`. Every member's node ID
   must be listed.
+- A validator checks at most two shielded transactions from peers at a
+  time and refuses more with a "busy" message. After a refusal an account waits a
+  minute. Send the transaction again.
+- Connector reservation IDs are random. A bank-message file with a second document,
+  or with text outside the document, is refused.
 - `arned signer` refuses to sign raw bytes and locks its state file.
 - The connector journals payments in `<state>.payments`. Settling a message again
   returns the first payment. Empty the inbox before upgrading, because payments

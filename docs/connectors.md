@@ -190,9 +190,13 @@ holds the signed transaction and is keyed by the network, the debtor's bank,
   accepts a nonce once, so it cannot pay twice.
 - A payment is given up only when the node's latest block is past its expiry and
   its nonce is still unused. Its exposure is then released. Ask one node you
-  trust: behind a load balancer, the two answers could come from different nodes.
-- A failed receipt closes a payment only if a fee was charged. A failure without
-  a fee did not use the nonce, so the payment stays open.
+  trust: behind a load balancer, the block time, nonce, and receipt could come from
+  different nodes.
+- A failed receipt closes a payment if a fee was charged. A failure without a fee
+  may not have used the nonce, so the payment stays open until the node's latest
+  block is past its expiry.
+- A payment that is still open counts toward the exposure limits, also after a
+  crash or when another connector that shares the journal opened it.
 - One process at a time can use a journal; another one is told it is in use.
 - An unreadable journal file stops all payments until you have looked at it.
 
@@ -206,12 +210,24 @@ If a payment stays open, the error names its transaction and its
 `GET /v1/transactions/<hash>` or `arned history`. Delete
 the file only when you know the payment did not and will not happen.
 
-Put one document in each file. If a file holds two, the Go connector may settle
-the first and ignore the second.
+If you point both at one journal with `--journal`, finish a payment with the
+command that started it. `connector settle` does not update the saved exposure of
+`connector run`: a payment that `run` opened and `settle` closed as failed stays
+counted until you release it with `connector release`, and one that `run` had not
+yet counted when it crashed is never counted if `settle` completes it.
 
-A dishonest validator can include a paid transaction again. The repeat fails
-without a fee and can appear in account history, live events, and webhooks. Look
-the payment up by its transaction hash before you treat such a failure as final.
+If the connector crashes just after the node refused a payment, the payment stays
+open and blocks the ones after it until it is accepted or expires. If another
+transaction used its nonce, it stays open until you remove its file as described
+below.
+
+Put one document in each file. A file with a second document, or with text
+outside the document, is refused.
+
+Validators reject a block that includes an executed transaction again. If more
+than two thirds of the voting power is dishonest, such a repeat can still appear
+in account history, live events, and webhooks as a failure without a fee. The
+receipt for the transaction hash keeps the real outcome.
 
 Keep the journal with the connector's state and back it up: deleting it removes
 this protection. Use one signing account per connector, and do not send other

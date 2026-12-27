@@ -60,17 +60,25 @@ TX_TYPES = {
 SHIELDED_OUTPUT_FEE = 100
 
 
-# Bounds the proof checking one block can demand. A proposer leaves the rest for
-# later blocks, and a proposal above it is refused.
+# Bound the proof checking one block can demand. A proposer leaves the rest for
+# later blocks, and a proposal above either is refused.
 MAX_BLOCK_SHIELDED_OUTPUTS = 16
+MAX_BLOCK_SHIELDED_INPUTS = 128
+SHIELDED_TYPES = (TX_SHIELD, TX_SHIELDED_TRANSFER, TX_UNSHIELD)
 
 
 def shielded_outputs(tx_type: str, payload: Mapping[str, Any]) -> int:
     """How many range proofs a node must verify for a transaction."""
-    if tx_type not in (TX_SHIELD, TX_SHIELDED_TRANSFER, TX_UNSHIELD):
+    if tx_type not in SHIELDED_TYPES:
         return 0
     outputs = payload.get("outputs")
     return len(outputs) if isinstance(outputs, list) else 0
+
+
+def shielded_inputs(tx_type: str, payload: Mapping[str, Any]) -> int:
+    """How many spend proofs a node must verify for a transaction."""
+    inputs = payload.get("inputs") if tx_type in SHIELDED_TYPES else None
+    return len(inputs) if isinstance(inputs, list) else 0
 
 
 def base_fee_units(tx_type: str, payload: Mapping[str, Any]) -> int:
