@@ -435,7 +435,7 @@ Workspace file:
 ```json
 {
   "members": {"alice": "owner", "bob": "admin", "carol": "member", "dave": "auditor"},
-  "principals": {"key-alice": "alice", "key-bob": "bob"}
+  "principals": {"key-alice": "alice", "key-bobby": "bob"}
 }
 ```
 

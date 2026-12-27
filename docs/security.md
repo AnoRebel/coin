@@ -7,11 +7,16 @@ storage, and API have tests and cross-language vectors, but no external audit.
 Do not use it to custody real value.
 
 Several controls are implemented as libraries with tests but are not yet wired
-into `arned`: staking, slashing, light-client verification, validator admission,
-governance, treasury, emergency controls, compliance policy, auditor grants,
-connectors, social recovery, session keys, passkey verification, and hardware
-signer transport. Treat them as reviewed building blocks, not as protections in
+into `arned`: slashing, dynamic validator staking and admission, light-client
+verification, emergency controls, sanctions screening and settlement policy,
+ILP and EVM connectors, social recovery, session keys, passkey verification, and
+hardware signer transport. Treat them as building blocks, not as protections in
 today's binary. The operator guide lists the same gaps.
+
+These are live in `arned`: on-chain governance with treasury budgets and spends,
+bonding and delegation for voting power, the shielded pool with its policy
+checks, scoped auditor grants on workspace nodes, the ISO 20022 settlement
+connector, consensus key rotation, and the remote file-based signer.
 
 ## Assets and trust boundaries
 
@@ -23,7 +28,7 @@ today's binary. The operator guide lists the same gaps.
 | API writes | Bearer keys with `read`/`write`/`admin` scopes, OIDC RS256 JWTs, or client certificates for admin; workspace roles |
 | Node data | SHA-256 checksummed records; one synced Pebble batch for block and state; versioned schema |
 | Mempool and block space | Per-block transaction and byte caps; 2 MiB request bodies; rate limits |
-| Audit evidence | Hash-chained audit records and scoped auditor grants |
+| Audit evidence | Scoped auditor grants and an append-only workspace log. The hash-chained audit log is a library and is not used by the node |
 | Backups and snapshots | AES-256-GCM under an scrypt key; snapshot digest and state-root verification |
 | Consensus | CometBFT BFT; the validator set is fixed at genesis and changes only by consensus key rotation, which keeps each validator's power; single producer on devnet |
 | Telemetry | Opt-in Prometheus metrics with bounded labels; consortium defaults off |
@@ -61,6 +66,48 @@ Trust boundaries:
 - Constant-time comparison and zeroization are not comprehensively audited.
   Go and Python `cryptography` primitives are the vetted implementations used.
 
+## Post-quantum readiness
+
+This network is **not quantum-safe**. A large enough quantum computer would break
+the public-key algorithms it uses for accounts, consensus, and privacy. No such
+computer is known to exist, but two risks differ in urgency:
+
+- **Recorded now, decrypted later.** Encrypted data that is public or captured
+  today can be opened once such a computer exists. This affects sealed memos,
+  channel groups, and shielded notes now.
+- **Forged signatures.** This needs the computer to exist while the key is still
+  in use, so it can be fixed by migrating in time.
+
+| Area | Uses today | Post-quantum status |
+| --- | --- | --- |
+| Accounts and transactions | Ed25519 only | Exposed: signatures could be forged and funds spent. The hybrid Ed25519 + ML-DSA-65 library and the suite registry exist, but the ledger rejects every suite except `ed25519-v1` |
+| Consensus | CometBFT with Ed25519 validator keys | Exposed. BLS12-381 aggregation is a library and is not post-quantum either |
+| Peer connections | CometBFT's secret connection (X25519, Ed25519) | Exposed, both key exchange and authentication |
+| Sealed memos | X25519, HKDF-SHA-256, ChaCha20-Poly1305 | Exposed to later decryption. The ciphertext is on chain forever |
+| Channel groups | Epoch secrets sealed with the memo scheme, Ed25519 commits | Exposed to later decryption |
+| Shielded pool | BLS12-381 commitments, range and nullifier proofs, X25519 note envelopes | Exposed: proofs could be forged, and note contents decrypted later. Do not promise long-term privacy |
+| Webhooks, attestations, passkeys, OIDC, client certificates | Ed25519, ES256, RS256, X.509 | Exposed to forgery |
+| API over TLS | Go's TLS defaults | Key exchange is hybrid (`X25519MLKEM768`) when the client supports it over TLS 1.3. TLS 1.2 clients are still accepted without it, and certificates are classical. Behind a proxy, the proxy decides |
+| API keys | Random bearer keys | Not affected if they are long and random |
+| Backups | AES-256-GCM under an scrypt key | Acceptable; as strong as the passphrase |
+| Hashes and state tree | SHA-256 | Acceptable |
+
+Until this changes, do not put anything in a sealed memo, channel group, or
+shielded note that must stay secret for many years, and do not hold real value.
+
+None of the following is implemented yet. In order of priority:
+
+1. Accept hybrid signatures in transactions and accounts, with a governed
+   migration, and make them the default for new accounts before any network holds
+   real value.
+2. Add a versioned hybrid envelope (X25519 + ML-KEM-768) for sealed memos.
+   Channel groups and shielded notes seal with the same code, so they move with
+   it.
+3. Plan hybrid validator authentication and peer key exchange, which depends on
+   CometBFT, and require TLS 1.3 with a hybrid key exchange at node and proxy
+   boundaries.
+4. Replace the shielded pool's proofs, which need a different proof system.
+
 ## Threat model by component
 
 Each row names the package that owns the control. `tests/threatmodel_test.go`
@@ -90,7 +137,7 @@ a component requires a threat-model update in the same change.
 | `internal/idem` | Cross-instance replay, cache outage, key collision | Valkey `SET NX PX` claims, 24-hour outcomes, credential-scoped keys, fail-closed on an unreachable cache | Not durable; ledger nonces and intents still prevent duplicate execution |
 | `internal/workspace` | Privilege escalation, membership tampering | Roles, owner-only membership changes, atomic saves, audit records | Audit file is process-written; no external append-only store |
 | `internal/audit` | Tampering, reordering, truncation | Hash chain over sequence, predecessor, time, actor, action, target, result, and detail; `Open` verifies | Unsigned; truncation is detectable only against a published head |
-| `internal/compliance` | Sanctions evasion, policy bypass, privacy leakage, over-retention | Fail-closed provider errors, holds instead of freezes, jurisdiction versions by height, scoped disclosure, retention classes and legal holds | Libraries only; no policy wiring into settlement |
+| `internal/compliance` | Sanctions evasion, policy bypass, privacy leakage, over-retention | Fail-closed provider errors, holds instead of freezes, jurisdiction versions by height, scoped disclosure, retention classes and legal holds | Auditor grants and shielded-transfer policy are wired; screening, monitoring, and retention are libraries |
 | `internal/connector` | Bridge replay, asset mismatch, limit bypass, settlement divergence | Capability handshake, asset maps, per-asset limits saved before signing, one connector per state file, reconciliation, relayer never holds keys | ISO 20022 settlement only through a polled inbox; no live ILP or EVM settlement |
 | `internal/memo` | Memo disclosure, recipient confusion | Opt-in X25519 sealed memos, 256-byte cap, `memo`/`memo_enc` exclusivity | Metadata stays public; recipients must protect their memo keys |
 | `internal/shielded` | Amount/asset disclosure, double spend, forged spend, viewing-key misuse | Algebraic Pedersen note commitments over BLS12-381 G1, a published binding scalar tying each note to its value commitment, Borromean range proofs (circuit 3) with canonical scalars and frozen version 2 vectors, deterministic nullifiers with a Chaum-Pedersen DLEQ proof of the owner key, nullifier and spent-note sets in the SMT, separate incoming/full/auditor keys, version-bound range and nullifier challenges, on-chain circuit commitments that refuse uncommitted proof versions and are only added by genesis or a `suite_change` proposal, and versioned per-asset policy predicates backed by issuer attestations bound to network, asset, policy, and signer | The range proof is linear in size (about 7.4 KiB per output; Bulletproofs need an audit first); inputs are named by commitment, so the anonymity set is only the pool itself; policy predicates are signed attestations rather than zero-knowledge membership proofs, so an issuer sees who it attests for; no third-party audit |
@@ -103,9 +150,9 @@ a component requires a threat-model update in the same change.
 | `internal/passkey` | Phishing, replay, cloned authenticators, wrong origin | WebAuthn challenge binding, single-use challenge records, origin and RPID checks, UV policy, counter advance, Ed25519/ES256 | No attestation/COSE parsing; no browser bridge; single-use records are in memory and per process |
 | `internal/signer` | Malicious signing payloads, suite confusion, blind signing | Display-safe details, canonical payload prefix, suite check, signature verification, hardware confirmation | No hardware transport; software signer holds a seed |
 | `internal/economics` | Inflation, unbacked tail emission, early vesting unlock | Supply cap, tail rate and purpose checks, linear vesting after cliff, completion event | Library only; no live parameter governance |
-| `internal/governance` | Proposal capture, double voting, invariant override | Proposal kinds and lifecycle, attributed voting, voter cap, constitutional changes, timelocks, on-chain deposits and execution | No API or CLI yet; proposals are submitted as transactions |
-| `internal/treasury` | Budget abuse, overspend, misreporting | Category limits, balance checks, purpose and recipient, reconciling reports | Library only; treasury spends are not live |
-| `internal/emergency` | Unilateral pause, veto abuse, stale emergency state | Two signers minimum, threshold, distinct signers, auto-expiry, ratify or revoke audit trail | Library only; no operator UI |
+| `internal/governance` | Proposal capture, double voting, invariant override | Proposal kinds and lifecycle, attributed voting, voter cap, constitutional changes, timelocks, on-chain deposits and execution | Turnout and stake concentration decide outcomes; the emergency committee is a library |
+| `internal/governance` treasury | Budget abuse, overspend, misreporting | Category limits, balance checks, purpose and recipient, reconciling reports | Spends run only through executed proposals; reports are a library |
+| `internal/governance` emergency | Unilateral pause, veto abuse, stale emergency state | Two signers minimum, threshold, distinct signers, auto-expiry, ratify or revoke audit trail | Library only; no operator UI |
 | `internal/indexer` | Reorg divergence, database exposure | Reorg-safe schema keyed by height and hash, optional service only | Stores headers and transaction positions, not full state |
 | `internal/metrics` | Re-identification, cardinality abuse, memo leakage | Bounded method/route/status labels, route templates only, no query strings, consortium opt-out | Connector metrics are not emitted yet |
 | `internal/logging` | Secret leakage, correlation gaps, unbounded retention | JSON records, `X-Request-ID`, runtime level control, credential-key redaction including shielded note plaintext, viewing, spending, nullifier, incoming, and auditor keys | Retention is delegated to the log collector; error-message scrubbing is key-based |
@@ -132,21 +179,23 @@ a component requires a threat-model update in the same change.
   text only.
 - No confidential amounts on the public account path: only the shielded pool
   hides value, and WASM contracts are a library without ledger transactions.
-- No live ISO 20022, ILP/Open Payments, or EVM settlement; connectors are a
-  handshake and limit library.
-- Validator membership is static; dynamic staking, slashing, and light-client
-  proofs are not wired.
+- ISO 20022 settlement works from a file inbox only, with no bank transport.
+  ILP/Open Payments and EVM settlement are libraries.
+- Validator membership is static. Bonding and delegation give governance voting
+  power but do not change the validator set; slashing and light-client proofs
+  are not wired.
 - MEV and ordering manipulation are unaddressed: deterministic ordering exists,
   but there is no fair ordering or encrypted mempool.
 - DoS at internet scale: rate limits, body caps, and peer scoring exist, but
   there is no proof of work or scrubbing tier. Admitted transactions pay their
   fee even when they fail, so failing transactions are not free spam.
-- Key compromise: no HSM/KMS, remote signer, or automated rotation. Social
-  recovery and passkeys are libraries, not account protections.
+- Key compromise: no HSM or cloud KMS signer, and key rotation is a manual
+  command. `arned signer` moves a consensus key to another process but still
+  reads it from a file. Social recovery and passkeys are libraries, not account
+  protections.
 - Side channels in the Python implementation are not audited for constant time.
-- Host, hypervisor, and supply-chain compromise are out of scope; signed
-  release tooling exists, but no release has been published and externally
-  verified yet.
+- Host, hypervisor, and supply-chain compromise are out of scope. Releases ship
+  signed checksums, but no independent party has reproduced or verified one.
 
 ## Privacy
 
@@ -187,15 +236,17 @@ a component requires a threat-model update in the same change.
 
 The design targets FATF Travel Rule/IVMS101, EU MiCA, and ISO 20022 profiles.
 The policy, profile, sanctions, retention, travel-rule, verifiable-credential,
-disclosure, and auditor-grant libraries exist and are tested, but they are not
-wired into settlement:
+and disclosure libraries exist and are tested, but they are not wired into
+settlement:
 
 - jurisdiction policies activate by height but are not consulted by `arned`;
 - sanctions providers are provider-agnostic and fail closed, with no provider
   configured;
-- auditor grants and disclosure records exist for sealed memos and shielded-note
-  audit ciphertexts, with no HTTP workflow in `arned`;
-- no live ISO 20022, ILP, or EVM connector runtime.
+- auditor grants limit which payment records an auditor can read on a workspace
+  node; disclosure records for sealed memos and shielded-note audit ciphertexts
+  have no HTTP workflow;
+- the ISO 20022 connector does not screen parties, and there is no ILP or EVM
+  connector runtime.
 
 Nothing here is legal advice. Operators are responsible for licensing, KYC/AML,
 sanctions, tax, and consumer-protection obligations in their jurisdiction.
@@ -234,7 +285,7 @@ cryptographic suite must:
 4. record residual risk and any new operator checklist item;
 5. re-run the full Go and Python suites, conformance vectors, and pre-commit.
 
-An external audit, a published signed release, and an incident-response
+An external audit, an independently verified release, and an incident-response
 exercise remain release blockers for mainnet.
 
 ## Disclosure

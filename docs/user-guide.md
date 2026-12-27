@@ -501,7 +501,7 @@ payment records. The file maps API keys to member IDs and member IDs to roles:
 ```json
 {
   "members": {"alice": "owner", "bob": "admin", "carol": "member", "dave": "auditor"},
-  "principals": {"key-alice": "alice", "key-bob": "bob"}
+  "principals": {"key-alice": "alice", "key-bobby": "bob", "key-carol": "carol", "key-dave": "dave"}
 }
 ```
 
@@ -818,10 +818,10 @@ second treasury proposal spends inside it:
 ```sh
 arned governance submit --mnemonic "$MNEMONIC" --kind treasury \
   --title "grants budget" --deposit 1 --activation-height 900 \
-  --action '{"type":"set_treasury_budget","params":{"category":"grants","asset":"arce:devnet","limit":50000000000}}'
+  --action '{"type":"set_treasury_budget","params":{"category":"grants","asset":"arce:devnet","limit":50000000000}}' --wait
 arned governance submit --mnemonic "$MNEMONIC" --kind treasury \
   --title "first grant" --deposit 1 --activation-height 900 \
-  --action '{"type":"treasury_spend","params":{"category":"grants","asset":"arce:devnet","to":"arce-devnet1...","amount":10000000000}}'
+  --action '{"type":"treasury_spend","params":{"category":"grants","asset":"arce:devnet","to":"arce-devnet1...","amount":10000000000}}' --wait
 ```
 
 Budgets are cumulative per category and asset, so the second spend counts
