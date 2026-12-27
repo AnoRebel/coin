@@ -44,7 +44,7 @@ import (
 
 // version and commit are set at build time for release artifacts.
 var (
-	version = "0.2.0"
+	version = "0.3.0"
 	commit  = "unknown"
 )
 
@@ -65,8 +65,23 @@ func root() *cobra.Command {
 	c.AddCommand(versionCmd(), devnetCmd(), multiDevnetCmd(), startCmd(), testnetCmd(), signerCmd(), genesisCmd(), walletCmd(), balanceCmd(), historyCmd(), payCmd(),
 		previewCmd(), faucetCmd(), statusCmd(), assetCmd(), proofCmd(), memoCmd(), uriCmd(),
 		webhookCmd(), intentCmd(), subscriptionCmd(), escrowCmd(), channelCmd(), connectorCmd(), migrateCmd(), snapshotCmd(), backupCmd(), restoreCmd(), governanceCmd(), stakeCmd(), shieldedCmd())
+	c.PersistentFlags().BoolVar(&useHybrid, "hybrid", false, "use the wallet's hybrid (Ed25519 + ML-DSA-65) account, on networks that enable them")
 	return c
 }
+
+// useHybrid selects the hybrid account for every command that takes a mnemonic.
+var useHybrid bool
+
+// walletKey derives the account key a client command signs with.
+func walletKey(mnemonic string, index uint32, network string) (*protocol.KeyPair, error) {
+	kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, index, network)
+	if err != nil || !useHybrid {
+		return kp, err
+	}
+	return kp.Hybrid(), nil
+}
+
+const hybridNotice = "note: this is a hybrid account. Funds sent to it can only be spent once the network enables hybrid accounts; check signature_suites in `arned status --json`."
 
 func versionCmd() *cobra.Command {
 	var jsonOut bool
@@ -149,6 +164,7 @@ func devnetCmd() *cobra.Command {
 		logLevel        string
 		auth            authOptions
 		grpcAddr        string
+		hybridAccounts  bool
 	)
 	cmd := &cobra.Command{
 		Use:   "devnet",
@@ -194,12 +210,16 @@ func devnetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			genesis := node.DevnetGenesis(network, uint64(time.Now().Unix()), funder, faucetKP)
+			if hybridAccounts {
+				genesis.SignatureSuites = []string{protocol.SuiteHybrid}
+			}
 			n, err := node.New(node.Config{
 				Network: network, Chain: chain, Params: ledger.DefaultParams(),
 				Proposer: funder.Address, Faucet: faucetKP, FaucetAmount: 100_000_000_00,
 				Devnet: true, BlockInterval: interval,
 				Webhooks: webhookURLs, WebhookSeed: seed,
-			}, node.DevnetGenesis(network, uint64(time.Now().Unix()), funder, faucetKP), store)
+			}, genesis, store)
 			if err != nil {
 				return err
 			}
@@ -317,6 +337,7 @@ func devnetCmd() *cobra.Command {
 	cmd.Flags().StringVar(&mnemonic, "mnemonic", "", "devnet mnemonic (generated if empty)")
 	cmd.Flags().DurationVar(&interval, "block-interval", 2*time.Second, "idle block interval")
 	cmd.Flags().BoolVar(&noPersist, "ephemeral", false, "keep state in memory only")
+	cmd.Flags().BoolVar(&hybridAccounts, "hybrid-accounts", false, "accept hybrid accounts from genesis (new data directory only)")
 	cmd.Flags().StringArrayVar(&apiKeySpecs, "api-key", nil, "API key as key=read,write[,admin] (repeatable)")
 	cmd.Flags().StringArrayVar(&allowedOrigins, "allow-origin", nil, "CORS origin to allow (repeatable)")
 	cmd.Flags().IntVar(&rateLimit, "rate-limit", 200, "requests per second per IP (0 disables)")
@@ -373,6 +394,10 @@ func walletCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if useHybrid {
+				kp = kp.Hybrid()
+				fmt.Fprintln(os.Stderr, hybridNotice)
+			}
 			if jsonOut {
 				return printJSON(map[string]any{"mnemonic": phrase, "address": kp.Address, "network": network})
 			}
@@ -389,9 +414,12 @@ func walletCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			mnemonic, _ := cmd.Flags().GetString("mnemonic")
 			index, _ := cmd.Flags().GetUint32("index")
-			kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, index, network)
+			kp, err := walletKey(mnemonic, index, network)
 			if err != nil {
 				return err
+			}
+			if useHybrid {
+				fmt.Fprintln(os.Stderr, hybridNotice)
 			}
 			_, err = fmt.Println(kp.Address)
 			return err
@@ -572,7 +600,7 @@ func balanceCmd() *cobra.Command {
 		Short: "Show account balances",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if address == "" {
-				kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+				kp, err := walletKey(mnemonic, 0, network)
 				if err != nil {
 					return err
 				}
@@ -674,6 +702,7 @@ func transferPayload(asset, to string, units uint64, memo, memoTo string) (map[s
 		if err != nil {
 			return nil, fmt.Errorf("--memo-to must be hex: %w", err)
 		}
+		warnLegacyKey("--memo-to", recipient)
 		sealed, err := arnememo.RandomSeal(recipient, []byte(memo))
 		if err != nil {
 			return nil, err
@@ -714,7 +743,7 @@ func payCmd() *cobra.Command {
 			if to == "" || asset == "" || amount == "" {
 				return errors.New("--to, --asset, and --amount are required without --uri")
 			}
-			kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+			kp, err := walletKey(mnemonic, 0, network)
 			if err != nil {
 				return err
 			}
@@ -799,7 +828,7 @@ func previewCmd() *cobra.Command {
 			if req.to == "" || req.asset == "" || req.amount == "" {
 				return errors.New("--to, --asset, and --amount are required without --uri")
 			}
-			kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, req.network)
+			kp, err := walletKey(mnemonic, 0, req.network)
 			if err != nil {
 				return err
 			}
@@ -984,6 +1013,14 @@ func uriCmd() *cobra.Command {
 
 // --- memo ---
 
+// warnLegacyKey tells the sender when a recipient key is the older kind that
+// does not protect against a future quantum computer.
+func warnLegacyKey(flag string, key []byte) {
+	if len(key) == arnememo.LegacyPublicKeySize {
+		fmt.Fprintf(os.Stderr, "warning: %s is an older key without post-quantum protection; ask the recipient for a new one\n", flag)
+	}
+}
+
 func memoCmd() *cobra.Command {
 	var network, mnemonic, recipient, text, sealed string
 	var index uint32
@@ -996,7 +1033,7 @@ func memoCmd() *cobra.Command {
 		Use:   "pub",
 		Short: "Print your memo public key to share with senders",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, index, network)
+			kp, err := walletKey(mnemonic, index, network)
 			if err != nil {
 				return err
 			}
@@ -1025,6 +1062,7 @@ func memoCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("--recipient must be hex: %w", err)
 			}
+			warnLegacyKey("--recipient", pk)
 			out, err := arnememo.RandomSeal(pk, []byte(text))
 			if err != nil {
 				return err
@@ -1046,7 +1084,7 @@ func memoCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, index, network)
+			kp, err := walletKey(mnemonic, index, network)
 			if err != nil {
 				return err
 			}
@@ -1106,7 +1144,7 @@ func faucetCmd() *cobra.Command {
 		Short: "Request devnet funds",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if address == "" {
-				kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+				kp, err := walletKey(mnemonic, 0, network)
 				if err != nil {
 					return err
 				}
@@ -1252,7 +1290,7 @@ func assetCmd() *cobra.Command {
 		Use:   "register",
 		Short: "Register a new asset",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+			kp, err := walletKey(mnemonic, 0, network)
 			if err != nil {
 				return err
 			}

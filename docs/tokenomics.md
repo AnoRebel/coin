@@ -116,7 +116,8 @@ Default parameters:
 | Split | 50% burn, 30% validators, 20% treasury |
 
 ```text
-fee = max(base_fee, min_fee) + priority_fee
+fee = base_fee * units + priority_fee
+units = 1 + 100 * outputs for shield, shielded_transfer, and unshield; otherwise 1
 ```
 
 The fee must be ≤ the signed `max_fee`, otherwise `FEE_TOO_LOW`. A payment in

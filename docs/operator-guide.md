@@ -197,6 +197,12 @@ the consensus mempool through `--rpc`. The Go API and connectors are not
 started in this mode. If the API port is taken the Python process exits and
 the node does not start.
 
+The Python API enforces `--api-key`. It has no TLS, rate limit, OIDC, workspace,
+or webhook options, so `arned start` refuses to run when you combine those flags
+with `--app-cmd` instead of ignoring them. Put a reverse proxy in front of the
+API for TLS and rate limits. If you start `arne.abci` yourself, pass the keys in
+the `ARNE_API_KEYS` environment variable, one `key=scopes` per line.
+
 With two validators of equal power, every block needs both signatures, so the
 chain stops while either is down and resumes when it returns.
 `make test-mixed` runs this setup with one Go and one Python validator. It
@@ -267,7 +273,10 @@ arned signer run --key /secure/key.json --state /secure/state.json \
   The node refuses to start if a key file is still in its home, so a key
   cannot sit in both places.
 - The state file is the signer's double-sign protection. Keep it next to the
-  key and never run two signers for one key.
+  key and never run two signers for one key. A second signer on the same state
+  file refuses to start, but copies of the files are not detected.
+- The signer signs votes and proposals only. It refuses requests to sign raw
+  bytes.
 - The connection is encrypted but CometBFT does not authenticate it. Use a
   Unix socket, or TCP over a private link (WireGuard, a VLAN), never a public
   port.
@@ -389,8 +398,11 @@ The Python node does the same on open and exposes `arne migrate --data-dir DIR
 - `/rpc` reads stay public, but `arne_sendRawTransaction` needs the `write`
   scope and workspace `payment.write` with target `/rpc`; refusals return
   JSON-RPC `-32001` with the REST code in `data` and submit nothing. In a batch,
-  authorization is decided per call and each submission after the first spends
-  an extra rate-limit token.
+  authorization is decided per call and each call after the first spends an
+  extra rate-limit token. A batch holds at most 50 calls.
+- `POST /v1/transactions/simulate` needs the `write` scope once credentials are
+  configured, because checking a shielded transaction costs the node seconds of
+  work.
 - Startup validation rejects insecure settings instead of serving them:
   wildcard or path-bearing CORS origins, plaintext HTTP origins other than
   loopback, API keys or workspace principals shorter than 8 bytes or matching
@@ -490,7 +502,8 @@ Valkey is unreachable, requests that carry `Idempotency-Key` return
 `503 IDEMPOTENCY_UNAVAILABLE` rather than risk repeating a write. Reads and
 unkeyed writes are unaffected. A key whose first request is still running
 returns `409 IDEMPOTENCY_CONFLICT`; retry shortly. `503 IDEMPOTENCY_FULL` means
-the in-process cache has no free/expired slot; it does not discard another live
+the in-process cache has no free/expired slot, or the caller already holds a
+tenth of it; it does not discard another live
 request to make room. This is distinct from the persistent payable-once intent
 guard.
 
@@ -720,6 +733,10 @@ read-model indexer fills tables for blocks and transactions. Postgres is a
 read model only: if it is stopped the node logs a warning, keeps serving, and
 the indexer catches up when it returns. Override the dev password with
 `POSTGRES_PASSWORD=... docker compose ... up`.
+
+The API, gRPC, and metrics ports are published on `127.0.0.1` only, because the
+stack sets no API key. Add `--api-key` to the commands before you change those
+bindings; the validator's P2P port 26656 stays public.
 
 Named volumes hold the ledger, chat state, and the database. The healthcheck
 calls `arned status`, probing every 2 seconds while the node starts. Back up the
@@ -1043,6 +1060,8 @@ works.
 
 Pruned history is gone, not hidden:
 
+- If a proposer included an executed transaction again, pruning its first block
+  leaves only the later, failed receipt. Check payments against an archive node.
 - `GET /v1/blocks/<height>` returns `410 PRUNED` with the oldest available
   height; the JSON-RPC method returns `-32005` with the same message.
 - `GET /v1/transactions/<hash>` returns `404 TX_NOT_FOUND` once its block falls
@@ -1412,8 +1431,8 @@ before the proposal executes; a node restart never adds a circuit on its own.
 
 A shielded-transfer policy is committed through governance, not a node flag. Use
 a `compliance_policy` proposal with a `set_shielded_policy` action whose `policy`
-parameter is the JSON document. The node refuses a document that names another
-network or a requirement it cannot verify, so a typo fails at commit time rather
+parameter is the JSON document, in plain ASCII without backslash escapes. The node
+refuses a document that names another network or a requirement it cannot verify, so a typo fails at commit time rather
 than denying every transfer later. `GET /v1/shielded/policy` shows the committed
 document and the version active at the current height; it is the quickest way to
 confirm what a node is enforcing. Requirements are signed attestations from named
@@ -1443,13 +1462,31 @@ sanctions-screened until that integration and its operational runbook exist.
 
 ## Hybrid account keys
 
-A hybrid account holds an Ed25519 key and an ML-DSA-65 key. Verification requires
-both, so you cannot downgrade an account by dropping one signature or one key:
-doing so fails as a partial signature. Back up both keys together; losing the
-ML-DSA key locks the account just as losing the Ed25519 key would.
+A hybrid account signs with an Ed25519 key and an ML-DSA-65 key, and the node
+requires both signatures. Both keys come from the same recovery phrase, so there
+is one backup. The account has its own address, separate from the phrase's
+Ed25519 account.
 
-`shortcut:` the node does not create hybrid accounts yet. This applies when your
-integration calls the hybrid library directly.
+A network refuses hybrid signatures until it enables them. `signature_suites` in
+`GET /v1/status` lists what is accepted now. On a running network, enable them
+with a proposal:
+
+```sh
+arned governance submit --mnemonic "$MNEMONIC" --kind suite_change \
+  --title "enable hybrid accounts" --deposit 1 --activation-height 900 \
+  --action '{"type":"enable_signature_suite","params":{"suite":"hybrid-ed25519-mldsa65-v1"}}'
+```
+
+Vote, queue, and execute it like any other proposal. Every validator must run a
+build that supports the suite before the proposal executes. There is no action
+that disables it again, because that would lock the accounts using it.
+
+A new network can start with it enabled by adding
+`"signature_suites": ["hybrid-ed25519-mldsa65-v1"]` to the ledger genesis. For local
+testing, use `arned devnet --hybrid-accounts` with a new data directory.
+
+Each hybrid transaction is about 5 KB larger, so plan for more block storage and
+bandwidth. The fee is the same.
 
 ## Missing before production
 

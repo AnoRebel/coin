@@ -64,7 +64,7 @@ func (w *Wallet) BuildNonce(typ string, payload map[string]any, nonce uint64, no
 	}
 	maxFee := w.MaxFee
 	if maxFee == 0 {
-		maxFee = 10_000
+		maxFee = protocol.DefaultMaxFee(typ, payload)
 	}
 	tx := Tx{
 		Version: protocol.CurrentTxVersion, Network: w.Network, Chain: chain,

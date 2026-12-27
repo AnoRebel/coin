@@ -15,6 +15,8 @@ import (
 	"sync"
 
 	"golang.org/x/crypto/pbkdf2"
+
+	"github.com/anorebel/coin/internal/crypto/hybrid"
 )
 
 //go:embed bip39_english.txt
@@ -22,6 +24,9 @@ var wordlistFS embed.FS
 
 const (
 	SuiteEd25519 = "ed25519-v1"
+	// SuiteHybrid needs a valid Ed25519 and a valid ML-DSA-65 signature. A
+	// network accepts it only after governance or its genesis enables it.
+	SuiteHybrid = "hybrid-ed25519-mldsa65-v1"
 	// DerivationPath is the ARNE account path: m/44'/9999'/account'/change'/index'.
 	PurposeBIP44 uint32 = 44
 	CoinTypeARNE uint32 = 9999
@@ -52,15 +57,58 @@ func loadWords() {
 	}
 }
 
-// KeyPair is an Ed25519 identity with its derived address.
+// KeyPair is an account identity with its derived address. Private and Public
+// are the Ed25519 half; Hybrid adds the ML-DSA-65 half.
 type KeyPair struct {
 	Private ed25519.PrivateKey
 	Public  ed25519.PublicKey
 	Address string
 	Network string
+
+	mldsaPublic  []byte
+	mldsaPrivate []byte
 }
 
-// Sign signs payload with Ed25519.
+// Hybrid returns the hybrid account for the same seed. It has its own address
+// and signs with both algorithms.
+func (k *KeyPair) Hybrid() *KeyPair {
+	h := sha256.New()
+	h.Write([]byte(SuiteHybrid))
+	h.Write(k.Private.Seed())
+	var seed [32]byte
+	h.Sum(seed[:0])
+	out := &KeyPair{Private: k.Private, Public: k.Public, Network: k.Network}
+	out.mldsaPublic, out.mldsaPrivate = hybrid.KeyFromSeed(seed)
+	out.Address = AddressFromPubKey(out.AccountKey(), k.Network)
+	return out
+}
+
+// Suite returns the signature suite this account signs with.
+func (k *KeyPair) Suite() string {
+	if k.mldsaPrivate != nil {
+		return SuiteHybrid
+	}
+	return SuiteEd25519
+}
+
+// AccountKey returns the public key a transaction carries and the address
+// commits to.
+func (k *KeyPair) AccountKey() []byte {
+	return append(append([]byte(nil), k.Public...), k.mldsaPublic...)
+}
+
+func (k *KeyPair) signAccount(payload []byte) ([]byte, error) {
+	if k.mldsaPrivate == nil {
+		return k.Sign(payload), nil
+	}
+	sig, err := hybrid.Sign(k.Private, k.mldsaPrivate, payload)
+	if err != nil {
+		return nil, err
+	}
+	return append(sig.Ed25519, sig.MLDSA...), nil
+}
+
+// Sign signs payload with the Ed25519 key only. Transactions use Tx.Sign.
 func (k *KeyPair) Sign(payload []byte) []byte {
 	return ed25519.Sign(k.Private, payload)
 }

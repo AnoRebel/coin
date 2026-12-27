@@ -63,6 +63,11 @@ def _hash_at(node: Node | None, depth: int) -> bytes:
     return h
 
 
+def _leaf_at(path: bytes, value: bytes, depth: int) -> bytes:
+    """The hash at depth of a subtree holding only this leaf."""
+    return _hash_at(Node(leaf=True, path=path, val=value), depth)
+
+
 def _insert(node: Node | None, path: bytes, val: bytes, depth: int) -> Node:
     if depth > 256:
         raise ValueError("key collision")
@@ -134,6 +139,10 @@ class Proof:
     depth: int
     terminal: bytes
     siblings: list[bytes] = field(default_factory=list)
+    # Open terminal in an exclusion proof that ends at another key's leaf: its
+    # path and value hash. Both are EMPTY otherwise.
+    leaf_path: bytes = EMPTY
+    leaf_value: bytes = EMPTY
 
     def verify(self, root: bytes) -> None:
         if len(self.siblings) != 256 or not 0 <= self.depth <= 256:
@@ -141,13 +150,19 @@ class Proof:
         path = key_path(self.key)
         cur = self.terminal
         if self.value is not None:
-            want = _leaf(path, hash_value(self.value))
-            for level in range(255, self.depth - 1, -1):
-                want = _node(want, EMPTY) if _bit(path, level) == 0 else _node(EMPTY, want)
-            if want != self.terminal:
+            if _leaf_at(path, hash_value(self.value), self.depth) != self.terminal:
                 raise ProofError("terminal hash")
-        elif self.depth == 256 and self.terminal != EMPTY:
-            raise ProofError("terminal hash")
+        elif self.terminal != EMPTY:
+            # The path ends at a leaf. It proves absence only if it is another
+            # key's leaf that shares the path this far.
+            if (
+                len(self.leaf_path) != 32
+                or len(self.leaf_value) != 32
+                or self.leaf_path == path
+                or _leaf_at(self.leaf_path, self.leaf_value, self.depth) != self.terminal
+                or any(_bit(self.leaf_path, d) != _bit(path, d) for d in range(self.depth))
+            ):
+                raise ProofError("exclusion leaf")
         for depth in range(self.depth - 1, -1, -1):
             if _bit(path, depth) == 0:
                 cur = _node(cur, self.siblings[depth])
@@ -202,6 +217,8 @@ class Tree:
             if node.leaf:
                 proof.depth = depth
                 proof.terminal = _hash_at(node, depth)
+                if node.path != path:
+                    proof.leaf_path, proof.leaf_value = node.path, node.val
                 return proof
             if _bit(path, depth) == 0:
                 proof.siblings[depth] = _hash_at(node.right, depth + 1)

@@ -191,6 +191,9 @@ func (s *State) admit(tx protocol.Tx, now uint64) (uint64, error) {
 	if s.Params.MaxTxValidity > 0 && tx.ExpiresAt > now+s.Params.MaxTxValidity {
 		return 0, txErr(CodeInvalidSchema, "expiry too far in the future")
 	}
+	if err := s.checkSuites(tx); err != nil {
+		return 0, err
+	}
 	if err := tx.Verify(); err != nil {
 		return 0, txErr(CodeBadSignature, "%v", err)
 	}
@@ -202,6 +205,11 @@ func (s *State) admit(tx protocol.Tx, now uint64) (uint64, error) {
 		return 0, err
 	}
 	s.ensureAccount(tx.Signer)
+	// An account's suite is unknown until it signs: receiving funds reveals only
+	// the address.
+	if suite := tx.Signatures[0].Suite; suite != protocol.SuiteEd25519 {
+		s.set(fmt.Sprintf(kAuth, tx.Signer), []byte(suite))
+	}
 	s.setUint(fmt.Sprintf(kNonce, tx.Signer), tx.Nonce+1)
 	return fee, nil
 }
@@ -229,9 +237,10 @@ func (s *State) chargeFee(tx protocol.Tx) (uint64, error) {
 	if tx.PriorityFee > s.Params.MaxPriorityFee {
 		return 0, txErr(CodeLimitExceeded, "priority fee above cap")
 	}
-	fee := s.Params.BaseFee + tx.PriorityFee
-	if fee < s.Params.MinFee {
-		fee = s.Params.MinFee
+	// min_fee is never above base_fee, so the base fee already covers it.
+	fee, ok := protocol.Fee(s.Params.BaseFee, tx.PriorityFee, tx.Type, tx.Payload)
+	if !ok {
+		return 0, txErr(CodeFeeTooLow, "fee does not fit in 64 bits")
 	}
 	if tx.MaxFee < fee {
 		return 0, txErr(CodeFeeTooLow, "fee %d above max_fee %d", fee, tx.MaxFee)

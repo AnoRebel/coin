@@ -69,6 +69,16 @@ func testnetInitCmd() *cobra.Command {
 						anchors = append(anchors, "--p2p-anchor "+peer)
 					}
 				}
+				if class, err := protocol.NetworkClass(network); err == nil && class == protocol.ClassConsortium {
+					// A consortium node refuses to start without its members.
+					var members []string
+					for _, peer := range strings.Split(n.Config.P2P.PersistentPeers, ",") {
+						if id, _, ok := strings.Cut(peer, "@"); ok {
+							members = append(members, id)
+						}
+					}
+					anchors = append(anchors, "--p2p-allowlist "+strings.Join(members, ","))
+				}
 				_, p2pPort, _ := net.SplitHostPort(strings.TrimPrefix(n.Config.P2P.ListenAddress, "tcp://"))
 				line := fmt.Sprintf("arned start --home %s --network %s --p2p %s --rpc %s --listen 127.0.0.1:%d --block-interval %s %s",
 					n.Home, network, n.Config.P2P.ListenAddress, n.Config.RPC.ListenAddress, apiBase+n.Index, interval, strings.Join(anchors, " "))

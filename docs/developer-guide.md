@@ -42,7 +42,7 @@ Point the SDKs and CLI at that address for local work.
 | `internal/ledger` | Params, state, execution, fees, blocks, genesis |
 | `internal/governance` | Proposals, voting, timelock, code upgrades, treasury, atomic execution |
 | `internal/economics` | ARCE cap, tail emission, allocations, vesting, fee market, sponsorship, conversion reserves |
-| `internal/memo` | Opt-in sealed memos (X25519 + ChaCha20-Poly1305) |
+| `internal/memo` | Opt-in sealed memos (HPKE with the X25519 + ML-KEM-768 hybrid KEM) |
 | `internal/shielded` | Confidential pool: algebraic note commitments, range proofs, nullifiers with spend proofs, viewing keys |
 | `internal/mls` | Group epochs: member add/remove/update, signed commits, epoch rotation |
 | `internal/paymenturi` | Strict `arce:`/`arne:` payment URI parsing |
@@ -161,7 +161,8 @@ the payee submits every charge.
 - Public key: 32-byte Ed25519.
 - Address: Bech32m over `0x01 || SHA-256(pubkey)[:20]`, HRP by network:
   `arce`, `arce-testnet`, `arce-devnet`, `arce-consortium`.
-- Signature suite: `ed25519-v1`.
+- Signature suite: `ed25519-v1`. Networks that enable it also accept
+  `hybrid-ed25519-mldsa65-v1`; see [hybrid signatures](#hybrid-signatures).
 - Signing payload: canonical CBOR of
   `{dom:"arne-sig-v1", network, chain, suite, purpose, expires_at, body}`.
   `body` contains the transaction fields but not signatures. This binds a
@@ -192,7 +193,8 @@ meta/height, meta/time        uint64
 ```
 
 The state root is the SHA-256 tree root. Any key can be proven; exclusion proofs
-use `depth` + `terminal` to handle a different leaf occupying the path.
+use `depth` + `terminal` to handle a different leaf occupying the path, and
+`leaf_path` + `leaf_value` to show that the leaf belongs to another key.
 
 The trie is kept between writes and each node caches its hash. A write
 rehashes only the path to its leaf, and a delete restores the shape a fresh
@@ -244,7 +246,8 @@ cannot hide a supply bug past the end of a block. A transfer costs about
 Fee:
 
 ```text
-fee = max(base_fee, min_fee) + priority_fee   // must be <= max_fee
+fee = base_fee * units + priority_fee         // must be <= max_fee
+units = 1 + 100 * outputs                     // shielded types; otherwise 1
 burn       = fee * burn_bps      / 10000
 validators = fee * validator_bps / 10000
 treasury   = fee - burn - validators
@@ -391,6 +394,9 @@ session, err := policy.Handshake(p2p.Offer{
   strict, and an allowlist is a configuration error because it would silently
   disable discovery. Consortium networks need an allowlist, disable peer
   exchange, and mark every member private so members are not gossiped.
+  `Config.FilterPeers` wraps the ABCI app so CometBFT drops any peer whose
+  authenticated node ID is not listed or configured as a relay, anchor,
+  persistent peer, or seed.
 - `Handshake` checks the claimed network, chain, node ID, and version range
   before any application message is accepted. Each mismatch has its own error:
   `ErrNetwork`, `ErrChain`, `ErrIdentity`, `ErrVersion`, and `ErrNotAllowed` for
@@ -784,7 +790,9 @@ requires both languages to reproduce every byte:
 - tree roots and inclusion/exclusion proofs
 - genesis, block state roots, tx roots, block hashes, receipts
 - transaction envelope bytes, hashes, signatures, and closed-schema rejection
-- memo key derivation and sealed ciphertext bytes
+- memo key derivation, version 1 ciphertext bytes, and opening a pinned hybrid
+  envelope (hybrid sealing always uses fresh randomness, so its bytes cannot be
+  reproduced)
 - payment URI parsing, warnings, canonical form, and rejection cases
 
 To prove a runner is real, temporarily corrupt one vector value; both suites
@@ -1216,7 +1224,7 @@ page, err := store.Read("team", 0, 100) // after=0 starts at the oldest
 `internal/mls` (mirrored by `python/arne/mls.py`) supplies the ciphertext for
 encrypted channels. It implements
 the MLS group-key model — one secret per epoch, rotated on every add, remove,
-or update — not RFC 9420 on the wire. There is no TreeKEM, HPKE, KeyPackage,
+or update — not RFC 9420 on the wire. There is no TreeKEM, KeyPackage,
 Welcome framing, or proposal system; commits are Ed25519-signed canonical CBOR
 and the epoch secret is sealed to each member with the memo primitive.
 
@@ -1581,7 +1589,10 @@ other. `SealNote` attaches the audit ciphertext only when an auditor key is
 given. `spec/vectors/shielded.json` pins the generators, note commitments,
 range proofs, binding differences, nullifiers, spend proofs, sealed envelopes,
 balance cases, and pool spend cases; both suites replay it, including
-byte-identical proof regeneration from the same randomness stream.
+byte-identical proof regeneration from the same randomness stream. Its envelopes
+use the older X25519-only keys (`LegacyPublic`), which is what makes them
+reproducible. A pool envelope may be up to 3,072 bytes, enough for a hybrid note
+and a hybrid audit copy.
 
 The CLI keeps notes locally, never on the node:
 
@@ -1605,8 +1616,8 @@ one self-addressed note, waiting for each receipt and saving the note file
 before the next round. The browser wallet does the same behind **Merge notes**
 and limits inputs and outputs separately, as the ledger does.
 
-`--to` is the recipient's 48-byte owner key and `--to-incoming` its 32-byte
-incoming key, both printed by `shielded keys`. `scan` pages
+`--to` is the recipient's 48-byte owner key and `--to-incoming` its hybrid
+incoming key (an older 32-byte key also works), both printed by `shielded keys`. `scan` pages
 `GET /v1/shielded/notes?owner=…` and decrypts each envelope with the incoming
 key. Notes live in `shielded-notes-<owner prefix>.json` (mode `0600`), one file
 per shielded key; it holds the note randomness, so losing it loses the funds.
@@ -1623,8 +1634,10 @@ authoritative, and a missing index entry only hides a note from `scan`.
 The node-served wallet does the same work without a terminal. `internal/api/wallet/shielded.js`
 is a second implementation of the pool client: commitments, range proofs,
 binding differences, nullifiers, spend proofs, and sealed envelopes, built on
-`bls.js` (BLS12-381 G1 arithmetic and compression) and `memo.js` (X25519,
-HKDF-SHA-256, ChaCha20-Poly1305, and canonical CBOR). `internal/api/wallet/shielded.test.js`
+`bls.js` (BLS12-381 G1 arithmetic and compression) and `memo.js` (X25519, HPKE,
+ChaCha20-Poly1305, and canonical CBOR). ML-KEM and SHA-3 come from the noble
+libraries, bundled into `mlkem.js` by `scripts/vendor_mlkem.sh`, which pins their
+versions. `internal/api/wallet/shielded.test.js`
 replays `spec/vectors/shielded.json` byte for byte, so a change to either
 implementation fails before a wallet can sign.
 
@@ -1632,7 +1645,7 @@ Two things the browser client does differently, both on purpose:
 
 - It never computes hash-to-curve. The three Pedersen generators are pinned
   constants and the per-note nullifier base arrives in the notes response.
-- The three modules are served as separate files and imported only when a
+- The modules are served as separate files and imported only when a
   wallet opens the private pool, so a visitor who never opens it never
   downloads the curve arithmetic.
 
@@ -1888,6 +1901,9 @@ parsed, err := iso20022.ParsePacs008(raw) // identical model
 - Each message carries exactly one transfer or statement. A batch is refused
   rather than partially settled, and `CountTransactions` reports what an inbound
   message claims so a caller can reject it before parsing.
+- The parsers require the message's own namespace family, allow each payment
+  element once, and refuse elements nested inside a value, so two parsers cannot
+  read different payees from one file.
 - `pain.001` cross-checks `CtrlSum` against the instructed amount; a mismatch is
   an error, because a reconciliation break must not be silently accepted.
 - Optional blocks are omitted entirely when empty. Emitting `<Nm></Nm>` or an
@@ -1904,6 +1920,23 @@ bad currency, lowercase country or account, short BIC, bad timestamp, zero
 amount, over-long ID, control-sum mismatch, bad balance type, direction, status,
 date, currency mismatch, both parties on one entry, empty statement, wrong
 message type); both suites apply the same edit and expect the same error text.
+
+## Inputs every node must read the same way
+
+If the Go and Python nodes disagree about one input, the chain splits.
+`spec/vectors/strictness.json` lists inputs where parsers tend to differ: policy
+documents, upgrade plans, transaction versions, and time limits. Both suites
+check it. Three rules follow from it:
+
+- State never stores error text. A failed proposal records its stable error code
+  in `execution_error`; the `proposal_failed` event has the full message.
+- A governance policy document goes through `policy.ParseStrict`: printable ASCII
+  without backslashes, exact keys at most once, plain unsigned integers, and
+  `null` only for an empty list or match.
+- A genesis with an unknown, wrongly cased, repeated, null, or missing field is
+  refused.
+
+Add a case to that file whenever you accept a new free-form input.
 
 ## ISO 20022 settlement
 
@@ -2449,8 +2482,8 @@ _ = r.Verify("rsa-legacy", …)     // ErrDisabled
 - `spec/vectors/suites.json` pins the register/verify matrix and both suites
   consume it.
 
-`shortcut:` the ledger still accepts only Ed25519 envelopes; the registry is the
-policy layer that a future multi-suite envelope will call.
+`shortcut:` the ledger does not use this registry. It accepts Ed25519 always and
+the hybrid suite once enabled, and it cannot deprecate or disable a suite.
 
 ## Hybrid signatures
 
@@ -2466,7 +2499,7 @@ err = hybrid.Verify(key, message, sig)
 
 - Registration needs both public keys; a key with one algorithm is rejected with
   `ErrInvalid`.
-- `Sign` is deterministic in both languages: Ed25519 is deterministic and ML-DSA
+- `Sign` (`hybrid.sign` in Python) is deterministic in both languages: Ed25519 is deterministic and ML-DSA
   runs in its deterministic mode, so the same seed and message reproduce the
   same envelope. `spec/vectors/hybrid.json` is consumed by both test suites.
 - `Verify` requires both components. A signature with one component stripped is
@@ -2475,9 +2508,39 @@ err = hybrid.Verify(key, message, sig)
 - ML-DSA signs under the `arne-hybrid-v1` context, which keeps these signatures
   from being replayed in another protocol.
 
-`shortcut:` this is a library only; accounts and transaction envelopes still
-carry Ed25519. Do not describe an account as hybrid until the envelope and
-account registration call these functions.
+### Hybrid accounts
+
+An account can use the pair for its transactions:
+
+```go
+key, err := arne.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, "arne:devnet")
+wallet := &arne.Wallet{KeyPair: key.Hybrid()}
+```
+
+```python
+key = keypair_from_mnemonic(mnemonic, "", 0, 0, 0, "arne:devnet")
+wallet = Wallet(key.hybrid())
+```
+
+- The suite is `hybrid-ed25519-mldsa65-v1`. `pubkey` is the Ed25519 key followed by
+  the ML-DSA-65 key (1,984 bytes) and `sig` is the two signatures in the same
+  order (3,373 bytes). Both sign the same payload, which names the suite.
+- The ML-DSA seed is `SHA-256("hybrid-ed25519-mldsa65-v1" || ed25519_seed)`, so the
+  recovery phrase covers both keys.
+- The address is derived from the packed key in the usual way, so it differs from
+  the Ed25519 address. Neither half can spend from it alone.
+- The ledger refuses the suite until an `enable_signature_suite` action in a
+  `suite_change` proposal, or `signature_suites` in the genesis, enables it. The
+  setting is stored at `suite/<id>` and survives a restart.
+- An account's `auth` reads `ed25519-v1` until its first hybrid transaction,
+  because receiving funds reveals only the address.
+- Go signs deterministically. Python account signatures use randomized ML-DSA, so
+  their bytes and the transaction hash change each time you sign. Both verify in
+  either node.
+- `spec/vectors/hybrid_account.json` pins the addresses, a signed transfer, and
+  the state roots for both nodes.
+
+The browser wallet and the remote signer support Ed25519 accounts only.
 
 ## Shared Rust crypto core
 
@@ -2698,6 +2761,10 @@ state.Execute(id, now, registry)
   handler is rejected before anything runs; a failing handler undoes its own
   partial work and every earlier action, and the proposal is marked `failed`
   with `execution_error`.
+- Every 25 unfinished proposals double the minimum deposit, so flooding
+  governance ties up ever more funds, while an ordinary number needs the usual
+  deposit. Deposits are refundable, so this is a lock-up and not a cost.
+- Periods are at most ten years, so adding one to a block time cannot overflow.
 - Only the proposer may cancel. The deposit is refunded only when nobody voted.
 
 ### On-chain proposals
@@ -2707,7 +2774,7 @@ transactions rather than library calls:
 
 | Transaction | Payload | Effect |
 | --- | --- | --- |
-| `submit_proposal` | `kind`, `title?`, `deposit`, `activation_height`, `actions[]` | Moves `deposit` native ARCE from the proposer into the `governance` pool and records the proposal under `gov/state` |
+| `submit_proposal` | `kind`, `title?`, `deposit`, `activation_height`, `actions[]` | Moves `deposit` native ARCE from the proposer into the `governance` pool and records the proposal under `gov/state`. `title` is at most 256 bytes and `actions` 16 KiB |
 | `vote_proposal` | `id`, `option` | Derives weight from `BondedStake` and `Delegations`, then records the ballot |
 | `queue_proposal` | `id` | Starts the timelock once the proposal has passed |
 | `execute_proposal` | `id` | Runs the stored actions through the ledger registry after the timelock |
@@ -2807,7 +2874,8 @@ governance.Action{Type: "code_upgrade", Params: map[string]any{
 
 - `hash` and `previous_hash` are 64 lowercase hex characters. Anything else,
   including an uppercase or `0x`-prefixed digest, is refused with `invalid`.
-- The migration and rollback plans are mandatory non-blank strings.
+- The migration and rollback plans are mandatory non-blank strings. Every field
+  must be text and is used exactly as sent, without trimming.
 - `code_upgrade` actions are only accepted on a proposal whose kind is
   `code_upgrade`, and such a proposal needs at least one.
 - At execution, `Upgrader` hashes the artifact the node would run

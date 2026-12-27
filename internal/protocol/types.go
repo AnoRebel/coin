@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/anorebel/coin/internal/crypto/hybrid"
 )
 
 // Network classes and canonical identities.
@@ -758,44 +760,57 @@ func (t Tx) SigningPayload(suite, purpose string) ([]byte, error) {
 	})
 }
 
-// Sign appends a signature for the given Ed25519 key.
+// Sign appends a signature for the given account key.
 func (t *Tx) Sign(kp *KeyPair) error {
 	return t.SignPurpose(kp, "tx")
 }
 
 // SignPurpose signs with an explicit purpose tag.
 func (t *Tx) SignPurpose(kp *KeyPair, purpose string) error {
-	payload, err := t.SigningPayload(SuiteEd25519, purpose)
+	payload, err := t.SigningPayload(kp.Suite(), purpose)
 	if err != nil {
 		return err
 	}
-	sig := kp.Sign(payload)
-	t.Signatures = append(t.Signatures, Signature{Suite: SuiteEd25519, PubKey: kp.Public, Sig: sig})
+	sig, err := kp.signAccount(payload)
+	if err != nil {
+		return err
+	}
+	t.Signatures = append(t.Signatures, Signature{Suite: kp.Suite(), PubKey: kp.AccountKey(), Sig: sig})
 	return nil
 }
 
-// Verify checks every signature, binding to the signer address.
+// Verify checks the signature and that its key owns the signer address. There is
+// exactly one: extra copies would cost verification time and give the same
+// transaction more than one hash.
 func (t Tx) Verify() error {
-	if len(t.Signatures) == 0 {
-		return fmt.Errorf("%w: missing signature", ErrSignature)
+	if len(t.Signatures) != 1 {
+		return fmt.Errorf("%w: exactly one signature is required", ErrSignature)
 	}
-	for _, s := range t.Signatures {
-		if s.Suite != SuiteEd25519 {
-			return fmt.Errorf("%w: unsupported suite %q", ErrSignature, s.Suite)
-		}
-		if len(s.PubKey) != 32 || len(s.Sig) != 64 {
-			return fmt.Errorf("%w: malformed key or signature", ErrSignature)
-		}
-		if AddressFromPubKey(s.PubKey, t.Network) != t.Signer {
-			return fmt.Errorf("%w: signer does not match key", ErrSignature)
-		}
-		payload, err := t.SigningPayload(s.Suite, "tx")
-		if err != nil {
-			return err
-		}
-		if !VerifyEd25519(s.PubKey, payload, s.Sig) {
+	s := t.Signatures[0]
+	keySize, sigSize := 32, 64
+	switch s.Suite {
+	case SuiteEd25519:
+	case SuiteHybrid:
+		keySize, sigSize = hybrid.PublicKeySize, hybrid.SignatureSize
+	default:
+		return fmt.Errorf("%w: unsupported suite %q", ErrSignature, s.Suite)
+	}
+	if len(s.PubKey) != keySize || len(s.Sig) != sigSize {
+		return fmt.Errorf("%w: malformed key or signature", ErrSignature)
+	}
+	if AddressFromPubKey(s.PubKey, t.Network) != t.Signer {
+		return fmt.Errorf("%w: signer does not match key", ErrSignature)
+	}
+	payload, err := t.SigningPayload(s.Suite, "tx")
+	if err != nil {
+		return err
+	}
+	if s.Suite == SuiteHybrid {
+		if hybrid.VerifyPacked(s.PubKey, payload, s.Sig) != nil {
 			return fmt.Errorf("%w: bad signature", ErrSignature)
 		}
+	} else if !VerifyEd25519(s.PubKey, payload, s.Sig) {
+		return fmt.Errorf("%w: bad signature", ErrSignature)
 	}
 	return nil
 }

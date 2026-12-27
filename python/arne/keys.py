@@ -11,11 +11,15 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from . import hybrid as hybrid_keys
 from .address import address_from_pubkey
 
 PURPOSE_BIP44 = 44
 COIN_TYPE_ARNE = 9999
 SUITE_ED25519 = "ed25519-v1"
+# Needs a valid Ed25519 and a valid ML-DSA-65 signature. A network accepts it
+# only after governance or its genesis enables it.
+SUITE_HYBRID = "hybrid-ed25519-mldsa65-v1"
 
 _WORDS: list[str] | None = None
 _INDEX: dict[str, int] = {}
@@ -98,8 +102,34 @@ class KeyPair:
     public: bytes
     address: str
     network: str
+    # Seed of the ML-DSA-65 half; empty for an Ed25519 account.
+    mldsa_seed: bytes = b""
+
+    def hybrid(self) -> KeyPair:
+        """The hybrid account for the same seed, with its own address."""
+        ml_seed = hashlib.sha256(SUITE_HYBRID.encode() + self.private).digest()
+        address = address_from_pubkey(
+            hybrid_keys.packed_public_key(self.private, ml_seed), self.network
+        )
+        return KeyPair(self.private, self.public, address, self.network, ml_seed)
+
+    @property
+    def suite(self) -> str:
+        return SUITE_HYBRID if self.mldsa_seed else SUITE_ED25519
+
+    def account_key(self) -> bytes:
+        """The public key a transaction carries and the address commits to."""
+        if self.mldsa_seed:
+            return hybrid_keys.packed_public_key(self.private, self.mldsa_seed)
+        return self.public
+
+    def sign_account(self, payload: bytes) -> bytes:
+        if self.mldsa_seed:
+            return hybrid_keys.sign_packed(self.private, self.mldsa_seed, payload)
+        return self.sign(payload)
 
     def sign(self, payload: bytes) -> bytes:
+        """Sign with the Ed25519 key only. Transactions use Tx.sign."""
         key = Ed25519PrivateKey.from_private_bytes(self.private)
         return key.sign(payload)
 

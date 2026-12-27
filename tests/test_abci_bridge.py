@@ -84,6 +84,25 @@ def test_genesis_document_keeps_governance_parameters() -> None:
         )
 
 
+def test_genesis_refuses_what_parsers_read_differently() -> None:
+    state = json.loads(_genesis_json())
+    params = state["params"]
+    for bad in (
+        {**state, "params": {**params, "max_priority_fee": None}},
+        {**state, "assets": None},
+        {**state, "params": {**params, "max_memo_bytes": -1}},
+        {**state, "params": {**params, "fee_burn_bps": "5000"}},
+        {**state, "params": {**params, "min_fee": 2**64}},
+        {**state, "allocations": [{"address": "x", "asset": "y", "amount": True}]},
+        {k: v for k, v in state.items() if k != "time"},
+        {**state, "allocations": [{"address": "x", "asset": "y"}]},
+    ):
+        with pytest.raises(ValueError):
+            abci.genesis_from_document({"chain_id": CHAIN, "app_state": bad})
+    with pytest.raises(ValueError, match="twice"):
+        json.loads('{"a": 1, "a": 1}', object_pairs_hook=abci.unique_object)
+
+
 def test_rotation_becomes_a_validator_update_and_survives_restart(tmp_path) -> None:
     old, old_pub = _key()
     new, new_pub = _key()

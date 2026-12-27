@@ -17,8 +17,10 @@ const mnemonic = "abandon abandon abandon abandon abandon abandon abandon abando
 // fakeNode records submissions instead of talking to a node.
 type fakeNode struct {
 	nonce     uint64
+	time      uint64 // of the latest block
 	submitted []arne.Tx
 	err       error
+	receipts  map[string]arne.Receipt
 }
 
 func (f *fakeNode) Account(context.Context, string) (arne.Account, error) {
@@ -31,6 +33,17 @@ func (f *fakeNode) SubmitTx(_ context.Context, tx arne.Tx) (string, error) {
 	}
 	f.submitted = append(f.submitted, tx)
 	return "hash-1", nil
+}
+
+func (f *fakeNode) Receipt(_ context.Context, hash string) (arne.Receipt, error) {
+	if r, ok := f.receipts[hash]; ok {
+		return r, nil
+	}
+	return arne.Receipt{}, &arne.Error{Status: 404, Code: "NOT_FOUND"}
+}
+
+func (f *fakeNode) Status(context.Context) (arne.Status, error) {
+	return arne.Status{Chain: "arne-devnet-1", Time: f.time}, nil
 }
 
 func pacs008(t *testing.T) []byte {
@@ -109,7 +122,7 @@ func TestSettlePaysCreditor(t *testing.T) {
 	if result.Asset != "tzs:devnet" || result.Amount != 150_050 {
 		t.Fatalf("result = %+v", result)
 	}
-	if result.Hash != "hash-1" || result.EndToEndID != "ARNE-E2E-0001" {
+	if len(result.Hash) != 64 || result.EndToEndID != "ARNE-E2E-0001" {
 		t.Fatalf("result = %+v", result)
 	}
 	if len(node.submitted) != 1 {
@@ -177,8 +190,15 @@ func TestSettleRejectsUnresolvedAccount(t *testing.T) {
 	}
 }
 
-func TestSettleReleasesOnSubmitFailure(t *testing.T) {
-	node := &fakeNode{err: errors.New("node down")}
+func TestSettleReleasesOnlyWhenRefused(t *testing.T) {
+	down, held := pipeline(t, &fakeNode{err: errors.New("node down")})
+	if _, err := down.Settle(context.Background(), pacs008(t)); !errors.Is(err, ErrPending) {
+		t.Fatalf("lost submit: %v", err)
+	}
+	if held.Exposure("tzs:devnet") == 0 {
+		t.Fatal("exposure released for a payment that may have moved")
+	}
+	node := &fakeNode{err: &arne.Error{Status: 400, Code: "BAD_NONCE"}}
 	p, book := pipeline(t, node)
 	if _, err := p.Settle(context.Background(), pacs008(t)); err == nil {
 		t.Fatal("submit failure reported as success")

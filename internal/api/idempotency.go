@@ -22,13 +22,35 @@ import (
 const (
 	idempotencyTTL   = 24 * time.Hour
 	idempotencyLimit = 10_000
+	// idempotencyQuota is one caller's share, so nobody can fill the cache for
+	// everyone else.
+	idempotencyQuota = idempotencyLimit / 10
 )
+
+// makeRoom drops expired entries and refuses a new one when the cache or the
+// owner's share of it is full.
+func makeRoom[E any](entries map[[32]byte]E, meta func(E) (string, time.Time), owner string, now time.Time) error {
+	owned := 0
+	for scope, entry := range entries {
+		switch by, expires := meta(entry); {
+		case !now.Before(expires):
+			delete(entries, scope)
+		case by == owner:
+			owned++
+		}
+	}
+	if len(entries) >= idempotencyLimit || owned >= idempotencyQuota {
+		return apiErr(http.StatusServiceUnavailable, "IDEMPOTENCY_FULL", "idempotency cache full; retry later")
+	}
+	return nil
+}
 
 var idempotencyKey = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,128}$`)
 
 type submission struct {
 	fingerprint [32]byte
 	hash        string
+	owner       string
 	expires     time.Time
 }
 
@@ -39,7 +61,7 @@ type submissions struct {
 
 // submitWithKey serializes admission and caches only accepted transactions.
 // The cache is process-local unless Config.Shared is set.
-func (s *Server) submitWithKey(ctx context.Context, raw []byte, key, principal string) (string, bool, error) {
+func (s *Server) submitWithKey(ctx context.Context, raw []byte, key, principal, owner string) (string, bool, error) {
 	if key == "" {
 		hash, err := s.node.SubmitTx(raw)
 		return hash, false, err
@@ -72,15 +94,10 @@ func (s *Server) submitWithKey(ctx context.Context, raw []byte, key, principal s
 		}
 		delete(s.submissions.entries, scope)
 	}
-	if len(s.submissions.entries) >= idempotencyLimit {
-		for scope, previous := range s.submissions.entries {
-			if !now.Before(previous.expires) {
-				delete(s.submissions.entries, scope)
-			}
-		}
-		if len(s.submissions.entries) >= idempotencyLimit {
-			return "", false, apiErr(http.StatusServiceUnavailable, "IDEMPOTENCY_FULL", "idempotency cache full; retry later")
-		}
+	if err := makeRoom(s.submissions.entries, func(e submission) (string, time.Time) {
+		return e.owner, e.expires
+	}, owner, now); err != nil {
+		return "", false, err
 	}
 	hash, err := s.node.SubmitTx(raw)
 	if err != nil {
@@ -89,7 +106,7 @@ func (s *Server) submitWithKey(ctx context.Context, raw []byte, key, principal s
 	if s.submissions.entries == nil {
 		s.submissions.entries = make(map[[32]byte]submission)
 	}
-	s.submissions.entries[scope] = submission{fingerprint: fingerprint, hash: hash, expires: time.Now().Add(idempotencyTTL)}
+	s.submissions.entries[scope] = submission{fingerprint: fingerprint, hash: hash, owner: owner, expires: time.Now().Add(idempotencyTTL)}
 	return hash, false, nil
 }
 
@@ -144,6 +161,7 @@ type cachedWrite struct {
 	status      int
 	header      http.Header
 	body        []byte
+	owner       string
 	expires     time.Time
 }
 
@@ -162,9 +180,9 @@ type writeCache struct {
 // reserveWrite, completeWrite, and releaseWrite dispatch to the shared cache
 // when one is configured. The shared cache fails closed: without an answer a
 // retry could repeat a write.
-func (s *Server) reserveWrite(ctx context.Context, scope, fingerprint [32]byte, now time.Time) (cachedWrite, bool, error) {
+func (s *Server) reserveWrite(ctx context.Context, scope, fingerprint [32]byte, owner string, now time.Time) (cachedWrite, bool, error) {
 	if s.shared == nil {
-		return s.writes.reserve(scope, fingerprint, now)
+		return s.writes.reserve(scope, fingerprint, owner, now)
 	}
 	record, seen, err := s.shared.Claim(ctx, scope, fingerprint, idempotencyPending)
 	if err != nil {
@@ -202,7 +220,7 @@ func (s *Server) releaseWrite(ctx context.Context, scope [32]byte) {
 
 // reserve claims a key. It returns an existing entry when the key was seen, and
 // otherwise inserts an in-flight placeholder before the handler runs.
-func (w *writeCache) reserve(scope, fingerprint [32]byte, now time.Time) (cachedWrite, bool, error) {
+func (w *writeCache) reserve(scope, fingerprint [32]byte, owner string, now time.Time) (cachedWrite, bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.entries == nil {
@@ -214,16 +232,12 @@ func (w *writeCache) reserve(scope, fingerprint [32]byte, now time.Time) (cached
 		}
 		delete(w.entries, scope)
 	}
-	for key, previous := range w.entries {
-		if !now.Before(previous.expires) {
-			delete(w.entries, key)
-		}
+	if err := makeRoom(w.entries, func(e cachedWrite) (string, time.Time) {
+		return e.owner, e.expires
+	}, owner, now); err != nil {
+		return cachedWrite{}, false, err
 	}
-	if len(w.entries) >= idempotencyLimit {
-		return cachedWrite{}, false, apiErr(http.StatusServiceUnavailable, "IDEMPOTENCY_FULL",
-			"idempotency cache full; retry later")
-	}
-	w.entries[scope] = cachedWrite{fingerprint: fingerprint, expires: now.Add(idempotencyPending)}
+	w.entries[scope] = cachedWrite{fingerprint: fingerprint, owner: owner, expires: now.Add(idempotencyPending)}
 	return cachedWrite{}, false, nil
 }
 
@@ -298,7 +312,7 @@ func (s *Server) idempotent(next echo.HandlerFunc) echo.HandlerFunc {
 		scope := sha256.Sum256([]byte(rateKey(c) + "\x00" + key))
 		now := time.Now()
 		ctx := c.Request().Context()
-		previous, seen, err := s.reserveWrite(ctx, scope, fingerprint, now)
+		previous, seen, err := s.reserveWrite(ctx, scope, fingerprint, rateKey(c), now)
 		if err != nil {
 			return mapLedgerError(err)
 		}
@@ -338,7 +352,7 @@ func (s *Server) idempotent(next echo.HandlerFunc) echo.HandlerFunc {
 			header[name] = append([]string(nil), values...)
 		}
 		s.completeWrite(ctx, scope, cachedWrite{
-			fingerprint: fingerprint, status: capture.status,
+			fingerprint: fingerprint, status: capture.status, owner: rateKey(c),
 			header: header, body: append([]byte(nil), capture.body...),
 		}, now)
 		return nil

@@ -37,7 +37,9 @@ func HRP(network string) (string, error) {
 	}
 }
 
-// AddressFromPubKey derives the network-scoped address for an Ed25519 key.
+// AddressFromPubKey derives the network-scoped address for an account key: 32
+// bytes for Ed25519, or a packed hybrid key. The lengths differ, so the two kinds
+// never hash the same bytes.
 func AddressFromPubKey(pub []byte, network string) string {
 	hrp, err := HRP(network)
 	if err != nil {

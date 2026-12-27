@@ -131,17 +131,17 @@ class Config:
         if not self.enabled(MICA):
             return
         _require(MICA, metadata, _PROFILES[MICA].required)
-        if not _DTI.match(metadata["iso24165"]):
+        if not _DTI.fullmatch(metadata["iso24165"]):
             raise ValidationError(MICA, "iso24165", "must be a 9-32 character ISO 24165 DTI")
-        if not _LEI.match(metadata["iso17442"]):
+        if not _LEI.fullmatch(metadata["iso17442"]):
             raise ValidationError(MICA, "iso17442", "must be a 20 character ISO 17442 LEI")
         paper = metadata["white_paper"]
         parsed = urlparse(paper)
-        if len(paper) > 512 or not _REF.match(paper) or parsed.scheme not in ("http", "https") or not parsed.netloc:
+        if len(paper) > 512 or not _REF.fullmatch(paper) or parsed.scheme not in ("http", "https") or not parsed.netloc:
             raise ValidationError(MICA, "white_paper", "must be an http(s) reference up to 512 characters")
-        if "white_paper_hash" in metadata and not _HASH.match(metadata["white_paper_hash"]):
+        if "white_paper_hash" in metadata and not _HASH.fullmatch(metadata["white_paper_hash"]):
             raise ValidationError(MICA, "white_paper_hash", "must be 64 lowercase hex characters")
-        if "casp_lei" in metadata and not _LEI.match(metadata["casp_lei"]):
+        if "casp_lei" in metadata and not _LEI.fullmatch(metadata["casp_lei"]):
             raise ValidationError(MICA, "casp_lei", "must be a 20 character ISO 17442 LEI")
 
     def validate_transfer(self, jurisdiction: str, amount: int, fields: dict[str, str]) -> None:
@@ -153,12 +153,12 @@ class Config:
         if not self.enabled(ISO20022):
             return
         _require(ISO20022, fields, _PROFILES[ISO20022].required)
-        if not _UETR.match(fields["uetr"]):
+        if not _UETR.fullmatch(fields["uetr"]):
             raise ValidationError(ISO20022, "uetr", "must be a lowercase UUIDv4 UETR")
         for name in ("end_to_end_id", "instruction_id"):
             if not 1 <= len(fields[name]) <= 35:
                 raise ValidationError(ISO20022, name, "must be 1-35 characters")
-        if "purpose_code" in fields and not _PURPOSE.match(fields["purpose_code"]):
+        if "purpose_code" in fields and not _PURPOSE.fullmatch(fields["purpose_code"]):
             raise ValidationError(ISO20022, "purpose_code", "must be 1-4 uppercase letters")
         if "remittance_information" in fields and len(fields["remittance_information"]) > 140:
             raise ValidationError(ISO20022, "remittance_information", "must be at most 140 characters")

@@ -27,6 +27,8 @@ type Genesis struct {
 	Allocations []Allocation                 `json:"allocations,omitempty"`
 	Pools       map[string]map[string]uint64 `json:"pools,omitempty"`
 	Governance  *governance.Params           `json:"governance,omitempty"`
+	// SignatureSuites enables account suites besides Ed25519 from the start.
+	SignatureSuites []string `json:"signature_suites,omitempty"`
 }
 
 // NewGenesis builds the initial state. Supply is the sum of allocations and
@@ -57,6 +59,11 @@ func NewGenesis(g Genesis) (*State, error) {
 		}
 		if err := s.putAsset(a); err != nil {
 			return nil, err
+		}
+	}
+	for _, id := range g.SignatureSuites {
+		if err := s.enableSuite(id); err != nil {
+			return nil, fmt.Errorf("genesis: %w", err)
 		}
 	}
 	supply := map[string]uint64{}

@@ -88,7 +88,7 @@ func subscriptionCmd() *cobra.Command {
 	var period, expires uint64
 	var wait bool
 	create := &cobra.Command{Use: "create", Short: "Authorize recurring charges as the payer", RunE: func(cmd *cobra.Command, args []string) error {
-		kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+		kp, err := walletKey(mnemonic, 0, network)
 		if err != nil {
 			return err
 		}
@@ -135,7 +135,7 @@ func subscriptionCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+		kp, err := walletKey(mnemonic, 0, network)
 		if err != nil {
 			return err
 		}
@@ -170,7 +170,7 @@ func subscriptionCmd() *cobra.Command {
 	}
 
 	cancel := &cobra.Command{Use: "cancel", Short: "Cancel an authorization as its payer", RunE: func(cmd *cobra.Command, args []string) error {
-		kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+		kp, err := walletKey(mnemonic, 0, network)
 		if err != nil {
 			return err
 		}

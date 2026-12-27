@@ -28,6 +28,7 @@ configured:
 | Operation | Scope |
 | --- | --- |
 | `POST /v1/transactions` | `write` |
+| `POST /v1/transactions/simulate` | `write` |
 | `POST /rpc` (`arne_sendRawTransaction`) | `write`; workspace `payment.write` with target `/rpc` |
 | `POST /v1/faucet` | `write` |
 | `POST /v1/blocks/produce` | `admin` |
@@ -96,7 +97,8 @@ List endpoints share one pagination shape:
 {
   "network": "arne:devnet", "chain": "arne-devnet-1",
   "height": 42, "state_root": "…64 hex…", "time": 1793151119,
-  "mempool": 0, "devnet": true, "protocol_version": "arne/1"
+  "mempool": 0, "devnet": true, "protocol_version": "arne/1",
+  "signature_suites": ["ed25519-v1"]
 }
 ```
 
@@ -305,8 +307,13 @@ Proof shape:
 }
 ```
 
-`value` is hex of the stored bytes. `included: false` with a valid `terminal`
-proves absence at the returned `state_root`.
+`value` is hex of the stored bytes. `included: false` with a valid proof shows the
+key is absent at the returned `state_root`. If `terminal` is not all zeros, the
+path ends at another key's leaf, and the proof also has `leaf_path` and
+`leaf_value` (that leaf's path and value hash). Check that they hash to
+`terminal`, that `leaf_path` shares the first `depth` bits of your key's path,
+and that it is not your key's path. Without those checks, a key that exists can be
+made to look absent.
 
 ### Escrows and allowances
 
@@ -340,7 +347,8 @@ Reads are open; there is no write route. Submit, vote, queue, execute, and
 cancel with the signed transactions `submit_proposal`, `vote_proposal`,
 `queue_proposal`, `execute_proposal`, and `cancel_proposal`.
 
-`limit` is 1–500 (default 50), `cursor` is the exclusive proposal ID from the
+The node keeps every open proposal and the 100 most recent finished ones; use an
+indexer for older history. `limit` is 1–500 (default 50), `cursor` is the exclusive proposal ID from the
 previous page, and `status` is one of `deposit`, `voting`, `passed`, `rejected`,
 `timelock`, `executed`, `cancelled`, or `failed`. A proposal ID is always 32
 lowercase hex characters.
@@ -498,7 +506,7 @@ each member:
 ```json
 {"v": 1, "group": "team", "epoch": 0,
  "members": [{"id": "alice", "identity": "<base64 Ed25519 public key>",
-              "key": "<base64 X25519 public key>"}],
+              "key": "<base64 memo public key>"}],
  "wrapped": {"alice": "<base64 sealed epoch secret>"}}
 ```
 
@@ -561,6 +569,8 @@ data: {"type":"transaction","height":7,"time":…,"hash":"…","index":0,
   `event: cursor_expired` with `{"stream":"…","earliest":"…"}` before the
   available events; reconnect from that cursor. Blocks pruned by the node's
   retention policy are also reported this way.
+- One caller can hold 256 streams open and a node 4,096; more are refused with
+  `429 RATE_LIMITED`.
 - The stream starts live after any replay. Slow subscribers drop events instead
   of blocking consensus; reconcile from the chain after a long disconnect.
 - A quiet `transactions` stream also sends `event: heartbeat` with
@@ -625,8 +635,8 @@ events; overload drops new events, so reconcile from the chain after downtime.
 | Method | Path | Auth | Description |
 | --- | --- | --- | --- |
 | POST | `/v1/transactions` | `write` | Submit canonical CBOR or `{"tx":"base64-or-hex"}`; `202 {"hash":"…","status":"accepted"}`; accepts `Idempotency-Key` |
-| POST | `/v1/transactions/simulate` | — | Dry run; returns a receipt, never commits |
-| POST | `/v1/blocks/produce` | `admin` | Produce a block now (devnet/operator use); accepts `Idempotency-Key` |
+| POST | `/v1/transactions/simulate` | `write` | Dry run; returns a receipt, never commits |
+| POST | `/v1/blocks/produce` | `admin` | Produce a block now (devnet/operator use); accepts `Idempotency-Key`; `409 CONSENSUS` on a node under consensus |
 | POST | `/v1/faucet` | `write` | Devnet only; body `{"address":"…"}`; `202 {"hash":"…"}`; accepts `Idempotency-Key` |
 
 Submitting does not mean success. Poll the receipt or watch events.
@@ -651,8 +661,9 @@ only safe if the JSON-RPC method is itself idempotent.
   authorization failure leaves the key free for a corrected retry.
 - Successful writes retain a key for 24 hours, without extending expiry on
   retries. Expired keys are reusable.
-- The cache holds at most 10,000 entries. If all are unexpired, a new key
-  returns `503 IDEMPOTENCY_FULL` rather than evicting another client's record.
+- The cache holds at most 10,000 entries, and at most 1,000 for one credential
+  or, without credentials, one client address. If either limit is reached, a new
+  key returns `503 IDEMPOTENCY_FULL` rather than evicting a live record.
 - The cache is per process unless the node runs with `--valkey-url`; then all
   instances share one view and a claim still running elsewhere returns `409`.
   With a shared cache that cannot answer, keyed writes fail closed with
@@ -690,16 +701,34 @@ Canonical CBOR map:
 | `max_fee` | uint | base units |
 | `priority_fee` | uint | optional, default 0 |
 | `payload` | map | type-specific |
-| `signatures` | array | `{"suite":"ed25519-v1","pubkey":bytes,"sig":bytes}` |
+| `signatures` | array | `{"suite":"ed25519-v1","pubkey":bytes,"sig":bytes}`; the suite may be `hybrid-ed25519-mldsa65-v1` where `signature_suites` in the status lists it |
 
 Signature payload:
 `{"dom":"arne-sig-v1","network","chain","suite","purpose","expires_at","body"}`,
 where `body` is the envelope without signatures and with `v` as uint.
 
 `memo_enc` is the canonical CBOR map
-`{"v":1,"epk":bytes32,"nonce":bytes12,"ct":bytes}` sealed to the recipient's
-memo public key (X25519 + HKDF-SHA-256 + ChaCha20-Poly1305). The ledger cannot
-decrypt it and rejects malformed envelopes or plaintexts above 256 bytes.
+`{"v":2,"ct":bytes}` sealed to the recipient's 1,216-byte memo public key (the
+ML-KEM-768 key followed by the X25519 key). `ct` is the single-shot output of
+HPKE ([RFC 9180](https://www.rfc-editor.org/rfc/rfc9180.html)) in base mode: the
+1,120-byte encapsulated key, then the ciphertext and tag.
+
+| HPKE parameter | Value |
+| --- | --- |
+| KEM | MLKEM768-X25519, also called X-Wing (`0x647a`) |
+| KDF | HKDF-SHA-256 (`0x0001`) |
+| AEAD | ChaCha20-Poly1305 (`0x0003`) |
+| `info` | `arne-memo-v2` |
+| `aad` | empty |
+
+The private key is the 32-byte X-Wing seed `SHA-256("arne-memo-v2" || seed)`,
+where `seed` is the account's Ed25519 seed. `spec/vectors/memo.json` has a key
+and envelope to test against.
+
+Version 1, `{"v":1,"epk":bytes32,"nonce":bytes12,"ct":bytes}`, uses X25519 alone
+and is still accepted. It is what a sender gets when sealing to an older 32-byte
+key. The ledger cannot decrypt either version and rejects malformed envelopes or
+plaintexts above 256 bytes.
 
 The envelope and each signature object are closed schemas in `v: 1`: any field
 not listed above is rejected with `INVALID_SCHEMA` before signature
@@ -836,7 +865,8 @@ automatic scheduler: the payee (or a payroll job) submits each charge.
 ## JSON-RPC
 
 `POST /rpc` with a single object or an array (batch). Notifications omit `id` and
-return `204`. Params is always an object.
+return `204`. Params is always an object. A batch holds at most 50 calls; a
+larger one is refused with `-32600`.
 
 | Method | Params | Result |
 | --- | --- | --- |
@@ -859,8 +889,8 @@ Authorization is decided per call in a batch, so reads beside a refused write
 still succeed. A refused call does not submit and returns error `-32001` with
 `data` set to the REST error code (`UNAUTHORIZED`, `FORBIDDEN`, or
 `RATE_LIMITED`); HTTP status stays 200 (204 for a notification). Accepted
-workspace submissions are audited like REST. Each submission after the first in
-a batch spends one additional rate-limit token.
+workspace submissions are audited like REST. Every call after the first in a
+batch spends one additional rate-limit token.
 
 RPC error codes: `-32700` parse, `-32600` invalid request, `-32601` method not
 found, `-32602` invalid params, `-32000` ledger rejection (with `data` = ledger
@@ -928,6 +958,7 @@ Branch on `code`.
 | `BAD_NONCE` | Nonce is not exactly the account nonce | 400 |
 | `MEMPOOL_CONFLICT` | In-process mempool already has an equal/higher-priority transaction at this signer/nonce | 409 |
 | `IDEMPOTENCY_CONFLICT` | Key reused with different signed bytes in the same scope, or its first request is still running | 409 |
+| `CONSENSUS` | Consensus produces this node's blocks, so it refuses to make one on request | 409 |
 | `IDEMPOTENCY_FULL` | No free or expired idempotency cache slot | 503 |
 | `IDEMPOTENCY_UNAVAILABLE` | Shared idempotency cache (Valkey/Redis) cannot answer; admission fails closed | 503 |
 | `FEE_TOO_LOW` | Required fee above `max_fee` | 400 |

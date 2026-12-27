@@ -1381,6 +1381,26 @@
               }
             }
           },
+          "401": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "default": {
             "description": "Error envelope; `code` is stable and `message` is human readable.",
             "content": {
@@ -1392,7 +1412,7 @@
             }
           }
         },
-        "description": "Runs the transaction exactly as a block would, including the fee charged when execution fails, and always rolls it back."
+        "description": "Runs the transaction exactly as a block would, including the fee charged when execution fails, and always rolls it back. Requires the `write` scope when credentials are configured, because verifying the transaction costs the node real work."
       }
     },
     "/v1/blocks/produce": {
@@ -1402,7 +1422,7 @@
           "Blocks"
         ],
         "summary": "Produce a block now",
-        "description": "Devnet and operator use. Requires the `admin` scope.",
+        "description": "Devnet and operator use. Requires the `admin` scope. A node under consensus answers `409 CONSENSUS`.",
         "responses": {
           "200": {
             "description": "Success",
@@ -1434,16 +1454,6 @@
               }
             }
           },
-          "default": {
-            "description": "Error envelope; `code` is stable and `message` is human readable.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
           "409": {
             "description": "Error envelope; `code` is stable and `message` is human readable.",
             "content": {
@@ -1455,6 +1465,16 @@
             }
           },
           "503": {
+            "description": "Error envelope; `code` is stable and `message` is human readable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "default": {
             "description": "Error envelope; `code` is stable and `message` is human readable.",
             "content": {
               "application/json": {
@@ -3924,6 +3944,13 @@
           },
           "protocol_version": {
             "type": "string"
+          },
+          "signature_suites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Signature suites accounts may use on this network. `ed25519-v1` is always present; `hybrid-ed25519-mldsa65-v1` appears once governance or the genesis enables it."
           }
         }
       },
@@ -4115,6 +4142,14 @@
           "terminal": {
             "type": "string",
             "description": "Hex hash of the leaf or empty subtree the path ends at."
+          },
+          "leaf_path": {
+            "type": "string",
+            "description": "Hex path of the other key's leaf that `terminal` commits to. Present only when an exclusion proof ends at one."
+          },
+          "leaf_value": {
+            "type": "string",
+            "description": "Hex SHA-256 of that leaf's value. Present with `leaf_path`."
           }
         },
         "required": [
@@ -4449,7 +4484,7 @@
         "properties": {
           "type": {
             "type": "string",
-            "description": "Action handler: `set_parameter`, `treasury_spend`, `set_treasury_budget`, `set_shielded_policy`, or `install_shielded_circuit` with `{\"version\": 3}`. The treasury actions require a `treasury` proposal, `set_shielded_policy` a `compliance_policy` proposal, and `install_shielded_circuit` a `suite_change` proposal; a mismatch fails the proposal at execution."
+            "description": "Action handler: `set_parameter`, `treasury_spend`, `set_treasury_budget`, `set_shielded_policy`, `install_shielded_circuit`, or `enable_signature_suite` with `{\"version\": 3}`. The treasury actions require a `treasury` proposal, `set_shielded_policy` a `compliance_policy` proposal, and `install_shielded_circuit` a `suite_change` proposal; a mismatch fails the proposal at execution."
           },
           "params": {
             "type": "object",
@@ -4727,7 +4762,7 @@
           "key": {
             "type": "string",
             "contentEncoding": "base64",
-            "description": "X25519 memo public key."
+            "description": "Memo public key: 1216 bytes (ML-KEM-768 then X25519), or an older 32-byte X25519 key."
           }
         },
         "required": [

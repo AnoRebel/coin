@@ -281,3 +281,28 @@ func TestInvariantsRequireConstitutionalProposal(t *testing.T) {
 		t.Fatalf("configured invariant: %v", err)
 	}
 }
+
+func TestUnfinishedProposalsRaiseTheDeposit(t *testing.T) {
+	st, err := New("arne:devnet", DefaultParams())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := st.Params.MinDeposit
+	submit := func(nonce, deposit uint64) error {
+		return st.Submit(Proposal{
+			Kind: Parameter, Proposer: "p", Nonce: nonce, Deposit: deposit,
+			ActivationHeight: 1, Actions: []Action{{Type: "x"}},
+		}, 1, 0)
+	}
+	for nonce := range uint64(LiveStep) {
+		if err := submit(nonce, base); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := submit(99, 2*base-1); err == nil {
+		t.Fatal("a flood of proposals did not raise the deposit")
+	}
+	if err := submit(99, 2*base); err != nil {
+		t.Fatal(err)
+	}
+}

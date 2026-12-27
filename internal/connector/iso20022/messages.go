@@ -1,8 +1,12 @@
 package iso20022
 
 import (
+	"bytes"
 	"encoding/xml"
 	"fmt"
+	"io"
+	"strings"
+	"unicode/utf8"
 )
 
 type amountXML struct {
@@ -61,7 +65,7 @@ type pacsDocument struct {
 
 type pacsBody struct {
 	Header groupHeaderXML `xml:"GrpHdr"`
-	Tx     pacsTx         `xml:"CdtTrfTxInf"`
+	Tx     []pacsTx       `xml:"CdtTrfTxInf"`
 }
 
 type pacsTx struct {
@@ -85,7 +89,7 @@ func BuildPacs008(t Transfer) ([]byte, error) {
 	}
 	doc := pacsDocument{Xmlns: Pacs008Namespace, Body: pacsBody{
 		Header: groupHeaderXML{MessageID: t.MessageID, CreatedAt: t.CreatedAt, Count: 1},
-		Tx: pacsTx{
+		Tx: []pacsTx{{
 			PaymentID: struct {
 				EndToEndID string `xml:"EndToEndId"`
 			}{EndToEndID: t.EndToEndID},
@@ -97,13 +101,96 @@ func BuildPacs008(t Transfer) ([]byte, error) {
 			CreditorAcct:  accountXML{IBAN: t.Creditor.Account},
 			CreditorAgent: agentXML{BIC: t.Creditor.Agent},
 			Remittance:    remittance(t.Remittance),
-		},
+		}},
 	}}
 	return marshal(doc)
 }
 
+// once lists the elements a payment is read from. Each may appear once under its
+// parent; a second one would let two parsers pay different accounts.
+var once = map[string]bool{
+	"FIToFICstmrCdtTrf": true, "CstmrCdtTrfInitn": true, "GrpHdr": true, "PmtInf": true,
+	"CdtTrfTxInf": true, "MsgId": true, "CreDtTm": true, "NbOfTxs": true, "CtrlSum": true,
+	"PmtId": true, "EndToEndId": true, "IntrBkSttlmAmt": true, "Amt": true, "InstdAmt": true,
+	"Dbtr": true, "DbtrAcct": true, "DbtrAgt": true, "Cdtr": true, "CdtrAcct": true,
+	"CdtrAgt": true, "Id": true, "IBAN": true, "FinInstnId": true, "BICFI": true,
+}
+
+// leaves hold text only. A child element inside one would split its text, and
+// parsers disagree on which part is the value.
+var leaves = map[string]bool{
+	"MsgId": true, "CreDtTm": true, "NbOfTxs": true, "CtrlSum": true, "EndToEndId": true,
+	"IntrBkSttlmAmt": true, "InstdAmt": true, "IBAN": true, "BICFI": true, "Nm": true,
+	"Ctry": true, "Ustrd": true,
+}
+
+// checkElements requires the message's own namespace family, any version of it,
+// and refuses repeated payment elements and values with nested elements.
+func checkElements(raw []byte, namespace string) error {
+	family := namespace[:strings.LastIndexByte(namespace, '.')+1]
+	if !utf8.Valid(raw) || bytes.HasPrefix(raw, []byte("\ufeff")) || bytes.Contains(raw, []byte("<!DOCTYPE")) {
+		return fmt.Errorf("%w: only UTF-8 without a byte order mark or DTD is accepted", ErrInvalid)
+	}
+	dec := xml.NewDecoder(bytes.NewReader(raw))
+	space, text := "", ""
+	var seen []map[string]bool
+	leaf := 0 // depth of the open value element, if any
+	for {
+		token, err := dec.Token()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		switch t := token.(type) {
+		case xml.StartElement:
+			if len(seen) == 0 {
+				if !strings.HasPrefix(t.Name.Space, family) {
+					return ErrMessageType
+				}
+				space = t.Name.Space
+			} else if parent := seen[len(seen)-1]; once[t.Name.Local] {
+				if parent[t.Name.Local] {
+					return fmt.Errorf("%w: %s appears twice", ErrInvalid, t.Name.Local)
+				}
+				parent[t.Name.Local] = true
+			}
+			if leaf > 0 {
+				return fmt.Errorf("%w: element inside a value", ErrInvalid)
+			}
+			if (once[t.Name.Local] || leaves[t.Name.Local]) && t.Name.Space != space {
+				return fmt.Errorf("%w: %s is in another namespace", ErrInvalid, t.Name.Local)
+			}
+			// An amount carries exactly its currency, other values nothing.
+			if leaves[t.Name.Local] && len(t.Attr) > 0 && (len(t.Attr) > 1 ||
+				t.Attr[0].Name != xml.Name{Local: "Ccy"} || !strings.HasSuffix(t.Name.Local, "Amt")) {
+				return fmt.Errorf("%w: unexpected attribute on %s", ErrInvalid, t.Name.Local)
+			}
+			text = ""
+			seen = append(seen, map[string]bool{})
+			if leaves[t.Name.Local] {
+				leaf = len(seen)
+			}
+		case xml.CharData:
+			text += string(t)
+		case xml.EndElement:
+			if leaf == len(seen) {
+				leaf = 0
+				if strings.TrimSpace(text) != text {
+					return fmt.Errorf("%w: spaces around the value of %s", ErrInvalid, t.Name.Local)
+				}
+			}
+			seen = seen[:len(seen)-1]
+		}
+	}
+}
+
 // ParsePacs008 accepts a pacs.008 message with exactly one transfer.
 func ParsePacs008(raw []byte) (Transfer, error) {
+	if err := checkElements(raw, Pacs008Namespace); err != nil {
+		return Transfer{}, err
+	}
 	var doc pacsDocument
 	if err := xml.Unmarshal(raw, &doc); err != nil {
 		return Transfer{}, fmt.Errorf("%w: %v", ErrInvalid, err)
@@ -111,23 +198,24 @@ func ParsePacs008(raw []byte) (Transfer, error) {
 	if doc.XMLName.Local != "Document" || doc.Body.Header.MessageID == "" {
 		return Transfer{}, ErrMessageType
 	}
-	if doc.Body.Header.Count != 1 {
+	if doc.Body.Header.Count != 1 || len(doc.Body.Tx) != 1 {
 		return Transfer{}, fmt.Errorf("%w: pacs.008 mapping expects one transaction", ErrInvalid)
 	}
+	tx := doc.Body.Tx[0]
 	t := Transfer{
 		MessageID:  doc.Body.Header.MessageID,
-		EndToEndID: doc.Body.Tx.PaymentID.EndToEndID,
+		EndToEndID: tx.PaymentID.EndToEndID,
 		CreatedAt:  doc.Body.Header.CreatedAt,
-		Amount:     Amount{Currency: doc.Body.Tx.Amount.Currency, Value: doc.Body.Tx.Amount.Value},
+		Amount:     Amount{Currency: tx.Amount.Currency, Value: tx.Amount.Value},
 		Debtor: Party{
-			Name: doc.Body.Tx.Debtor.Name, Country: doc.Body.Tx.Debtor.country(),
-			Account: doc.Body.Tx.DebtorAccount.IBAN, Agent: doc.Body.Tx.DebtorAgent.BIC,
+			Name: tx.Debtor.Name, Country: tx.Debtor.country(),
+			Account: tx.DebtorAccount.IBAN, Agent: tx.DebtorAgent.BIC,
 		},
 		Creditor: Party{
-			Name: doc.Body.Tx.Creditor.Name, Country: doc.Body.Tx.Creditor.country(),
-			Account: doc.Body.Tx.CreditorAcct.IBAN, Agent: doc.Body.Tx.CreditorAgent.BIC,
+			Name: tx.Creditor.Name, Country: tx.Creditor.country(),
+			Account: tx.CreditorAcct.IBAN, Agent: tx.CreditorAgent.BIC,
 		},
-		Remittance: remittanceText(doc.Body.Tx.Remittance),
+		Remittance: remittanceText(tx.Remittance),
 	}
 	if err := t.Validate(); err != nil {
 		return Transfer{}, err
@@ -200,6 +288,9 @@ func BuildPain001(t Transfer) ([]byte, error) {
 
 // ParsePain001 accepts a pain.001 message with exactly one instruction.
 func ParsePain001(raw []byte) (Transfer, error) {
+	if err := checkElements(raw, Pain001Namespace); err != nil {
+		return Transfer{}, err
+	}
 	var doc painDocument
 	if err := xml.Unmarshal(raw, &doc); err != nil {
 		return Transfer{}, fmt.Errorf("%w: %v", ErrInvalid, err)

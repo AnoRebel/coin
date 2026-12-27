@@ -467,13 +467,23 @@ func TestMemoVector(t *testing.T) {
 		EphemeralSeed   string `json:"ephemeral_seed"`
 		Nonce           string `json:"nonce"`
 		Sealed          string `json:"sealed"`
+		HybridPublic    string `json:"hybrid_public"`
+		HybridSealed    string `json:"hybrid_sealed"`
 	}
 	load(t, "memo.json", &f)
 	kp, err := protocol.KeyPairFromMnemonic(f.Mnemonic, "", 0, 0, f.RecipientIndex, f.Network)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pub, err := arnememo.PublicKey(kp.Private.Seed())
+	hybrid, err := arnememo.PublicKey(kp.Private.Seed())
+	if err != nil || hex.EncodeToString(hybrid) != f.HybridPublic {
+		t.Fatalf("hybrid public = %x want %s: %v", hybrid, f.HybridPublic, err)
+	}
+	hybridSealed, _ := hex.DecodeString(f.HybridSealed)
+	if plain, err := arnememo.Open(kp.Private.Seed(), hybridSealed); err != nil || string(plain) != f.Plaintext {
+		t.Fatalf("open hybrid = %q %v", plain, err)
+	}
+	pub, err := arnememo.LegacyPublicKey(kp.Private.Seed())
 	if err != nil || hex.EncodeToString(pub) != f.RecipientPublic {
 		t.Fatalf("public = %x want %s: %v", pub, f.RecipientPublic, err)
 	}

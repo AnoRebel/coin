@@ -75,7 +75,7 @@ func (m Member) validate() error {
 	if len(m.Identity) != ed25519.PublicKeySize {
 		return fmt.Errorf("%w: member identity", ErrGroup)
 	}
-	if len(m.Key) != 32 {
+	if memo.CheckPublicKey(m.Key) != nil {
 		return fmt.Errorf("%w: member key", ErrGroup)
 	}
 	return nil
@@ -211,8 +211,7 @@ func Join(w Welcome, memberID string, seed []byte) (*Group, error) {
 	if !ok {
 		return nil, ErrMember
 	}
-	pub, err := memo.PublicKey(seed)
-	if err != nil || !equalBytes(pub, member.Key) {
+	if !memo.Matches(seed, member.Key) {
 		return nil, ErrNotMember
 	}
 	plaintext, err := memo.Open(seed, w.Sealed)
@@ -355,8 +354,7 @@ func Restore(s State, memberID string, seed []byte) (*Group, error) {
 		}
 		return g, nil
 	}
-	public, err := memo.PublicKey(seed)
-	if err != nil || !equalBytes(public, member.Key) {
+	if !memo.Matches(seed, member.Key) {
 		return nil, ErrNotMember
 	}
 	if _, ok := g.secrets[g.Epoch]; !ok {

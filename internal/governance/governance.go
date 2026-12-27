@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -117,6 +118,9 @@ func (p Params) Validate() error {
 	}
 	if p.MaxVoterBps > 10_000 {
 		return fmt.Errorf("%w: max_voter_bps above 10000", ErrInvalid)
+	}
+	if max(p.DepositPeriod, p.VotingPeriod, p.Timelock, p.ConstitutionalTimelock) > MaxPeriod {
+		return fmt.Errorf("%w: period above %d seconds", ErrInvalid, uint64(MaxPeriod))
 	}
 	if p.ConstitutionalThresholdBps < p.ThresholdBps {
 		return fmt.Errorf("%w: constitutional threshold below ordinary", ErrInvalid)
@@ -236,8 +240,8 @@ func (s *State) Submit(p Proposal, totalPower, now uint64) error {
 	if !kinds[p.Kind] {
 		return fmt.Errorf("%w: kind %q", ErrInvalid, p.Kind)
 	}
-	if p.Deposit < s.Params.MinDeposit {
-		return fmt.Errorf("%w: deposit below %d", ErrInvalid, s.Params.MinDeposit)
+	if needed := s.RequiredDeposit(); p.Deposit < needed {
+		return fmt.Errorf("%w: deposit below %d", ErrInvalid, needed)
 	}
 	if p.ActivationHeight == 0 {
 		return fmt.Errorf("%w: activation_height is required", ErrInvalid)
@@ -266,6 +270,9 @@ func (s *State) Submit(p Proposal, totalPower, now uint64) error {
 			return err
 		}
 	}
+	if len(p.Title) > MaxTitleBytes {
+		return fmt.Errorf("%w: title is longer than %d bytes", ErrInvalid, MaxTitleBytes)
+	}
 	if p.ID == "" {
 		p.ID = ProposalID(s.Network, p.Proposer, p.Nonce)
 	}
@@ -283,8 +290,72 @@ func (s *State) Submit(p Proposal, totalPower, now uint64) error {
 	if s.Params.DepositPeriod == 0 {
 		p.Status = Voting
 	}
+	s.prune()
 	s.Proposals[p.ID] = &p
 	return nil
+}
+
+// RequiredDeposit is the minimum deposit, doubled for every LiveStep unfinished
+// proposals. Flooding governance state ties up ever more funds until the
+// proposals end, and no hard cap exists that could be filled to lock everyone
+// else out.
+func (s *State) RequiredDeposit() uint64 {
+	live := 0
+	for _, p := range s.Proposals {
+		switch p.Status {
+		case Deposit, Voting, Passed, Timelocked:
+			live++
+		}
+	}
+	needed := s.Params.MinDeposit
+	for range live / LiveStep {
+		if needed > math.MaxUint64/2 {
+			return math.MaxUint64
+		}
+		needed *= 2
+	}
+	return needed
+}
+
+// Every node loads all governance state for each governance transaction, so
+// these limit how large and how cheap it can get.
+const (
+	LiveStep = 25 // unfinished proposals per doubling of the minimum deposit
+	// MaxPeriod is ten years in seconds, so adding a period to a block time
+	// cannot overflow 64 bits.
+	MaxPeriod      = 10 * 365 * 24 * 3600
+	MaxTitleBytes  = 256
+	MaxActionBytes = 16 << 10
+	MaxFinished    = 100
+)
+
+// prune drops the oldest finished proposals beyond MaxFinished. An executed code
+// upgrade is kept, because its schedule is read after it executes.
+func (s *State) prune() {
+	var finished []*Proposal
+	for _, p := range s.Proposals {
+		switch p.Status {
+		case Rejected, Cancelled, Failed:
+			finished = append(finished, p)
+		case Executed:
+			if p.Kind != CodeUpgrade {
+				finished = append(finished, p)
+			}
+		}
+	}
+	if len(finished) <= MaxFinished {
+		return
+	}
+	sort.Slice(finished, func(i, j int) bool {
+		a, b := finished[i], finished[j]
+		if a.CreatedAt != b.CreatedAt {
+			return a.CreatedAt < b.CreatedAt
+		}
+		return a.ID < b.ID
+	})
+	for _, p := range finished[:len(finished)-MaxFinished] {
+		delete(s.Proposals, p.ID)
+	}
 }
 
 // Get returns a copy-free proposal pointer.

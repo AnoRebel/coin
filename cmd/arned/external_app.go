@@ -27,6 +27,8 @@ type externalApp struct {
 	apiAddr, rpcAddr, mnemonic, otlpEndpoint string
 	signerAddr, grpcAddr                     string
 	created                                  bool
+	apiKeys                                  []string
+	policy                                   p2p.Config
 }
 
 // runExternalApp runs CometBFT with the ledger in a separate process that
@@ -44,6 +46,11 @@ func runExternalApp(x externalApp) error {
 	if x.mnemonic != "" {
 		// Passed through the environment, never the command line.
 		if err := os.Setenv("ARNE_MNEMONIC", x.mnemonic); err != nil {
+			return err
+		}
+	}
+	if len(x.apiKeys) > 0 {
+		if err := os.Setenv("ARNE_API_KEYS", strings.Join(x.apiKeys, "\n")); err != nil {
 			return err
 		}
 	}
@@ -74,7 +81,7 @@ func runExternalApp(x externalApp) error {
 	}()
 	logger := cmtlog.NewTMLogger(cmtlog.NewSyncWriter(os.Stderr))
 	cmtNode, err := cmtnode.NewNode(context.Background(), x.cfg, pv, nodeKey,
-		cmtproxy.NewLocalClientCreator(app), cmtnode.DefaultGenesisDocProviderFunc(x.cfg),
+		cmtproxy.NewLocalClientCreator(x.policy.FilterPeers(app)), cmtnode.DefaultGenesisDocProviderFunc(x.cfg),
 		cmtcfg.DefaultDBProvider, cmtnode.DefaultMetricsProvider(x.cfg.Instrumentation), logger,
 		cmtnode.CustomReactors(map[string]cmtp2p.Reactor{
 			"ARNE_TRACE": p2p.NewTraceReactor(tracer.Tracer("arne/p2p")),

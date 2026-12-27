@@ -46,6 +46,30 @@ func Register(k Key) error {
 	return nil
 }
 
+// Sizes of a packed public key and signature: the Ed25519 part, then ML-DSA-65.
+const (
+	PublicKeySize = ed25519.PublicKeySize + mldsa65.PublicKeySize
+	SignatureSize = ed25519.SignatureSize + mldsa65.SignatureSize
+)
+
+// KeyFromSeed expands a 32-byte seed into an ML-DSA-65 key pair.
+func KeyFromSeed(seed [32]byte) (public, private []byte) {
+	pk, sk := mldsa65.NewKeyFromSeed(&seed)
+	return pk.Bytes(), sk.Bytes()
+}
+
+// VerifyPacked checks a packed signature against a packed public key.
+func VerifyPacked(public, message, sig []byte) error {
+	if len(public) != PublicKeySize || len(sig) != SignatureSize {
+		return fmt.Errorf("%w: size", ErrInvalid)
+	}
+	return Verify(
+		Key{Ed25519: public[:ed25519.PublicKeySize], MLDSA: public[ed25519.PublicKeySize:]},
+		message,
+		Signature{Ed25519: sig[:ed25519.SignatureSize], MLDSA: sig[ed25519.SignatureSize:]},
+	)
+}
+
 // Sign produces a deterministic hybrid signature. Ed25519 is deterministic and
 // ML-DSA is used in its deterministic mode, so the same keys and message yield
 // the same envelope.

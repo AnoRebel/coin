@@ -86,7 +86,7 @@ func (t *Tree) Get(key string) ([]byte, bool) {
 
 // Set stores key=value.
 func (t *Tree) Set(key string, value []byte) {
-	t.values[key] = append([]byte(nil), value...)
+	t.values[key] = append([]byte{}, value...)
 	trie, err := insert(t.trie, KeyPath(key), HashValue(value), 0)
 	if err != nil {
 		// Two keys with one SHA-256 path: practically impossible. Rebuild so
@@ -155,7 +155,7 @@ func (t *Tree) Snapshot() map[string][]byte {
 func (t *Tree) Load(values map[string][]byte) {
 	t.values = map[string][]byte{}
 	for k, v := range values {
-		t.values[k] = append([]byte(nil), v...)
+		t.values[k] = append([]byte{}, v...)
 	}
 	t.rebuild()
 }
@@ -309,6 +309,10 @@ type Proof struct {
 	Depth    int
 	Terminal Hash
 	Siblings []Hash
+	// LeafPath and LeafValue open Terminal in an exclusion proof that ends at
+	// another key's leaf: its path and value hash. Both are Empty otherwise.
+	LeafPath  Hash
+	LeafValue Hash
 }
 
 // Prove returns an inclusion or exclusion proof for key.
@@ -318,10 +322,12 @@ func (t *Tree) Prove(key string) Proof {
 	path := KeyPath(key)
 	p := Proof{
 		Key:      key,
-		Value:    append([]byte(nil), t.values[key]...),
 		Depth:    256,
 		Terminal: Empty,
 		Siblings: make([]Hash, 256),
+	}
+	if v := t.values[key]; v != nil {
+		p.Value = append([]byte{}, v...)
 	}
 	n := t.trie
 	for depth := 0; depth < 256; depth++ {
@@ -332,6 +338,9 @@ func (t *Tree) Prove(key string) Proof {
 		if n.leaf {
 			p.Depth = depth
 			p.Terminal = hashAt(n, depth)
+			if n.path != path {
+				p.LeafPath, p.LeafValue = n.path, n.val
+			}
 			return p
 		}
 		if bit(path, depth) == 0 {
@@ -345,6 +354,11 @@ func (t *Tree) Prove(key string) Proof {
 	return p
 }
 
+// leafAt is the hash at depth of a subtree holding only this leaf.
+func leafAt(path, value Hash, depth int) Hash {
+	return hashAt(&node{leaf: true, path: path, val: value}, depth)
+}
+
 // Verify checks a proof against a root.
 func (p Proof) Verify(root Hash) error {
 	if len(p.Siblings) != 256 || p.Depth < 0 || p.Depth > 256 {
@@ -354,19 +368,20 @@ func (p Proof) Verify(root Hash) error {
 	cur := p.Terminal
 	if p.Value != nil {
 		// An inclusion proof must commit to the presented value.
-		want := hashLeaf(path, HashValue(p.Value))
-		for level := 255; level >= p.Depth; level-- {
-			if bit(path, level) == 0 {
-				want = hashNode(want, Empty)
-			} else {
-				want = hashNode(Empty, want)
-			}
-		}
-		if want != p.Terminal {
+		if leafAt(path, HashValue(p.Value), p.Depth) != p.Terminal {
 			return fmt.Errorf("%w: terminal hash", ErrProof)
 		}
-	} else if p.Depth == 256 && p.Terminal != Empty {
-		return fmt.Errorf("%w: terminal hash", ErrProof)
+	} else if p.Terminal != Empty {
+		// The path ends at a leaf. It proves absence only if it is another
+		// key's leaf that shares the path this far.
+		if p.LeafPath == path || leafAt(p.LeafPath, p.LeafValue, p.Depth) != p.Terminal {
+			return fmt.Errorf("%w: exclusion leaf", ErrProof)
+		}
+		for depth := 0; depth < p.Depth; depth++ {
+			if bit(p.LeafPath, depth) != bit(path, depth) {
+				return fmt.Errorf("%w: exclusion leaf", ErrProof)
+			}
+		}
 	}
 	for depth := p.Depth - 1; depth >= 0; depth-- {
 		if bit(path, depth) == 0 {

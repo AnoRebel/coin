@@ -103,7 +103,7 @@ func newParityFixture(t *testing.T) *parityFixture {
 		out := protocol.Tx{
 			Version: protocol.CurrentTxVersion, Network: testNetwork, Chain: genesis.Chain,
 			Type: typ, Signer: kp.Address, Nonce: info.Nonce, CreatedAt: now, ExpiresAt: now + 3600,
-			FeeAsset: native, MaxFee: 10_000, Payload: payload,
+			FeeAsset: native, MaxFee: protocol.DefaultMaxFee(typ, payload), Payload: payload,
 		}
 		if err := out.Sign(kp); err != nil {
 			t.Fatal(err)

@@ -49,6 +49,30 @@ Derive more accounts from the same mnemonic (BIP-44 path
 arned wallet address --mnemonic "..." --index 1
 ```
 
+### Hybrid accounts (opt-in)
+
+A hybrid account adds a second, quantum-resistant signature to every transaction.
+It uses the same recovery phrase but has a different address:
+
+```sh
+arned wallet address --hybrid --mnemonic "$MNEMONIC"
+```
+
+First check that your network accepts them. `arned status --json` must list
+`hybrid-ed25519-mldsa65-v1` under `signature_suites`; until it does, money sent
+to a hybrid address cannot be spent. Then move your funds with a normal payment,
+and add `--hybrid` to later commands to spend from the new account:
+
+```sh
+arned pay --mnemonic "$MNEMONIC" --to <your hybrid address> \
+  --asset arce:devnet --amount 10 --wait
+arned pay --hybrid --mnemonic "$MNEMONIC" --to <address> \
+  --asset arce:devnet --amount 1 --wait
+```
+
+Your old address keeps working. Stakes, allowances, and escrows stay with the
+account that made them. The browser wallet cannot open hybrid accounts yet.
+
 ### The browser wallet
 
 Every node serves a self-custody wallet at `/wallet` with the same features as
@@ -149,11 +173,16 @@ arned memo seal --recipient <recipient memo key> --text "invoice 42"
 arned memo open --mnemonic "<recipient mnemonic>" --sealed <hex or base64>
 ```
 
-The memo is sealed with an ephemeral X25519 key and ChaCha20-Poly1305; only the
+The memo is sealed with a hybrid of X25519 and ML-KEM-768, so someone who copies
+the chain today cannot open it later unless both are broken. Only the
 recipient's wallet seed derives the matching key. The chain stores the
 ciphertext in `memo_enc` (bytes) and never sees the plaintext. Limits and
 caveats:
 
+- Memo keys are long: 2,432 hex characters. Copy them whole, or share a file.
+- Keys from version 0.2.0 and earlier are 64 characters. They still work, but
+  without the post-quantum half, so the CLI prints a warning. Run `memo pub`
+  again and share the new key. Your wallet still opens memos sent to the old one.
 - Plaintext is capped at 256 bytes; the sealed envelope is validated for shape
   and size before it is accepted. A transaction may carry `memo` or `memo_enc`,
   never both.
@@ -640,7 +669,10 @@ arned channel group open --state team-bob.group --ciphertext "<base64 from seal>
 `keygen` writes a private key file (`0600`) and prints a public token that is
 safe to share. `join` fetches the group, proves the key belongs to that member,
 and writes a state file with the member's keys and epoch secrets. Keep both
-files private; re-run `join` to catch up after other members commit.
+files private; re-run `join` to catch up after other members commit. A group is
+only protected against future quantum computers when every member uses a token
+from version 0.3.0 or later; remove a member with an older, shorter token and add
+them again with a new one.
 
 Adding and removing members works the same way from any member's state file:
 
@@ -687,7 +719,9 @@ arned shielded withdraw --mnemonic "$MNEMONIC" --asset arce:devnet --amount 3 \
 balance. `send` hides both ends and the amount, and `withdraw` publishes the
 amount again when the funds land in a public balance. Give the recipient both
 keys from `shielded keys`: the 48-byte owner key authorizes spends and the
-32-byte incoming key decrypts the note.
+incoming key decrypts the note. The incoming key is long (2,432 hex
+characters); an older 64-character one still works, without post-quantum
+protection.
 
 When you receive a note, run `shielded scan`. It asks the node for the notes
 addressed to your owner key, decrypts each envelope with your incoming key, and
@@ -721,8 +755,9 @@ Limits to know:
 - Change comes back to you as a fresh note, so `notes` shows the new balance.
 - The pool hides value, not the fact that a note exists or that it was spent.
   The recipient's owner key is visible.
-- The range proof is about 7.4 KiB per output, so shielded transactions are
-  larger than ordinary transfers and pay the matching fee.
+- Every new note, including your change, costs 100 times the base fee: 0.001
+  ARCE each at the default fee. Nodes must check a 7.4 KiB proof for each one. A
+  withdrawal of whole notes, with no change, costs the ordinary fee.
 
 The pool's per-asset reserves are public at `GET /v1/shielded/reserves`, and a
 single note record is at `GET /v1/shielded/notes/{commitment}`.
@@ -807,7 +842,8 @@ arned governance execute --mnemonic "$MNEMONIC" --id <proposal-id>
 The proposer may cancel before execution. The deposit is refunded only if
 nobody voted.
 
-Defaults are a 1 ARCE minimum deposit, a 3-day deposit period, a 7-day voting
+Defaults are a 1 ARCE minimum deposit (it doubles for every 25 unfinished
+proposals), a 3-day deposit period, a 7-day voting
 period, and a 2-day timelock, so plan for waits. A ballot is capped at 10% of
 total power (`max_voter_bps`) and a quorum of 20% must participate. A one-person
 network cannot pass anything until the parameters change.
@@ -829,5 +865,5 @@ against the first. A category with no budget, or a spend that would cross its
 limit, fails with `LIMIT_EXCEEDED` and moves nothing.
 
 `execute_proposal` succeeds even when an action fails: the proposal is recorded
-as `failed` with `execution_error`, partial changes are rolled back, and a
-`proposal_failed` event is emitted.
+as `failed` with an error code in `execution_error`, partial changes are rolled
+back, and a `proposal_failed` event carries the full message.

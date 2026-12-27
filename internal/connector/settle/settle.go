@@ -12,6 +12,7 @@ package settle
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,6 +38,8 @@ var ErrUnresolved = errors.New("settle: unresolved account")
 type Node interface {
 	Account(ctx context.Context, address string) (arne.Account, error)
 	SubmitTx(ctx context.Context, tx arne.Tx) (string, error)
+	Receipt(ctx context.Context, hash string) (arne.Receipt, error)
+	Status(ctx context.Context) (arne.Status, error)
 }
 
 // Resolver maps an ISO 20022 account identifier to the ledger address that
@@ -65,6 +68,8 @@ type Result struct {
 	Amount      uint64 `json:"amount"`
 	To          string `json:"to"`
 	Reservation string `json:"reservation"`
+	// Duplicate marks a message that was paid earlier; nothing was sent now.
+	Duplicate bool `json:"duplicate,omitempty"`
 }
 
 // Pipeline settles inbound pacs.008 messages from one connector account.
@@ -83,6 +88,11 @@ type Pipeline struct {
 	// A reservation that cannot be saved is released and the payment refused,
 	// so a restart never forgets exposure for a payment that went out.
 	Save func(*limits.Book) error
+	// Journal makes a payment safe to repeat. Without one, settling a message
+	// twice pays it twice, and Settle does not wait for the receipt.
+	Journal *Journal
+	// Confirm is how long to wait for a receipt before ErrPending.
+	Confirm time.Duration
 	// Tracer records one span per settlement; nil uses the in-process
 	// default. Node calls made with the span's context join its trace when
 	// the client's transport propagates it (telemetry.Transport).
@@ -90,8 +100,8 @@ type Pipeline struct {
 }
 
 // Settle parses one pacs.008 document and pays its creditor on the ledger.
-// A rejected payment holds no exposure; a payment that fails to submit
-// releases the exposure it reserved.
+// A payment the node refuses holds no exposure. One whose outcome is unknown
+// keeps it, because the money may have moved.
 func (p *Pipeline) Settle(ctx context.Context, raw []byte) (Result, error) {
 	tracer := p.Tracer
 	if tracer == nil {
@@ -133,10 +143,21 @@ func (p *Pipeline) settle(ctx context.Context, raw []byte) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	now := time.Now
-	if p.Now != nil {
-		now = p.Now
+	key := paymentKey(p.Wallet.Network, transfer)
+	if p.Journal != nil {
+		unlock, err := p.Journal.lock()
+		if err != nil {
+			return Result{}, err
+		}
+		defer unlock()
+		if err := p.resolve(ctx); err != nil {
+			return Result{}, err
+		}
+		if result, ok, err := p.paid(key, raw); ok || err != nil {
+			return result, err
+		}
 	}
+	now := p.now
 	// Exposure is reserved before signing, so a burst of messages cannot
 	// overshoot a limit while transactions are in flight.
 	reservation, err := p.Limits.Submit(mapping.Canonical, to, amount, now().Unix())
@@ -169,14 +190,41 @@ func (p *Pipeline) settle(ctx context.Context, raw []byte) (Result, error) {
 	if err != nil {
 		return Result{}, p.release(reservation.ID, err)
 	}
-	hash, err := p.Node.SubmitTx(ctx, tx)
+	result := Result{
+		EndToEndID: transfer.EndToEndID, Asset: mapping.Canonical,
+		Amount: amount, To: to, Reservation: reservation.ID,
+	}
+	if result.Hash, err = tx.Hash(); err != nil {
+		return Result{}, p.release(reservation.ID, err)
+	}
+	encoded, err := arne.Encode(tx.ToCBOR())
 	if err != nil {
 		return Result{}, p.release(reservation.ID, err)
 	}
-	return Result{
-		Hash: hash, EndToEndID: transfer.EndToEndID, Asset: mapping.Canonical,
-		Amount: amount, To: to, Reservation: reservation.ID,
-	}, nil
+	e := entry{
+		Key: key, Document: documentHash(raw), Tx: hex.EncodeToString(encoded),
+		Nonce: tx.Nonce, Expires: tx.ExpiresAt, Result: result,
+	}
+	if p.Journal != nil {
+		if err := p.Journal.write(p.Journal.open(key), e, true); err != nil {
+			return Result{}, p.release(reservation.ID, fmt.Errorf("settle: journal: %w", err))
+		}
+	}
+	if _, err := p.Node.SubmitTx(ctx, tx); err != nil {
+		if refused(err) {
+			if p.Journal != nil {
+				return Result{}, p.fail(e, err)
+			}
+			return Result{}, p.release(reservation.ID, err)
+		}
+		return Result{}, fmt.Errorf("%w: tx %s: %v", ErrPending, result.Hash, err)
+	}
+	if p.Journal != nil {
+		if err := p.confirm(ctx, e, false); err != nil {
+			return Result{}, err
+		}
+	}
+	return result, nil
 }
 
 // Config is the on-disk settlement configuration: which external currencies

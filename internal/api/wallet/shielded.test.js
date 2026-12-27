@@ -11,6 +11,7 @@ import {
   blindingDifference, netBlinding, nullifier, spendProof, buildOutput,
   sealNote, openNote, keysFromSeed, spendInput, outputPayload,
 } from "./shielded.js";
+import { HYBRID_KEY_SIZE, legacyPublicKey, openMemo, publicKey, sealMemo } from "./memo.js";
 
 const vector = JSON.parse(
   // Amounts reach 2^64-1, past the precision of a JSON number, so long integer
@@ -128,3 +129,21 @@ test("wire payloads use the ledger's field names", async () => {
   assert.equal(toHex(input.proof), vector.spend_proofs[0].proof);
 });
 
+
+test("hybrid memos match the node", async () => {
+  const pinned = JSON.parse(readFileSync(new URL("../../../spec/vectors/memo.json", import.meta.url), "utf8"));
+  const seed = fromHex(pinned.recipient_seed);
+  const text = (b) => new TextDecoder().decode(b);
+  const pub = await publicKey(seed);
+  assert.equal(pub.length, HYBRID_KEY_SIZE);
+  assert.equal(toHex(pub), pinned.hybrid_public);
+  assert.equal(text(await openMemo(seed, fromHex(pinned.hybrid_sealed))), pinned.plaintext);
+
+  const sealed = await sealMemo(pub, new TextEncoder().encode("from the browser"));
+  assert.equal(text(await openMemo(seed, sealed)), "from the browser");
+  sealed[sealed.length - 4] ^= 1;
+  await assert.rejects(openMemo(seed, sealed));
+
+  assert.equal(toHex(await legacyPublicKey(seed)), pinned.recipient_public);
+  assert.equal(text(await openMemo(seed, fromHex(pinned.sealed))), pinned.plaintext);
+});

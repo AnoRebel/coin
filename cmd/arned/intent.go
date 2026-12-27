@@ -143,7 +143,7 @@ func intentCmd() *cobra.Command {
 	var expires uint64
 	var wait bool
 	create := &cobra.Command{Use: "create", Short: "Create an on-chain request signed by the payee", RunE: func(cmd *cobra.Command, args []string) error {
-		kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+		kp, err := walletKey(mnemonic, 0, network)
 		if err != nil {
 			return err
 		}

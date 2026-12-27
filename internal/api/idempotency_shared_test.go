@@ -51,18 +51,18 @@ func TestSharedIdempotencyPaths(t *testing.T) {
 	s := &Server{node: n, shared: shared}
 	raw := keyedTx(t, signer, 0)
 
-	hash, replay, err := s.submitWithKey(ctx, raw, "shared-submit", "Bearer one")
+	hash, replay, err := s.submitWithKey(ctx, raw, "shared-submit", "Bearer one", "")
 	if err != nil || replay {
 		t.Fatalf("first submit = replay %v, %v", replay, err)
 	}
-	again, replay, err := s.submitWithKey(ctx, raw, "shared-submit", "Bearer one")
+	again, replay, err := s.submitWithKey(ctx, raw, "shared-submit", "Bearer one", "")
 	if err != nil || !replay || again != hash {
 		t.Fatalf("replay = %q, replay %v, %v", again, replay, err)
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("replay submitted %d times", calls.Load())
 	}
-	_, _, err = s.submitWithKey(ctx, keyedTx(t, signer, 1), "shared-submit", "Bearer one")
+	_, _, err = s.submitWithKey(ctx, keyedTx(t, signer, 1), "shared-submit", "Bearer one", "")
 	var ae *apiError
 	if !errors.As(err, &ae) || ae.code != "IDEMPOTENCY_CONFLICT" {
 		t.Fatalf("conflict = %v", err)
@@ -73,20 +73,20 @@ func TestSharedIdempotencyPaths(t *testing.T) {
 
 	scope := randomScope(t)
 	fingerprint := [32]byte{3}
-	if _, seen, err := s.reserveWrite(ctx, scope, fingerprint, time.Now()); err != nil || seen {
+	if _, seen, err := s.reserveWrite(ctx, scope, fingerprint, "", time.Now()); err != nil || seen {
 		t.Fatalf("first reserve = seen %v, %v", seen, err)
 	}
-	previous, seen, err := s.reserveWrite(ctx, scope, fingerprint, time.Now())
+	previous, seen, err := s.reserveWrite(ctx, scope, fingerprint, "", time.Now())
 	if err != nil || !seen || previous.status != 0 {
 		t.Fatalf("in-flight reserve = %+v, seen %v, %v", previous, seen, err)
 	}
 	s.completeWrite(ctx, scope, cachedWrite{fingerprint: fingerprint, status: http.StatusCreated, body: []byte(`{"ok":true}`)}, time.Now())
-	previous, seen, err = s.reserveWrite(ctx, scope, fingerprint, time.Now())
+	previous, seen, err = s.reserveWrite(ctx, scope, fingerprint, "", time.Now())
 	if err != nil || !seen || previous.status != http.StatusCreated || string(previous.body) != `{"ok":true}` {
 		t.Fatalf("completed reserve = %+v, seen %v, %v", previous, seen, err)
 	}
 	s.releaseWrite(ctx, scope)
-	if _, seen, err := s.reserveWrite(ctx, scope, fingerprint, time.Now()); err != nil || seen {
+	if _, seen, err := s.reserveWrite(ctx, scope, fingerprint, "", time.Now()); err != nil || seen {
 		t.Fatalf("released reserve = seen %v, %v", seen, err)
 	}
 }

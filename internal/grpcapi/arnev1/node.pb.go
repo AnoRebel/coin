@@ -1216,7 +1216,7 @@ type ChannelGroupMember struct {
 	Id *string `protobuf:"bytes,1,opt,name=id,proto3,oneof" json:"id,omitempty"`
 	// Ed25519 public key.
 	Identity *string `protobuf:"bytes,2,opt,name=identity,proto3,oneof" json:"identity,omitempty"`
-	// X25519 memo public key.
+	// Memo public key: 1216 bytes (ML-KEM-768 then X25519), or an older 32-byte X25519 key.
 	Key           *string `protobuf:"bytes,3,opt,name=key,proto3,oneof" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -4988,7 +4988,11 @@ type Proof struct {
 	// True for an inclusion proof, false for exclusion.
 	Included *bool `protobuf:"varint,5,opt,name=included,proto3,oneof" json:"included,omitempty"`
 	// Hex hash of the leaf or empty subtree the path ends at.
-	Terminal      *string `protobuf:"bytes,6,opt,name=terminal,proto3,oneof" json:"terminal,omitempty"`
+	Terminal *string `protobuf:"bytes,6,opt,name=terminal,proto3,oneof" json:"terminal,omitempty"`
+	// Hex path of the other key's leaf that `terminal` commits to. Present only when an exclusion proof ends at one.
+	LeafPath *string `protobuf:"bytes,7,opt,name=leaf_path,json=leafPath,proto3,oneof" json:"leaf_path,omitempty"`
+	// Hex SHA-256 of that leaf's value. Present with `leaf_path`.
+	LeafValue     *string `protobuf:"bytes,8,opt,name=leaf_value,json=leafValue,proto3,oneof" json:"leaf_value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5061,6 +5065,20 @@ func (x *Proof) GetIncluded() bool {
 func (x *Proof) GetTerminal() string {
 	if x != nil && x.Terminal != nil {
 		return *x.Terminal
+	}
+	return ""
+}
+
+func (x *Proof) GetLeafPath() string {
+	if x != nil && x.LeafPath != nil {
+		return *x.LeafPath
+	}
+	return ""
+}
+
+func (x *Proof) GetLeafValue() string {
+	if x != nil && x.LeafValue != nil {
+		return *x.LeafValue
 	}
 	return ""
 }
@@ -5280,7 +5298,7 @@ func (x *Proposal) GetYes() uint64 {
 type ProposalAction struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Params *structpb.Struct       `protobuf:"bytes,1,opt,name=params,proto3" json:"params,omitempty"`
-	// Action handler: `set_parameter`, `treasury_spend`, `set_treasury_budget`, `set_shielded_policy`, or `install_shielded_circuit` with `{"version": 3}`. The treasury actions require a `treasury` proposal, `set_shielded_policy` a `compliance_policy` proposal, and `install_shielded_circuit` a `suite_change` proposal; a mismatch fails the proposal at execution.
+	// Action handler: `set_parameter`, `treasury_spend`, `set_treasury_budget`, `set_shielded_policy`, `install_shielded_circuit`, or `enable_signature_suite` with `{"version": 3}`. The treasury actions require a `treasury` proposal, `set_shielded_policy` a `compliance_policy` proposal, and `install_shielded_circuit` a `suite_change` proposal; a mismatch fails the proposal at execution.
 	Type          *string `protobuf:"bytes,2,opt,name=type,proto3,oneof" json:"type,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6082,9 +6100,11 @@ type Status struct {
 	// Hex state root after the last committed block.
 	StateRoot *string `protobuf:"bytes,8,opt,name=state_root,json=stateRoot,proto3,oneof" json:"state_root,omitempty"`
 	// Last block time, Unix seconds.
-	Time          *uint64 `protobuf:"varint,9,opt,name=time,proto3,oneof" json:"time,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Time *uint64 `protobuf:"varint,9,opt,name=time,proto3,oneof" json:"time,omitempty"`
+	// Signature suites accounts may use on this network. `ed25519-v1` is always present; `hybrid-ed25519-mldsa65-v1` appears once governance or the genesis enables it.
+	SignatureSuites []string `protobuf:"bytes,10,rep,name=signature_suites,json=signatureSuites,proto3" json:"signature_suites,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Status) Reset() {
@@ -6178,6 +6198,13 @@ func (x *Status) GetTime() uint64 {
 		return *x.Time
 	}
 	return 0
+}
+
+func (x *Status) GetSignatureSuites() []string {
+	if x != nil {
+		return x.SignatureSuites
+	}
+	return nil
 }
 
 // Request for StreamEvents.
@@ -8395,19 +8422,25 @@ const file_arne_v1_node_proto_rawDesc = "" +
 	"\bLogLevel\x12\x19\n" +
 	"\x05level\x18\x01 \x01(\tH\x00R\x05level\x88\x01\x01B\b\n" +
 	"\x06_level\"\x15\n" +
-	"\x13ProduceBlockRequest\"\xe8\x01\n" +
+	"\x13ProduceBlockRequest\"\xcb\x02\n" +
 	"\x05Proof\x12\x15\n" +
 	"\x03key\x18\x01 \x01(\tH\x00R\x03key\x88\x01\x01\x12\x1a\n" +
 	"\bsiblings\x18\x02 \x03(\tR\bsiblings\x12\x19\n" +
 	"\x05value\x18\x03 \x01(\tH\x01R\x05value\x88\x01\x01\x12\x19\n" +
 	"\x05depth\x18\x04 \x01(\x03H\x02R\x05depth\x88\x01\x01\x12\x1f\n" +
 	"\bincluded\x18\x05 \x01(\bH\x03R\bincluded\x88\x01\x01\x12\x1f\n" +
-	"\bterminal\x18\x06 \x01(\tH\x04R\bterminal\x88\x01\x01B\x06\n" +
+	"\bterminal\x18\x06 \x01(\tH\x04R\bterminal\x88\x01\x01\x12 \n" +
+	"\tleaf_path\x18\a \x01(\tH\x05R\bleafPath\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"leaf_value\x18\b \x01(\tH\x06R\tleafValue\x88\x01\x01B\x06\n" +
 	"\x04_keyB\b\n" +
 	"\x06_valueB\b\n" +
 	"\x06_depthB\v\n" +
 	"\t_includedB\v\n" +
-	"\t_terminal\"\xa4\t\n" +
+	"\t_terminalB\f\n" +
+	"\n" +
+	"_leaf_pathB\r\n" +
+	"\v_leaf_value\"\xa4\t\n" +
 	"\bProposal\x12\x1d\n" +
 	"\aabstain\x18\x01 \x01(\x04H\x00R\aabstain\x88\x01\x01\x121\n" +
 	"\aactions\x18\x02 \x03(\v2\x17.arne.v1.ProposalActionR\aactions\x120\n" +
@@ -8558,7 +8591,7 @@ const file_arne_v1_node_proto_rawDesc = "" +
 	"\n" +
 	"\b_addressB\r\n" +
 	"\v_delegationB\b\n" +
-	"\x06_stake\"\x95\x03\n" +
+	"\x06_stake\"\xc0\x03\n" +
 	"\x06Status\x12\x19\n" +
 	"\x05chain\x18\x01 \x01(\tH\x00R\x05chain\x88\x01\x01\x12\x1b\n" +
 	"\x06devnet\x18\x02 \x01(\bH\x01R\x06devnet\x88\x01\x01\x12\x1b\n" +
@@ -8569,7 +8602,9 @@ const file_arne_v1_node_proto_rawDesc = "" +
 	"\x10protocol_version\x18\a \x01(\tH\x06R\x0fprotocolVersion\x88\x01\x01\x12\"\n" +
 	"\n" +
 	"state_root\x18\b \x01(\tH\aR\tstateRoot\x88\x01\x01\x12\x17\n" +
-	"\x04time\x18\t \x01(\x04H\bR\x04time\x88\x01\x01B\b\n" +
+	"\x04time\x18\t \x01(\x04H\bR\x04time\x88\x01\x01\x12)\n" +
+	"\x10signature_suites\x18\n" +
+	" \x03(\tR\x0fsignatureSuitesB\b\n" +
 	"\x06_chainB\t\n" +
 	"\a_devnetB\t\n" +
 	"\a_haltedB\t\n" +

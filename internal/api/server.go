@@ -67,6 +67,7 @@ type Server struct {
 	lim         *limiter
 	submissions submissions
 	writes      writeCache
+	streams     streamSlots
 	shared      *idem.Shared
 	groups      *groupRegistry
 }
@@ -126,6 +127,7 @@ func newServer(n *node.Node, cfg Config) (*Server, *echo.Echo) {
 	e.GET("/wallet/wallet.js", s.walletScript)
 	e.GET("/wallet/bls.js", s.walletModule(walletBLS))
 	e.GET("/wallet/memo.js", s.walletModule(walletMemo))
+	e.GET("/wallet/mlkem.js", s.walletModule(walletMLKEM))
 	e.GET("/wallet/shielded.js", s.walletModule(walletShielded))
 	e.GET("/wallet/wordlist.txt", s.walletWordlist)
 	e.GET("/workspace", s.workspacePage)
@@ -176,7 +178,7 @@ func newServer(n *node.Node, cfg Config) (*Server, *echo.Echo) {
 	e.GET("/v1/staking/accounts/:address", s.getStake)
 
 	e.POST("/v1/transactions", s.submitTx, s.require("write"), s.workspaceAction(workspace.ActionPaymentWrite))
-	e.POST("/v1/transactions/simulate", s.simulateTx, s.workspaceAction(workspace.ActionPaymentRead))
+	e.POST("/v1/transactions/simulate", s.simulateTx, s.require("write"), s.workspaceAction(workspace.ActionPaymentRead))
 	e.POST("/v1/shielded/threshold/verify", s.verifyThreshold)
 	e.POST("/v1/blocks/produce", s.produceBlock, s.require("admin"), s.idempotent)
 	e.POST("/v1/faucet", s.faucet, s.require("write"), s.idempotent)
@@ -921,11 +923,16 @@ func proofView(p smt.Proof) map[string]any {
 	if p.Value != nil {
 		value = hex.EncodeToString(p.Value)
 	}
-	return map[string]any{
+	out := map[string]any{
 		"key": p.Key, "value": value, "included": p.Value != nil,
 		"depth": p.Depth, "terminal": hex.EncodeToString(p.Terminal[:]),
 		"siblings": siblings,
 	}
+	if p.Value == nil && p.Terminal != smt.Empty {
+		out["leaf_path"] = hex.EncodeToString(p.LeafPath[:])
+		out["leaf_value"] = hex.EncodeToString(p.LeafValue[:])
+	}
+	return out
 }
 
 func (s *Server) supply(c *echo.Context) error {
@@ -1423,7 +1430,7 @@ func (s *Server) submitTx(c *echo.Context) error {
 	if len(keys) > 1 || (len(keys) == 1 && keys[0] == "") {
 		return apiErr(http.StatusBadRequest, "INVALID_ARGUMENT", "one non-empty Idempotency-Key required")
 	}
-	hash, replay, err := s.submitWithKey(c.Request().Context(), raw, c.Request().Header.Get("Idempotency-Key"), c.Request().Header.Get("Authorization"))
+	hash, replay, err := s.submitWithKey(c.Request().Context(), raw, c.Request().Header.Get("Idempotency-Key"), c.Request().Header.Get("Authorization"), rateKey(c))
 	if err != nil {
 		return mapLedgerError(err)
 	}
@@ -1538,6 +1545,9 @@ func mapLedgerError(err error) error {
 	var le *ledger.Error
 	if errors.As(err, &le) {
 		return &apiError{status: statusFor(le.Code), code: string(le.Code), msg: le.Message}
+	}
+	if errors.Is(err, node.ErrConsensus) {
+		return &apiError{status: http.StatusConflict, code: "CONSENSUS", msg: err.Error()}
 	}
 	if errors.Is(err, idem.ErrUnavailable) {
 		return &apiError{status: http.StatusServiceUnavailable, code: "IDEMPOTENCY_UNAVAILABLE",

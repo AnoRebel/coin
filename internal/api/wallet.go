@@ -26,6 +26,9 @@ var walletBLS []byte
 //go:embed wallet/memo.js
 var walletMemo []byte
 
+//go:embed wallet/mlkem.js
+var walletMLKEM []byte
+
 //go:embed wallet/shielded.js
 var walletShielded []byte
 

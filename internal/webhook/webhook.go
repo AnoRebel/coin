@@ -161,7 +161,11 @@ func New(cfg Config) (*Dispatcher, error) {
 		cfg.QueueSize = 256
 	}
 	if cfg.Client == nil {
-		cfg.Client = &http.Client{Timeout: 10 * time.Second}
+		cfg.Client = &http.Client{
+			Timeout: 10 * time.Second,
+			// A redirect could point the node at an internal address.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

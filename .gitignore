@@ -50,3 +50,6 @@ legacy/
 openspec/
 wheelhouse/
 .cache/
+
+# Connector payment journals
+*.payments/

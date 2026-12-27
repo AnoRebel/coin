@@ -52,8 +52,12 @@ func TestDelegatedDoubleVoteRejected(t *testing.T) {
 	if err := power.SetDelegation("a", "c"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CastVote(id, "c", Yes, power, 112); !errors.Is(err, ErrVoted) {
+	// The second delegate still votes, but only with its own stake.
+	if err := s.CastVote(id, "c", Yes, power, 112); err != nil {
 		t.Fatalf("second delegate: %v", err)
+	}
+	if p, _ := s.Get(id); p.Yes != 500 {
+		t.Fatalf("yes = %d, want 500", p.Yes)
 	}
 }
 

@@ -108,6 +108,10 @@ class Params:
             raise types.ValidationError("fee split must total 10000 bps")
         if self.native_max_supply == 0 or self.max_batch_items == 0:
             raise types.ValidationError("zero parameter")
+        if max(self.max_memo_bytes, self.max_batch_items) > 2**63 - 1:
+            raise types.ValidationError("limit above max_int")
+        if max(self.max_tx_validity, self.unbonding_seconds) > gov.MAX_PERIOD:
+            raise types.ValidationError(f"period above {gov.MAX_PERIOD} seconds")
         if self.min_fee > self.base_fee:
             raise types.ValidationError("min_fee above base_fee")
 
@@ -161,6 +165,8 @@ def default_params() -> Params:
 
 K_NONCE = "account/%s/nonce"
 K_AUTH = "account/%s/auth"
+# Marks a suite accounts may use besides Ed25519; the value is a height.
+K_SUITE = "suite/%s"
 K_BALANCE = "balance/%s/%s"
 K_ASSET = "asset/%s"
 K_SUPPLY = "supply/%s"
@@ -206,10 +212,25 @@ def _encode_uint(value: int) -> bytes:
     return value.to_bytes(8, "big")
 
 
+def warm_proofs(tx: Tx) -> None:
+    """Verify a transaction's range proofs and remember the results.
+
+    It reads no state, so it needs no lock.
+    """
+    try:
+        for output in _payload_outputs(tx.payload):
+            shielded.warm_range(bytes(output["cv"]), bytes(output["proof"]))
+    except _TX_ERRORS:
+        return
+
+
 def _held_asset(key: str) -> str | None:
-    """The asset of a balance/<addr>/<asset> or pool/<pool>/<asset> key."""
+    """The asset of a balance/<addr>/<asset> or pool/<pool>/<asset> key.
+
+    A consortium asset ID contains a slash itself (usd:consortium/acme).
+    """
     if key.startswith(("balance/", "pool/")):
-        return key[key.rindex("/") + 1:]
+        return key.split("/", 2)[-1]
     return None
 
 
@@ -728,6 +749,7 @@ class State:
             raise _err(EXPIRED, f"expired at {tx.expires_at}")
         if self.params.max_tx_validity and tx.expires_at > now + self.params.max_tx_validity:
             raise _err(INVALID_SCHEMA, "expiry too far in the future")
+        self._check_suites(tx)
         try:
             tx.verify()
         except (types.SignatureError, types.ValidationError) as exc:
@@ -737,6 +759,11 @@ class State:
             raise _err(BAD_NONCE, f"expected {expected}, got {tx.nonce}")
         fee = self._charge_fee(tx)
         self._ensure_account(tx.signer)
+        # An account's suite is unknown until it signs: receiving funds reveals
+        # only the address.
+        suite = tx.signatures[0].suite
+        if suite != types.SUITE_ED25519:
+            self._set(K_AUTH % tx.signer, suite.encode())
         self._set_uint(K_NONCE % tx.signer, tx.nonce + 1)
         return fee
 
@@ -751,9 +778,9 @@ class State:
     def _charge_fee(self, tx: Tx) -> int:
         if tx.priority_fee > self.params.max_priority_fee:
             raise _err(LIMIT_EXCEEDED, "priority fee above cap")
-        fee = self.params.base_fee + tx.priority_fee
-        if fee < self.params.min_fee:
-            fee = self.params.min_fee
+        # min_fee is never above base_fee, so the base fee already covers it.
+        units = types.base_fee_units(tx.tx_type, tx.payload)
+        fee = self.params.base_fee * units + tx.priority_fee
         if tx.max_fee < fee:
             raise _err(FEE_TOO_LOW, f"fee {fee} above max_fee {tx.max_fee}")
         max_arce_fee = 0
@@ -864,6 +891,8 @@ class State:
             if refund_of:
                 raise _err(INVALID_PAYLOAD, "use intent or refund_of, not both")
             intent_id = _payload_str(tx.payload, "intent")
+            if not intent_id:
+                raise _err(INVALID_PAYLOAD, "intent must be text")
             intent = self._check_intent(intent_id, to, asset, amount, now)
         if "memo" in tx.payload:
             text = tx.payload["memo"]
@@ -1480,6 +1509,10 @@ class State:
         try:
             gov.execute(state, pid, now, self._governance_registry())
         except Exception as exc:  # noqa: BLE001 - a failed action is committed
+            # State holds the stable code only. Error text may differ between
+            # implementations, and state is hashed; the receipt has the text.
+            failure = _gov_error(exc) if isinstance(exc, gov.GovernanceError) else exc
+            proposal.execution_error = getattr(failure, "code", INVALID_PAYLOAD)
             self._put_governance(state)
             self._event(receipt, "proposal_failed", id=pid, error=str(exc))
             return
@@ -1509,6 +1542,7 @@ class State:
         registry.register("set_treasury_budget", self._action_treasury_budget)
         registry.register("set_shielded_policy", self._action_shielded_policy)
         registry.register("install_shielded_circuit", self._action_install_circuit)
+        registry.register("enable_signature_suite", self._action_enable_suite)
         return registry
 
     def _action_set_parameter(
@@ -1601,6 +1635,34 @@ class State:
         key = shielded.CIRCUIT_PREFIX + str(version)
         return lambda: self._del(key)
 
+    # --- signature suites ---
+
+    def signature_suites(self) -> list[str]:
+        """Suites this network accepts, Ed25519 first."""
+        enabled = self._get(K_SUITE % types.SUITE_HYBRID) is not None
+        return [types.SUITE_ED25519] + ([types.SUITE_HYBRID] if enabled else [])
+
+    def enable_suite(self, suite: str) -> None:
+        if suite != types.SUITE_HYBRID:
+            raise _err(INVALID_PAYLOAD, f'suite "{suite}" is not supported by this node')
+        if self._get(K_SUITE % suite) is not None:
+            raise _err(INVALID_PAYLOAD, f'suite "{suite}" is already enabled')
+        self._set_uint(K_SUITE % suite, self.height())
+
+    def _check_suites(self, tx: Tx) -> None:
+        for sig in tx.signatures:
+            if sig.suite == types.SUITE_HYBRID and self._get(K_SUITE % sig.suite) is None:
+                raise _err(BAD_SIGNATURE, f'suite "{sig.suite}" is not enabled on this network')
+
+    def _action_enable_suite(
+        self, action: gov.Action, proposal: gov.Proposal
+    ) -> Callable[[], None]:
+        if proposal.kind != gov.SUITE_CHANGE:
+            raise _err(UNAUTHORIZED, "signature suites require a suite_change proposal")
+        suite = _payload_str(action.params, "suite")
+        self.enable_suite(suite)
+        return lambda: self._del(K_SUITE % suite)
+
     def _action_shielded_policy(
         self, action: gov.Action, proposal: gov.Proposal
     ) -> Callable[[], None]:
@@ -1608,8 +1670,8 @@ class State:
             raise _err(UNAUTHORIZED, "policy changes require a compliance_policy proposal")
         doc = _payload_str(action.params, "policy")
         try:
-            parsed = policy.parse(json.loads(doc))
-        except (json.JSONDecodeError, policy.PolicyError) as exc:
+            parsed = policy.parse_strict(doc)
+        except policy.PolicyError as exc:
             raise _err(INVALID_PAYLOAD, "invalid policy document") from exc
         if parsed.network != self.network:
             raise _err(
@@ -1824,9 +1886,10 @@ class State:
             shielded.verify_balance([], [o["cv"] for o in outputs], amount, 0, net_r)
         except shielded.ShieldedError as exc:
             raise _err(INVALID_PAYLOAD, str(exc)) from exc
-        self._insert_outputs(asset, outputs)
+        # Take the funds before checking range proofs, which are slow.
         self._sub_balance(tx.signer, asset, amount)
         self._add_pool(POOL_SHIELDED, asset, amount)
+        self._insert_outputs(asset, outputs)
         self._event(receipt, "shield", **{
             "from": tx.signer, "asset": asset, "amount": amount, "outputs": len(outputs),
         })
@@ -1909,6 +1972,8 @@ def _payload_actions(payload: dict[str, Any]) -> list[gov.Action]:
     raw = payload.get("actions")
     if not isinstance(raw, list) or not raw:
         raise _err(INVALID_PAYLOAD, "actions must be a non-empty array")
+    if len(cbor.encode(raw)) > gov.MAX_ACTION_BYTES:
+        raise _err(INVALID_PAYLOAD, f"actions are larger than {gov.MAX_ACTION_BYTES} bytes")
     actions: list[gov.Action] = []
     for index, item in enumerate(raw):
         if not isinstance(item, dict):
@@ -1983,9 +2048,9 @@ def _payload_optional_str(payload: dict[str, Any], key: str) -> str:
 
 
 def _payload_compliance(payload: dict[str, Any]) -> dict[str, bytes]:
-    raw = payload.get("compliance")
-    if raw is None:
+    if "compliance" not in payload:
         return {}
+    raw = payload["compliance"]
     if not isinstance(raw, list) or len(raw) > MAX_SHIELDED_ITEMS:
         raise _err(INVALID_PAYLOAD, f"compliance must be at most {MAX_SHIELDED_ITEMS} items")
     out: dict[str, bytes] = {}
@@ -2074,7 +2139,12 @@ def _escrow_id(signer: str, asset: str, amount: int, timeout: int, nonce: int,
     return "esc_" + types.hash_hex(body)[:32]
 
 
-_TX_ERRORS = (types.ValidationError, types.SignatureError, LedgerError, ValueError, OverflowError)
+# The parsers reject bad types themselves. The built-in errors here are a backstop
+# so a missed case fails one transaction instead of stopping the validator.
+_TX_ERRORS = (
+    types.ValidationError, types.SignatureError, LedgerError, ValueError, OverflowError,
+    TypeError, KeyError, AttributeError, IndexError,
+)
 
 
 def _failed(receipt: Receipt, exc: Exception) -> Receipt:
@@ -2113,6 +2183,8 @@ class Genesis:
     allocations: list[Allocation] = field(default_factory=list)
     pools: dict[str, dict[str, int]] = field(default_factory=dict)
     governance: gov.Params | None = None
+    # Account suites besides Ed25519 enabled from the start.
+    signature_suites: list[str] = field(default_factory=list)
 
 
 def new_genesis(genesis: Genesis) -> State:
@@ -2133,6 +2205,8 @@ def new_genesis(genesis: Genesis) -> State:
         if state.asset(asset.id) is not None:
             raise InvariantError(f"genesis: duplicate asset {asset.id}")
         state._put_asset(asset)
+    for suite in genesis.signature_suites:
+        state.enable_suite(suite)
 
     limit = 2**64 - 1
 

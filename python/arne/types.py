@@ -13,6 +13,7 @@ from . import cbor
 NATIVE_ASSET_SYMBOL = "ARCE"
 CURRENT_TX_VERSION = 1
 SUITE_ED25519 = "ed25519-v1"
+SUITE_HYBRID = "hybrid-ed25519-mldsa65-v1"
 CHECK_TX_WINDOW = 64
 
 TX_TRANSFER = "transfer"
@@ -54,6 +55,34 @@ TX_TYPES = {
     TX_SHIELD, TX_SHIELDED_TRANSFER, TX_UNSHIELD, TX_ROTATE_CONSENSUS_KEY,
 }
 
+# Base fees each shielded output adds, because a node must verify a range proof
+# for it. It scales with base_fee, so governance adjusts both together.
+SHIELDED_OUTPUT_FEE = 100
+
+
+# Bounds the proof checking one block can demand. A proposer leaves the rest for
+# later blocks, and a proposal above it is refused.
+MAX_BLOCK_SHIELDED_OUTPUTS = 16
+
+
+def shielded_outputs(tx_type: str, payload: Mapping[str, Any]) -> int:
+    """How many range proofs a node must verify for a transaction."""
+    if tx_type not in (TX_SHIELD, TX_SHIELDED_TRANSFER, TX_UNSHIELD):
+        return 0
+    outputs = payload.get("outputs")
+    return len(outputs) if isinstance(outputs, list) else 0
+
+
+def base_fee_units(tx_type: str, payload: Mapping[str, Any]) -> int:
+    """How many base fees a transaction owes before any priority fee."""
+    return 1 + SHIELDED_OUTPUT_FEE * shielded_outputs(tx_type, payload)
+
+
+def default_max_fee(tx_type: str, payload: Mapping[str, Any]) -> int:
+    """The fee cap clients sign when the user sets none."""
+    return 10_000 * base_fee_units(tx_type, payload)
+
+
 ESCROW_OPEN = "open"
 ESCROW_RELEASED = "released"
 ESCROW_REFUNDED = "refunded"
@@ -90,11 +119,11 @@ class SignatureError(ValueError):
 
 
 def valid_asset_id(asset_id: str) -> bool:
-    return bool(_ASSET_ID_RE.match(asset_id))
+    return bool(_ASSET_ID_RE.fullmatch(asset_id))
 
 
 def network_class(network: str) -> str:
-    match = _NETWORK_RE.match(network)
+    match = _NETWORK_RE.fullmatch(network)
     if not match:
         raise ValidationError(f"network id {network!r}")
     value = match.group(1)
@@ -139,15 +168,15 @@ class Asset:
     registered: int = 0
 
     def validate(self, network: str) -> None:
-        if not _ASSET_ID_RE.match(self.id):
+        if not _ASSET_ID_RE.fullmatch(self.id):
             raise ValidationError(f"asset id {self.id!r}")
         if not self.id.endswith(":" + short_network(network)):
             raise ValidationError("asset id outside network")
         if self.asset_class not in ASSET_CLASSES:
             raise ValidationError(f"asset class {self.asset_class!r}")
-        if not _SYMBOL_RE.match(self.symbol):
+        if not _SYMBOL_RE.fullmatch(self.symbol):
             raise ValidationError(f"symbol {self.symbol!r}")
-        if not self.name or len(self.name) > 64:
+        if not self.name or len(self.name.encode()) > 64:
             raise ValidationError("name length")
         if self.decimals < 0 or self.decimals > 18:
             raise ValidationError("decimals")
@@ -159,7 +188,7 @@ class Asset:
             raise ValidationError("native asset id")
         for key, pattern in _META_PATTERNS.items():
             value = self.metadata.get(key)
-            if value is not None and not pattern.match(value):
+            if value is not None and not pattern.fullmatch(value):
                 raise ValidationError(f"malformed {key} metadata {value!r}")
 
     def to_cbor(self) -> dict[str, Any]:
@@ -172,15 +201,18 @@ class Asset:
 
     @classmethod
     def from_cbor(cls, m: Mapping[str, Any]) -> Asset:
-        meta = m.get("meta") or {}
-        if not isinstance(meta, dict):
+        meta = m.get("meta", {})
+        if not isinstance(meta, dict) or not all(isinstance(v, str) for v in meta.values()):
             raise ValidationError("meta")
+        issuer = m.get("issuer", "")
+        if not isinstance(issuer, str):
+            raise ValidationError("issuer")
         return cls(
             id=_text(m, "id"), asset_class=_text(m, "class"), symbol=_text(m, "symbol"),
             name=_text(m, "name"), decimals=_uint(m, "decimals"), policy=_text(m, "policy"),
             max_supply=_uint(m, "max_supply"),
-            issuer=str(m.get("issuer", "")), metadata={k: str(v) for k, v in meta.items()},
-            registered=int(m.get("registered", 0)),
+            issuer=issuer, metadata=dict(meta),
+            registered=_uint(m, "registered") if "registered" in m else 0,
         )
 
 
@@ -386,11 +418,18 @@ class Tx:
     @classmethod
     def from_cbor(cls, m: Mapping[str, Any]) -> Tx:
         _reject_unknown("envelope", m, _ENVELOPE_FIELDS)
-        payload = m.get("payload") or {}
+        payload = m.get("payload", {})
         if not isinstance(payload, dict):
             raise ValidationError("payload")
+        raw_signatures = m.get("signatures", [])
+        if not isinstance(raw_signatures, list):
+            raise ValidationError("signatures")
+        if _uint(m, "v") > 0xFFFFFFFF:
+            raise ValidationError("unsupported version")
         signatures = []
-        for item in m.get("signatures") or []:
+        for item in raw_signatures:
+            if not isinstance(item, dict):
+                raise ValidationError("signature")
             signatures.append(Signature.from_cbor(item))
         return cls(
             version=_uint(m, "v"), network=_text(m, "network"), chain=_text(m, "chain"),
@@ -408,7 +447,7 @@ class Tx:
             raise ValidationError(f"chain {self.chain!r}")
         if self.tx_type not in TX_TYPES:
             raise ValidationError(f"tx type {self.tx_type!r}")
-        if not _ADDR_RE.match(self.signer):
+        if not _ADDR_RE.fullmatch(self.signer):
             raise ValidationError("signer address")
         if self.expires_at and self.expires_at < self.created_at:
             raise ValidationError("expires_at before created_at")
@@ -428,25 +467,39 @@ class Tx:
         })
 
     def sign(self, keypair: Any, purpose: str = "tx") -> None:
-        payload = self.signing_payload(SUITE_ED25519, purpose)
-        self.signatures.append(Signature(SUITE_ED25519, keypair.public, keypair.sign(payload)))
+        payload = self.signing_payload(keypair.suite, purpose)
+        self.signatures.append(
+            Signature(keypair.suite, keypair.account_key(), keypair.sign_account(payload))
+        )
 
     def verify(self) -> None:
+        from . import hybrid
+        from .address import address_from_pubkey
         from .keys import verify_ed25519
 
-        if not self.signatures:
-            raise SignatureError("missing signature")
-        for sig in self.signatures:
-            if sig.suite != SUITE_ED25519:
-                raise SignatureError(f"unsupported suite {sig.suite!r}")
-            if len(sig.pubkey) != 32 or len(sig.sig) != 64:
-                raise SignatureError("malformed key or signature")
-            from .address import address_from_pubkey
-
-            if address_from_pubkey(sig.pubkey, self.network) != self.signer:
-                raise SignatureError("signer does not match key")
-            if not verify_ed25519(sig.pubkey, self.signing_payload(sig.suite, "tx"), sig.sig):
-                raise SignatureError("bad signature")
+        # Exactly one: extra copies would cost verification time and give the
+        # same transaction more than one hash.
+        if len(self.signatures) != 1:
+            raise SignatureError("exactly one signature is required")
+        sig = self.signatures[0]
+        if sig.suite == SUITE_ED25519:
+            sizes = (32, 64)
+        elif sig.suite == SUITE_HYBRID:
+            sizes = (hybrid.PUBLIC_KEY_SIZE, hybrid.SIGNATURE_SIZE)
+        else:
+            raise SignatureError(f"unsupported suite {sig.suite!r}")
+        if (len(sig.pubkey), len(sig.sig)) != sizes:
+            raise SignatureError("malformed key or signature")
+        if address_from_pubkey(sig.pubkey, self.network) != self.signer:
+            raise SignatureError("signer does not match key")
+        payload = self.signing_payload(sig.suite, "tx")
+        if sig.suite == SUITE_HYBRID:
+            try:
+                hybrid.verify_packed(sig.pubkey, payload, sig.sig)
+            except hybrid.HybridError as exc:
+                raise SignatureError("bad signature") from exc
+        elif not verify_ed25519(sig.pubkey, payload, sig.sig):
+            raise SignatureError("bad signature")
 
 
 # Envelope and signature maps are closed in v1: a field not listed here needs a

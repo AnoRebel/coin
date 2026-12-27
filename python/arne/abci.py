@@ -34,12 +34,94 @@ from . import governance as gov
 from . import ledger, node, types
 from .keys import KeyPair, keypair_from_mnemonic
 
+UINT64, INT64 = 2**64 - 1, 2**63 - 1
+
 ACCEPT = "accept"
 REJECT = "reject"
 
 
+def _exact_keys(
+    where: str, value: dict[str, Any], required: set[str], optional: set[str] = frozenset(),
+) -> None:
+    if unknown := set(value) - required - optional:
+        raise ValueError(f"genesis {where} has unknown fields: {', '.join(sorted(unknown))}")
+    if missing := required - set(value):
+        raise ValueError(f"genesis {where} lacks {', '.join(sorted(missing))}")
+
+
+def _limit(name: str) -> int:
+    """The largest value Go's field of this name holds."""
+    if name.endswith("_bps"):
+        return 2**32 - 1
+    return INT64 if name in ("max_memo_bytes", "max_batch_items", "max_actions") else UINT64
+
+
+def _numbers(where: str, value: dict[str, Any], limits: dict[str, int]) -> None:
+    """Go decodes into sized integers and refuses anything else."""
+    for name, limit in limits.items():
+        number = value.get(name, 0)
+        if type(number) is not int or not 0 <= number <= limit:
+            raise ValueError(f"genesis {where}.{name} must be a non-negative integer")
+
+
+def _texts(where: str, value: dict[str, Any], names: tuple[str, ...]) -> None:
+    for name in names:
+        if type(value.get(name, "")) is not str:
+            raise ValueError(f"genesis {where}.{name} must be text")
+
+
+def _refuse_null(value: Any) -> None:
+    if value is None:
+        raise ValueError("genesis app_state: null is not allowed")
+    if isinstance(value, dict | list):
+        for item in value.values() if isinstance(value, dict) else value:
+            _refuse_null(item)
+
+
+def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """Refuse repeated keys, which JSON libraries read in different ways."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("genesis has a field that appears twice")
+    return out
+
+
 def genesis_from_document(document: dict[str, Any]) -> ledger.Genesis:
     app_state = document.get("app_state") or {}
+    # A misspelled or missing field must stop the node here. Reading it as a
+    # default would start a chain that disagrees with every other node.
+    _refuse_null(app_state)
+    _exact_keys("app_state", app_state, {"network", "chain", "time", "params"}, {
+        "assets", "allocations", "pools", "governance", "signature_suites",
+    })
+    _exact_keys("params", app_state["params"], set(ledger.Params.__dataclass_fields__))
+    _numbers("app_state", app_state, {"time": UINT64})
+    _texts("app_state", app_state, ("network", "chain"))
+    _numbers("params", app_state["params"], {
+        name: _limit(name) for name in ledger.Params.__dataclass_fields__
+    })
+    for name, kind in (("assets", list), ("allocations", list), ("pools", dict)):
+        if not isinstance(app_state.get(name, kind()), kind):
+            raise ValueError(f"genesis app_state.{name} has the wrong type")
+    for name, pool in app_state.get("pools", {}).items():
+        if not isinstance(pool, dict):
+            raise ValueError(f"genesis pool {name} must be an object")
+        _numbers(f"pools.{name}", pool, dict.fromkeys(pool, UINT64))
+    for item in app_state.get("assets") or []:
+        _exact_keys("asset", item, {
+            "id", "class", "symbol", "name", "decimals", "policy", "max_supply", "issuer",
+            "registered",
+        }, {"metadata"})
+        _numbers("asset", item, {"decimals": 255, "max_supply": UINT64, "registered": UINT64})
+        _texts("asset", item, ("id", "class", "symbol", "name", "policy", "issuer"))
+        metadata = item.get("metadata", {})
+        if not isinstance(metadata, dict):
+            raise ValueError("genesis asset.metadata must be an object")
+        _texts("asset.metadata", metadata, tuple(metadata))
+    for item in app_state.get("allocations") or []:
+        _exact_keys("allocation", item, {"address", "asset", "amount"})
+        _numbers("allocation", item, {"amount": UINT64})
+        _texts("allocation", item, ("address", "asset"))
     params = ledger.Params(**app_state["params"])
     assets = [
         types.Asset(
@@ -60,17 +142,22 @@ def genesis_from_document(document: dict[str, Any]) -> ledger.Genesis:
     if governance_raw is not None:
         if not isinstance(governance_raw, dict):
             raise ValueError("app_state.governance must be an object")
+        _exact_keys("governance", governance_raw, set(), set(gov.Params.__dataclass_fields__))
         fields = {}
         for name in gov.Params.__dataclass_fields__:
             value = governance_raw.get(name, 0)
-            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            if type(value) is not int or not 0 <= value <= _limit(name):
                 raise ValueError(f"app_state.governance.{name} must be a non-negative integer")
             fields[name] = value
         governance_params = gov.Params(**fields)
+    suites = app_state.get("signature_suites") or []
+    if not isinstance(suites, list) or not all(isinstance(s, str) for s in suites):
+        raise ValueError("app_state.signature_suites must be a list of text")
     genesis = ledger.Genesis(
         network=app_state["network"], chain=app_state["chain"], time=app_state["time"],
         params=params, assets=assets, allocations=allocations,
         pools=app_state.get("pools") or {}, governance=governance_params,
+        signature_suites=suites,
     )
     if document.get("chain_id") and document["chain_id"] != genesis.chain:
         raise ValueError(
@@ -91,6 +178,7 @@ class App:
             faucet=faucet,
         )
         self.node = node.Node.open(cfg, genesis, store)
+        self.node.consensus = True
         self.lock = threading.RLock()
 
     # --- ABCI methods ---
@@ -130,10 +218,14 @@ class App:
 
     def process_proposal(self, raws: list[bytes]) -> dict[str, Any]:
         with self.lock:
+            outputs = 0
             for raw in raws:
                 try:
-                    self.node.decode_tx(raw)
+                    tx = self.node.decode_tx(raw)
                 except Exception:  # noqa: BLE001 - any malformed tx rejects the proposal
+                    return {"status": REJECT}
+                outputs += types.shielded_outputs(tx.tx_type, tx.payload)
+                if outputs > types.MAX_BLOCK_SHIELDED_OUTPUTS:
                     return {"status": REJECT}
             return {"status": ACCEPT}
 
@@ -278,6 +370,7 @@ def serve_api(app: App, listen: str, rpc: str, grpc_listen: str = "") -> None:
     import uvicorn
 
     from .api import ApiConfig, create_app
+    from .cli import parse_api_keys
 
     if rpc:
         app.node.submit = cometbft_broadcaster(rpc)
@@ -286,7 +379,12 @@ def serve_api(app: App, listen: str, rpc: str, grpc_listen: str = "") -> None:
     # validator at start-up rather than leave it signing with no API.
     sock = socket.create_server((host or "127.0.0.1", int(port)))
     peer_secret = secrets.token_hex(32)
-    api = create_app(app.node, ApiConfig(devnet=app.node.cfg.devnet, peer_secret=peer_secret))
+    # arned passes its --api-key flags here, one per line, never on the command line.
+    keys = parse_api_keys(os.environ.get("ARNE_API_KEYS", "").splitlines())
+    api = create_app(
+        app.node,
+        ApiConfig(devnet=app.node.cfg.devnet, peer_secret=peer_secret, api_keys=keys),
+    )
     # Logs go to stderr: stdout carries the bridge protocol.
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING)
     config = uvicorn.Config(api, log_level="warning", access_log=False, log_config=None)
@@ -320,7 +418,9 @@ def main(argv: list[str] | None = None) -> int:
     bridge = os.fdopen(os.dup(sys.stdout.fileno()), "wb")
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
 
-    document = json.loads(Path(args.genesis).read_text())
+    document = json.loads(
+        Path(args.genesis).read_text(), object_pairs_hook=unique_object
+    )
     genesis = genesis_from_document(document)
     store: node.Store
     if args.data_dir:

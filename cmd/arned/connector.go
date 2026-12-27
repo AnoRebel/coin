@@ -89,7 +89,7 @@ func connectorCmd() *cobra.Command {
 // settleCmd runs the ISO 20022 settlement pipeline once: parse a pacs.008
 // message and pay its creditor from the connector's own account.
 func settleCmd() *cobra.Command {
-	var file, configPath, network, mnemonic string
+	var file, configPath, network, mnemonic, journal string
 	var index uint32
 	var maxFee uint64
 	var wait bool
@@ -113,10 +113,11 @@ func settleCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			wallet, err := arne.WalletFromMnemonic(mnemonic, "", network, index)
+			key, err := walletKey(mnemonic, index, network)
 			if err != nil {
 				return err
 			}
+			wallet := &arne.Wallet{KeyPair: key}
 			wallet.MaxFee = maxFee
 			base := apiURL("")
 			pipeline, err := cfg.Pipeline(wallet, arne.New(base))
@@ -124,6 +125,13 @@ func settleCmd() *cobra.Command {
 				return err
 			}
 			pipeline.MaxFee = maxFee
+			if journal == "" {
+				journal = settle.JournalDir(configPath)
+			}
+			if pipeline.Journal, err = settle.OpenJournal(journal); err != nil {
+				return fmt.Errorf("%w; choose a writable directory with --journal", err)
+			}
+			pipeline.Confirm = 30 * time.Second
 			result, err := pipeline.Settle(context.Background(), raw)
 			if err != nil {
 				return err
@@ -138,6 +146,7 @@ func settleCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&file, "file", "", "pacs.008 XML file")
+	cmd.Flags().StringVar(&journal, "journal", "", "directory that records payments so none is made twice (default <config>.payments)")
 	cmd.Flags().StringVar(&configPath, "config", "", "connector settlement config JSON")
 	cmd.Flags().StringVar(&network, "network", "arne:devnet", "network id")
 	cmd.Flags().StringVar(&mnemonic, "mnemonic", "", "connector account mnemonic")
@@ -386,7 +395,7 @@ func releaseCmd() *cobra.Command {
 // drop is the transport most ISO 20022 deployments already have, and a
 // long-running process is what makes the connector's metrics scrapeable.
 func runCmd() *cobra.Command {
-	var inbox, configPath, network, mnemonic, metricsAddr, statePath, otlpEndpoint string
+	var inbox, configPath, network, mnemonic, metricsAddr, statePath, otlpEndpoint, journal string
 	var index uint32
 	var maxFee uint64
 	var interval time.Duration
@@ -406,10 +415,11 @@ func runCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			wallet, err := arne.WalletFromMnemonic(mnemonic, "", network, index)
+			key, err := walletKey(mnemonic, index, network)
 			if err != nil {
 				return err
 			}
+			wallet := &arne.Wallet{KeyPair: key}
 			wallet.MaxFee = maxFee
 			tracing, err := telemetry.Setup(context.Background(), telemetry.Config{
 				ServiceName: "arned-connector", Version: version, Endpoint: otlpEndpoint,
@@ -442,10 +452,17 @@ func runCmd() *cobra.Command {
 				return err
 			}
 			pipeline.Save = func(book *limits.Book) error { return saveLimits(book, statePath) }
+			if journal == "" {
+				journal = settle.JournalDir(statePath)
+			}
+			if pipeline.Journal, err = settle.OpenJournal(journal); err != nil {
+				return err
+			}
+			pipeline.Confirm = 30 * time.Second
 
 			settled := prometheus.NewCounterVec(prometheus.CounterOpts{
 				Name: "arne_connector_settlements_total",
-				Help: "pacs.008 files processed by outcome (settled or failed).",
+				Help: "pacs.008 files processed by outcome (settled, duplicate, pending, or failed).",
 			}, []string{"result"})
 			latency := prometheus.NewHistogram(prometheus.HistogramOpts{
 				Name:    "arne_connector_settlement_duration_seconds",
@@ -491,7 +508,13 @@ func runCmd() *cobra.Command {
 			return watchInbox(ctx, inbox, interval, pass, pipeline.Settle, func(name string, paid settle.Result, elapsed time.Duration, err error) {
 				latency.Observe(elapsed.Seconds())
 				result := "settled"
-				if err != nil {
+				if errors.Is(err, settle.ErrPending) {
+					result = "pending"
+					fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
+				} else if paid.Duplicate {
+					result = "duplicate"
+					fmt.Printf("%s: %s was already paid, tx %s\n", name, paid.EndToEndID, paid.Hash)
+				} else if err != nil {
 					result = "failed"
 					fmt.Fprintf(os.Stderr, "%s: %v\n", name, err)
 				} else {
@@ -514,6 +537,7 @@ func runCmd() *cobra.Command {
 	cmd.Flags().StringVar(&metricsAddr, "metrics-listen", "127.0.0.1:9464", "Prometheus listen address (empty disables)")
 	cmd.Flags().DurationVar(&interval, "interval", 2*time.Second, "how often to look for new files")
 	cmd.Flags().StringVar(&statePath, "state", "", "exposure reservations file (default <inbox>/limits.json)")
+	cmd.Flags().StringVar(&journal, "journal", "", "directory that records payments so none is made twice (default <inbox>/limits.payments)")
 	cmd.Flags().StringVar(&otlpEndpoint, "otlp-endpoint", "", "OTLP/HTTP endpoint for exported spans (empty keeps spans in-process)")
 	for _, flag := range []string{"inbox", "config"} {
 		_ = cmd.MarkFlagRequired(flag)
@@ -521,8 +545,24 @@ func runCmd() *cobra.Command {
 	return cmd
 }
 
-// watchInbox settles each *.xml file once and moves it to done/ or failed/ so a
-// restart cannot pay the same file twice. Files are processed in name order.
+// readMessage reads one inbox file and refuses one too large to be a pacs.008.
+func readMessage(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxEnqueue+1))
+	if err == nil && len(raw) > maxEnqueue {
+		err = fmt.Errorf("message above %d bytes", maxEnqueue)
+	}
+	return raw, err
+}
+
+// watchInbox settles each *.xml file and moves it to done/ or failed/. A file
+// whose payment is still open stays and is tried again on the next pass. If a
+// file cannot be moved the connector stops, so an operator sees the fault.
+// Files are processed in name order.
 func watchInbox(ctx context.Context, dir string, interval time.Duration, pass func(), pay func(context.Context, []byte) (settle.Result, error), report func(string, settle.Result, time.Duration, error)) error {
 	for _, sub := range []string{"done", "failed"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
@@ -542,21 +582,22 @@ func watchInbox(ctx context.Context, dir string, interval time.Duration, pass fu
 				continue
 			}
 			path := filepath.Join(dir, entry.Name())
-			raw, err := os.ReadFile(path)
+			raw, err := readMessage(path)
 			started := time.Now()
 			var result settle.Result
 			if err == nil {
 				result, err = pay(ctx, raw)
 			}
 			report(entry.Name(), result, time.Since(started), err)
+			if errors.Is(err, settle.ErrPending) {
+				break
+			}
 			target := "done"
 			if err != nil {
 				target = "failed"
 			}
-			// A failed rename keeps the file in the inbox, so the next pass
-			// retries it rather than losing the payment.
 			if err := os.Rename(path, filepath.Join(dir, target, entry.Name())); err != nil {
-				fmt.Fprintln(os.Stderr, "connector: move:", err)
+				return fmt.Errorf("connector: move %s to %s/: %w", entry.Name(), target, err)
 			}
 		}
 		select {

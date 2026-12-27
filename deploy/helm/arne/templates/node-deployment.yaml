@@ -21,6 +21,7 @@ spec:
         {{- include "arne.labels" . | nindent 8 }}
         app.kubernetes.io/component: node
     spec:
+      automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -28,6 +29,11 @@ spec:
       containers:
         - name: node
           image: {{ include "arne.image" . }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["/usr/local/bin/arned"]
           args:

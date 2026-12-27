@@ -63,7 +63,7 @@ func (f *fixture) tx(t *testing.T, kp *protocol.KeyPair, typ string, payload map
 		Version: protocol.CurrentTxVersion, Network: testNet, Chain: "arne-devnet-1",
 		Type: typ, Signer: kp.Address, Nonce: nonce, CreatedAt: 1_700_000_000,
 		ExpiresAt: 1_700_003_600, FeeAsset: protocol.NativeAsset(testNet),
-		MaxFee: 10_000, Payload: payload,
+		MaxFee: protocol.DefaultMaxFee(typ, payload), Payload: payload,
 	}
 	if err := tx.Sign(kp); err != nil {
 		t.Fatal(err)

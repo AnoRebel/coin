@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/anorebel/coin/internal/ledger"
+	"github.com/anorebel/coin/internal/memo"
 	"github.com/anorebel/coin/internal/protocol"
 	"github.com/anorebel/coin/internal/shielded"
 )
@@ -120,7 +121,7 @@ func inputMap(cm, nf shielded.Point, proof []byte) map[string]any {
 }
 
 func submitShielded(network, mnemonic, txType string, payload map[string]any, wait bool) error {
-	kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+	kp, err := walletKey(mnemonic, 0, network)
 	if err != nil {
 		return err
 	}
@@ -133,7 +134,7 @@ func submitShielded(network, mnemonic, txType string, payload map[string]any, wa
 		Version: protocol.CurrentTxVersion, Network: network, Chain: chain,
 		Type: txType, Signer: kp.Address, Nonce: acc.Nonce,
 		CreatedAt: uint64(time.Now().Unix()), ExpiresAt: uint64(time.Now().Unix()) + 3600,
-		FeeAsset: protocol.NativeAsset(network), MaxFee: 10_000, Payload: payload,
+		FeeAsset: protocol.NativeAsset(network), MaxFee: protocol.DefaultMaxFee(txType, payload), Payload: payload,
 	}
 	if err := tx.Sign(kp); err != nil {
 		return err
@@ -310,9 +311,10 @@ func shieldSendCmd() *cobra.Command {
 				return fmt.Errorf("--to: %w", err)
 			}
 			toIncomingRaw, err := hex.DecodeString(toIncoming)
-			if err != nil || len(toIncomingRaw) != 32 {
-				return errors.New("--to-incoming must be the recipient's 32-byte incoming key in hex")
+			if err != nil || memo.CheckPublicKey(toIncomingRaw) != nil {
+				return errors.New("--to-incoming must be the recipient's incoming key in hex")
 			}
+			warnLegacyKey("--to-incoming", toIncomingRaw)
 			spend, err := shielded.NewSpendKey(shieldSeed(mnemonic))
 			if err != nil {
 				return err
@@ -381,7 +383,7 @@ func shieldSendCmd() *cobra.Command {
 	cmd.Flags().StringVar(&asset, "asset", "", "asset id")
 	cmd.Flags().StringVar(&amount, "amount", "", "human amount")
 	cmd.Flags().StringVar(&to, "to", "", "recipient shielded owner key (48-byte hex)")
-	cmd.Flags().StringVar(&toIncoming, "to-incoming", "", "recipient incoming key (32-byte hex)")
+	cmd.Flags().StringVar(&toIncoming, "to-incoming", "", "recipient incoming key (hex)")
 	cmd.Flags().StringVar(&file, "file", "", "note file path (default: per-wallet shielded-notes-<owner>.json)")
 	cmd.Flags().BoolVar(&wait, "wait", true, "wait for the receipt before updating notes")
 	_ = cmd.MarkFlagRequired("mnemonic")

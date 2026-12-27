@@ -21,7 +21,7 @@ arne-transaction = {
   "max_fee": uint,
   "priority_fee": uint,
   "payload": { * tstr => any },
-  "signatures": [ + arne-signature ],
+  "signatures": [ arne-signature ],   ; exactly one
 }
 
 arne-signature = {
@@ -243,6 +243,19 @@ arne-nullifier-proof = {          ; Chaum-Pedersen DLEQ, circuit 2
   "v": 2,
   "e": scalar,
   "s": scalar,
+}
+
+; A sealed memo: memo_enc in a transfer, and both parts of a note envelope.
+; Version 2 is HPKE (X25519 + ML-KEM-768); ct is the 1120-byte encapsulated key,
+; then the ciphertext and tag. Version 1 used X25519 alone.
+arne-sealed-memo = {
+  "v": 2,
+  "ct": bstr .size (1136..1392),
+} / {
+  "v": 1,
+  "epk": bstr .size 32,
+  "nonce": bstr .size 12,
+  "ct": bstr .size (16..272),
 }
 
 arne-note-envelope = {

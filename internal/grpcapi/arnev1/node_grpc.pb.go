@@ -275,7 +275,7 @@ type NodeServiceClient interface {
 	ListWorkspaceMembers(ctx context.Context, in *ListWorkspaceMembersRequest, opts ...grpc.CallOption) (*WorkspaceMemberPage, error)
 	// Produce a block now
 	//
-	// Devnet and operator use. Requires the `admin` scope.
+	// Devnet and operator use. Requires the `admin` scope. A node under consensus answers `409 CONSENSUS`.
 	//
 	// REST: POST /v1/blocks/produce
 	// Metadata: idempotency-key
@@ -311,7 +311,7 @@ type NodeServiceClient interface {
 	SetWorkspaceMember(ctx context.Context, in *SetWorkspaceMemberRequest, opts ...grpc.CallOption) (*WorkspaceMember, error)
 	// Dry-run a signed transaction
 	//
-	// Runs the transaction exactly as a block would, including the fee charged when execution fails, and always rolls it back.
+	// Runs the transaction exactly as a block would, including the fee charged when execution fails, and always rolls it back. Requires the `write` scope when credentials are configured, because verifying the transaction costs the node real work.
 	//
 	// REST: POST /v1/transactions/simulate
 	SimulateTransaction(ctx context.Context, in *SimulateTransactionRequest, opts ...grpc.CallOption) (*Receipt, error)
@@ -1073,7 +1073,7 @@ type NodeServiceServer interface {
 	ListWorkspaceMembers(context.Context, *ListWorkspaceMembersRequest) (*WorkspaceMemberPage, error)
 	// Produce a block now
 	//
-	// Devnet and operator use. Requires the `admin` scope.
+	// Devnet and operator use. Requires the `admin` scope. A node under consensus answers `409 CONSENSUS`.
 	//
 	// REST: POST /v1/blocks/produce
 	// Metadata: idempotency-key
@@ -1109,7 +1109,7 @@ type NodeServiceServer interface {
 	SetWorkspaceMember(context.Context, *SetWorkspaceMemberRequest) (*WorkspaceMember, error)
 	// Dry-run a signed transaction
 	//
-	// Runs the transaction exactly as a block would, including the fee charged when execution fails, and always rolls it back.
+	// Runs the transaction exactly as a block would, including the fee charged when execution fails, and always rolls it back. Requires the `write` scope when credentials are configured, because verifying the transaction costs the node real work.
 	//
 	// REST: POST /v1/transactions/simulate
 	SimulateTransaction(context.Context, *SimulateTransactionRequest) (*Receipt, error)

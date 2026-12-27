@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/labstack/echo/v5"
 	"github.com/spf13/cobra"
@@ -87,6 +88,6 @@ func (o *authOptions) serve(e *echo.Echo, addr string) error {
 	if config == nil {
 		return e.Start(addr)
 	}
-	server := &http.Server{Addr: addr, Handler: e, TLSConfig: config}
+	server := &http.Server{Addr: addr, Handler: e, TLSConfig: config, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second}
 	return server.ListenAndServeTLS(o.tlsCert, o.tlsKey)
 }

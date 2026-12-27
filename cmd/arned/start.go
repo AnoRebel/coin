@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -12,6 +13,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,10 +27,12 @@ import (
 	cmtrpc "github.com/cometbft/cometbft/rpc/client/http"
 	cmttypes "github.com/cometbft/cometbft/types"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/anorebel/coin/internal/api"
 	"github.com/anorebel/coin/internal/channel"
 	"github.com/anorebel/coin/internal/consensus"
+	"github.com/anorebel/coin/internal/governance"
 	"github.com/anorebel/coin/internal/ledger"
 	"github.com/anorebel/coin/internal/logging"
 	"github.com/anorebel/coin/internal/metrics"
@@ -179,10 +184,17 @@ func startCmd() *cobra.Command {
 				fmt.Printf("p2p: %s; continuing with outbound connectivity\n", report.Reason)
 			}
 			if appCmd != "" {
+				if err := refuseAppFlags(cmd); err != nil {
+					return err
+				}
+				if _, err := parseAPIKeys(apiKeySpecs); err != nil {
+					return err
+				}
 				return runExternalApp(externalApp{
 					cfg: cfg, command: appCmd, network: appGenesis.Network, chain: appGenesis.Chain,
 					home: home, apiAddr: apiAddr, rpcAddr: rpcAddr, mnemonic: mnemonic,
 					otlpEndpoint: otlpEndpoint, created: created, signerAddr: signerAddr, grpcAddr: grpcAddr,
+					apiKeys: apiKeySpecs, policy: policy,
 				})
 			}
 
@@ -287,7 +299,9 @@ func startCmd() *cobra.Command {
 				signer = &gatedPV{PrivValidator: pv, allowed: clock.AllowsSigning}
 			}
 			cmtNode, err := cmtnode.NewNode(context.Background(), cfg, signer, nodeKey,
-				cmtproxy.NewLocalClientCreator(app), cmtnode.DefaultGenesisDocProviderFunc(cfg),
+				// One lock per connection: checking a transaction for the mempool must
+				// not hold up consensus. The node has its own lock.
+				cmtproxy.NewConnSyncLocalClientCreator(policy.FilterPeers(app)), cmtnode.DefaultGenesisDocProviderFunc(cfg),
 				cmtcfg.DefaultDBProvider, cmtnode.DefaultMetricsProvider(cfg.Instrumentation), logger,
 				// One span per peer session, from connect to disconnect.
 				cmtnode.CustomReactors(map[string]cmtp2p.Reactor{
@@ -454,6 +468,31 @@ func startCmd() *cobra.Command {
 	return cmd
 }
 
+// appFlags are the start flags that still work with --app-cmd. Every other one
+// configures the in-process node.
+var appFlags = map[string]bool{
+	"app-cmd": true, "home": true, "network": true, "profile": true, "mnemonic": true,
+	"listen": true, "rpc": true, "p2p": true, "grpc-listen": true, "api-key": true,
+	"p2p-allowlist": true, "p2p-advertise": true, "p2p-outbound-only": true,
+	"p2p-relay": true, "p2p-anchor": true, "block-interval": true, "ephemeral": true,
+	"otlp-endpoint": true, "priv-validator-laddr": true,
+}
+
+// refuseAppFlags stops a node whose operator set an option the external app
+// would ignore, such as TLS or a rate limit.
+func refuseAppFlags(cmd *cobra.Command) error {
+	var ignored []string
+	cmd.Flags().Visit(func(f *pflag.Flag) {
+		if !appFlags[f.Name] {
+			ignored = append(ignored, "--"+f.Name)
+		}
+	})
+	if len(ignored) > 0 {
+		return fmt.Errorf("%s: not supported with --app-cmd; put a proxy in front of the API, or run the Go node", strings.Join(ignored, ", "))
+	}
+	return nil
+}
+
 // loadOrCreateGenesis loads config/genesis.json, creating a funded devnet the
 // first time. It returns the mnemonic used for the allocations.
 func loadOrCreateGenesis(cfg *cmtcfg.Config, network, mnemonic string) (*cmttypes.GenesisDoc, bool, string, error) {
@@ -522,12 +561,111 @@ func telemetryEnabled(class, mode string) (bool, error) {
 	return false, fmt.Errorf("--telemetry must be auto, on, or off")
 }
 
+// checkGenesisKeys refuses misspelled or wrongly cased fields, which
+// encoding/json would ignore or accept, and parameters that are missing. Either
+// would start a chain that disagrees with every other node.
+func checkGenesisKeys(state []byte) error {
+	var top struct {
+		Params      map[string]json.RawMessage
+		Governance  map[string]json.RawMessage
+		Assets      []map[string]json.RawMessage
+		Allocations []map[string]json.RawMessage
+	}
+	var all map[string]json.RawMessage
+	if err := errors.Join(json.Unmarshal(state, &all), json.Unmarshal(state, &top)); err != nil {
+		return err
+	}
+	if err := checkGenesisValue(json.NewDecoder(bytes.NewReader(state))); err != nil {
+		return err
+	}
+	check := func(where string, value map[string]json.RawMessage, allowed map[string]bool) error {
+		for name := range value {
+			if _, ok := allowed[name]; !ok {
+				return fmt.Errorf("%s has unknown field %q", where, name)
+			}
+		}
+		for name, required := range allowed {
+			if _, ok := value[name]; required && !ok {
+				return fmt.Errorf("%s lacks %s", where, name)
+			}
+		}
+		return nil
+	}
+	optional := jsonKeys(governance.Params{})
+	for name := range optional {
+		optional[name] = false
+	}
+	errs := []error{
+		check("genesis", all, jsonKeys(ledger.Genesis{})),
+		check("params", top.Params, jsonKeys(ledger.Params{})),
+		check("governance", top.Governance, optional),
+	}
+	for _, asset := range top.Assets {
+		errs = append(errs, check("asset", asset, jsonKeys(protocol.Asset{})))
+	}
+	for _, allocation := range top.Allocations {
+		errs = append(errs, check("allocation", allocation, jsonKeys(ledger.Allocation{})))
+	}
+	return errors.Join(errs...)
+}
+
+// jsonKeys maps a struct's JSON names to whether they must be present.
+func jsonKeys(v any) map[string]bool {
+	out := map[string]bool{}
+	for field := range reflect.TypeOf(v).Fields() {
+		name, options, _ := strings.Cut(field.Tag.Get("json"), ",")
+		out[name] = !strings.Contains(options, "omitempty")
+	}
+	return out
+}
+
+// checkGenesisValue refuses nulls, negative numbers, and repeated keys at any
+// depth: JSON libraries read them in different ways.
+func checkGenesisValue(dec *json.Decoder) error {
+	token, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if token == nil {
+		return errors.New("null is not allowed")
+	}
+	if number, ok := token.(float64); ok && number < 0 {
+		return errors.New("negative numbers are not allowed")
+	}
+	open, ok := token.(json.Delim)
+	if !ok {
+		return nil
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		if open == '{' {
+			token, err := dec.Token()
+			if err != nil {
+				return err
+			}
+			key, _ := token.(string)
+			if seen[key] {
+				return fmt.Errorf("field %q appears twice", key)
+			}
+			seen[key] = true
+		}
+		if err := checkGenesisValue(dec); err != nil {
+			return err
+		}
+	}
+	_, err = dec.Token()
+	return err
+}
+
 func ledgerGenesis(doc *cmttypes.GenesisDoc) (ledger.Genesis, error) {
 	var g ledger.Genesis
 	if len(doc.AppState) == 0 {
 		return g, errors.New("genesis app_state is empty")
 	}
 	if err := json.Unmarshal(doc.AppState, &g); err != nil {
+		return g, fmt.Errorf("genesis app_state: %w", err)
+	}
+	if err := checkGenesisKeys(doc.AppState); err != nil {
 		return g, fmt.Errorf("genesis app_state: %w", err)
 	}
 	if g.Network == "" {

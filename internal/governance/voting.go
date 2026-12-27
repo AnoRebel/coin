@@ -118,6 +118,13 @@ func (v *VotingPower) Total() uint64 {
 // Ballot returns the weight, role, and delegated amounts for one voter. The
 // delegated map excludes the voter's own stake and is sorted by delegator.
 func (v *VotingPower) Ballot(voter string) (uint64, string, map[string]uint64) {
+	return v.BallotExcluding(voter, nil)
+}
+
+// BallotExcluding is Ballot without delegators whose stake already counted on a
+// proposal. Anyone can delegate to anyone, so such a delegator must not be able to
+// block the delegate's own vote.
+func (v *VotingPower) BallotExcluding(voter string, counted map[string]string) (uint64, string, map[string]uint64) {
 	if role, ok := v.RoleOf[voter]; ok {
 		weight, allowed := v.RoleWeights[role]
 		if !allowed {
@@ -132,7 +139,7 @@ func (v *VotingPower) Ballot(voter string) (uint64, string, map[string]uint64) {
 	}
 	delegators := map[string]uint64{}
 	for member, delegate := range v.DelegatedTo {
-		if delegate == voter && member != voter {
+		if _, used := counted[member]; !used && delegate == voter && member != voter {
 			delegators[member] = v.Stake[member]
 			weight += v.Stake[member]
 		}
@@ -163,12 +170,16 @@ func SortedDelegators(delegators map[string]uint64) []string {
 }
 
 // CastVote computes a ballot from the power set and records it. A delegator
-// whose power is already attributed cannot vote through a second delegate.
+// whose power is already attributed is left out of the ballot.
 func (s *State) CastVote(id, voter string, option Option, power *VotingPower, now uint64) error {
 	if power == nil {
 		return fmt.Errorf("%w: voting power is required", ErrInvalid)
 	}
-	weight, role, delegators := power.Ballot(voter)
+	p, ok := s.Proposals[id]
+	if !ok {
+		return fmt.Errorf("%w: proposal %s", ErrUnknown, id)
+	}
+	weight, role, delegators := power.BallotExcluding(voter, p.Attributed)
 	if weight == 0 {
 		return fmt.Errorf("%w: voter %s has no voting power", ErrPower, voter)
 	}

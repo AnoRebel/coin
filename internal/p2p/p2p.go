@@ -178,6 +178,8 @@ func (c Config) Apply(cfg *cmtcfg.Config) error {
 			ids = append(ids, strings.ToLower(id))
 		}
 		p2p.PrivatePeerIDs = strings.Join(ids, ",")
+		// CometBFT asks the app about every peer; see FilterPeers.
+		cfg.FilterPeers = true
 	} else {
 		p2p.PrivatePeerIDs = ""
 	}

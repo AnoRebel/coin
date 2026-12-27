@@ -23,13 +23,14 @@ from queue import Empty
 from typing import Any
 
 from fastapi import FastAPI, Header, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
-from . import access, cbor, ledger, mls, types
+from . import access, cbor, ledger, mls, smt, types
 from . import channel as messaging
 from . import workspace as ws
 from .address import decode_address
-from .node import Node
+from .node import ConsensusError, Node
 
 MAX_BODY = 2 << 20
 API_VERSION = "v1"
@@ -43,6 +44,12 @@ _SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 # stream starts with this frame; it also sets the reconnect delay.
 _SSE_OPEN = "retry: 3000\n\n"
 IDEMPOTENCY_LIMIT = 10_000
+# One caller's share, so nobody can fill the cache for everyone else.
+IDEMPOTENCY_SHARES = 10
+# Open event streams, in total and per caller.
+MAX_STREAMS = 4096
+MAX_STREAMS_PER_CALLER = 256
+MAX_RPC_BATCH = 50
 _IDEMPOTENCY_KEY = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
 _PROPOSAL_ID = re.compile(r"[0-9a-f]{32}")
 GOVERNANCE_STATUSES = {
@@ -211,7 +218,7 @@ def _status_for(code: str) -> int:
 
 
 def proof_view(proof) -> dict[str, Any]:
-    return {
+    out = {
         "key": proof.key,
         "value": proof.value.hex() if proof.value is not None else "",
         "included": proof.value is not None,
@@ -219,6 +226,10 @@ def proof_view(proof) -> dict[str, Any]:
         "terminal": proof.terminal.hex(),
         "siblings": [sibling.hex() for sibling in proof.siblings],
     }
+    if proof.value is None and proof.terminal != smt.EMPTY:
+        out["leaf_path"] = proof.leaf_path.hex()
+        out["leaf_value"] = proof.leaf_value.hex()
+    return out
 
 
 def asset_view(asset: types.Asset, supply: int, burned: int) -> dict[str, Any]:
@@ -331,10 +342,56 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             groups_error = exc
     groups_lock = threading.Lock()
     # shortcut: process-local cache; persist before multi-instance API deployment.
-    submissions: dict[bytes, tuple[bytes, str, float]] = {}
+    submissions: dict[bytes, tuple[bytes, str, str, float]] = {}
     submissions_lock = threading.Lock()
 
-    def submit_with_key(raw: bytes, key: str, principal: str) -> tuple[str, bool]:
+    def caller_key(request: Request) -> str:
+        """Who a shared limit is charged to: the credential, or the client address."""
+        token = request.headers.get("authorization", "").removeprefix("Bearer ")
+        if token and (token in config.api_keys or (
+            config.workspace is not None and config.workspace.actor(token) is not None
+        )):
+            return "credential:" + token
+        client = request.client.host if request.client else "unknown"
+        forwarded = request.headers.get("x-arne-peer")
+        secret = request.headers.get("x-arne-peer-secret", "")
+        if forwarded and config.peer_secret and hmac.compare_digest(secret, config.peer_secret):
+            client = forwarded
+        return "ip:" + client
+
+    def has_room(entries: dict[bytes, tuple], owner: str, now: float) -> bool:
+        """Drop expired entries (expiry last, owner before it), then check both limits."""
+        for expired in [scope for scope, item in entries.items() if now >= item[-1]]:
+            del entries[expired]
+        owned = sum(item[-2] == owner for item in entries.values())
+        return len(entries) < IDEMPOTENCY_LIMIT and owned < max(
+            1, IDEMPOTENCY_LIMIT // IDEMPOTENCY_SHARES)
+
+    streams: dict[str, int] = {}
+    streams_lock = threading.Lock()
+
+    def event_stream(request: Request, events: AsyncIterator[str]) -> StreamingResponse:
+        caller = caller_key(request)
+        with streams_lock:
+            if sum(streams.values()) >= MAX_STREAMS or (
+                streams.get(caller, 0) >= MAX_STREAMS_PER_CALLER
+            ):
+                raise ApiError(429, "RATE_LIMITED", "too many open event streams")
+            streams[caller] = streams.get(caller, 0) + 1
+
+        class Stream(StreamingResponse):
+            async def __call__(self, scope, receive, send) -> None:
+                try:
+                    await super().__call__(scope, receive, send)
+                finally:
+                    with streams_lock:
+                        streams[caller] -= 1
+                        if not streams[caller]:
+                            del streams[caller]
+
+        return Stream(events, media_type="text/event-stream", headers=_SSE_HEADERS)
+
+    def submit_with_key(raw: bytes, key: str, principal: str, owner: str) -> tuple[str, bool]:
         if not key:
             return node.submit_tx(raw), False
         if _IDEMPOTENCY_KEY.fullmatch(key) is None:
@@ -348,18 +405,15 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
         with submissions_lock:
             now = time.monotonic()
             if previous := submissions.get(scope):
-                if now < previous[2]:
+                if now < previous[-1]:
                     if previous[0] != fingerprint:
                         raise ApiError(409, "IDEMPOTENCY_CONFLICT", "key already used for another signed transaction")
                     return previous[1], True
                 del submissions[scope]
-            if len(submissions) >= IDEMPOTENCY_LIMIT:
-                for expired in [scope for scope, item in submissions.items() if now >= item[2]]:
-                    del submissions[expired]
-                if len(submissions) >= IDEMPOTENCY_LIMIT:
-                    raise ApiError(503, "IDEMPOTENCY_FULL", "idempotency cache full; retry later")
+            if not has_room(submissions, owner, now):
+                raise ApiError(503, "IDEMPOTENCY_FULL", "idempotency cache full; retry later")
             tx_hash = node.submit_tx(raw)
-            submissions[scope] = (fingerprint, tx_hash, time.monotonic() + IDEMPOTENCY_TTL)
+            submissions[scope] = (fingerprint, tx_hash, owner, time.monotonic() + IDEMPOTENCY_TTL)
             return tx_hash, False
     app = FastAPI(
         title="AnoRebelNetwork API", version="1.0.0", docs_url="/docs",
@@ -413,7 +467,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
     # Non-transaction writes support the same retry contract as Go. The
     # transaction endpoint uses the signed-bytes cache above because a replay
     # reports the finalized receipt.
-    writes: dict[bytes, tuple[bytes, int, dict[str, str], bytes, float]] = {}
+    writes: dict[bytes, tuple[bytes, int, dict[str, str], bytes, str, float]] = {}
     writes_lock = threading.Lock()
     pending_ttl = 60.0
 
@@ -448,10 +502,11 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             request.headers.get("authorization", "").encode() + b"\0" + key.encode()
         ).digest()
         now = time.monotonic()
+        owner = caller_key(request)
         with writes_lock:
             previous = writes.get(scope)
             if previous is not None:
-                if now < previous[4]:
+                if now < previous[-1]:
                     if previous[1] == 0:
                         return error_response(
                             409, "IDEMPOTENCY_CONFLICT",
@@ -471,13 +526,11 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
                         content=previous[3], status_code=previous[1], headers=headers
                     )
                 del writes[scope]
-            for expired in [s for s, e in writes.items() if now >= e[4]]:
-                del writes[expired]
-            if len(writes) >= IDEMPOTENCY_LIMIT:
+            if not has_room(writes, owner, now):
                 return error_response(
                     503, "IDEMPOTENCY_FULL", "idempotency cache full; retry later"
                 )
-            writes[scope] = (fingerprint, 0, {}, b"", now + pending_ttl)
+            writes[scope] = (fingerprint, 0, {}, b"", owner, now + pending_ttl)
 
         try:
             response = await call_next(request)
@@ -493,7 +546,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
         headers = dict(response.headers)
         with writes_lock:
             writes[scope] = (
-                fingerprint, response.status_code, headers, payload,
+                fingerprint, response.status_code, headers, payload, owner,
                 time.monotonic() + IDEMPOTENCY_TTL,
             )
         return Response(
@@ -941,9 +994,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             finally:
                 cancel()
 
-        return StreamingResponse(
-            stream_events(), media_type="text/event-stream", headers=_SSE_HEADERS
-        )
+        return event_stream(request, stream_events())
 
     @app.get("/v1/events")
     def events(
@@ -1068,9 +1119,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             finally:
                 node.unsubscribe(queue)
 
-        return StreamingResponse(
-            generate(), media_type="text/event-stream", headers=_SSE_HEADERS
-        )
+        return event_stream(request, generate())
 
     # --- channels ---
 
@@ -1305,8 +1354,9 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
         keys = request.headers.getlist("Idempotency-Key")
         if len(keys) > 1 or (keys and not keys[0]):
             raise ApiError(400, "INVALID_ARGUMENT", "one non-empty Idempotency-Key required")
-        tx_hash, replay = submit_with_key(
-            raw, keys[0] if keys else "", request.headers.get("Authorization", ""),
+        tx_hash, replay = await run_in_threadpool(
+            submit_with_key, raw, keys[0] if keys else "", request.headers.get("Authorization", ""),
+            caller_key(request),
         )
         receipt = node.receipt(tx_hash) if replay else None
         if receipt is not None:
@@ -1318,15 +1368,20 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
     @app.post("/v1/transactions/simulate")
     async def simulate_tx(request: Request) -> dict[str, Any]:
         rate_check(request)
+        require("write")(request)
         require_ws(request, ws.PAYMENT_READ)
         raw = _tx_bytes(await _read_body(request))
-        return node.simulate(raw).to_dict()
+        # In a worker thread: checking a proof takes seconds.
+        return (await run_in_threadpool(node.simulate, raw)).to_dict()
 
     @app.post("/v1/blocks/produce")
     async def produce_block(request: Request) -> dict[str, Any]:
         rate_check(request)
         require("admin")(request)
-        return node.produce_block().to_dict()
+        try:
+            return node.produce_block().to_dict()
+        except ConsensusError as exc:
+            raise ApiError(409, "CONSENSUS", str(exc)) from exc
 
     @app.post("/v1/faucet", status_code=202)
     async def faucet(request: Request) -> dict[str, Any]:
@@ -1444,13 +1499,8 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
     async def rpc(request: Request) -> Response:
         rate_check(request)
         body = await _read_body(request)
-        submission_count = 0
 
         def authorize_submission() -> str | None:
-            nonlocal submission_count
-            if submission_count > 0:
-                charge_rate(request)
-            submission_count += 1
             return authorize_write(request)
 
         def audit_accept(actor: str | None, tx_hash: str) -> None:
@@ -1463,24 +1513,39 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
                 {"jsonrpc": "2.0", "error": {"code": -32700, "message": "parse error"}}
             )
         if isinstance(payload, dict) and payload.get("method"):
+            response = await run_in_threadpool(
+                dispatch, node, payload, authorize_submission, audit_accept
+            )
             if "id" not in payload:
-                dispatch(node, payload, authorize_submission, audit_accept)
                 return Response(status_code=204)
-            return JSONResponse(dispatch(node, payload, authorize_submission, audit_accept))
+            return JSONResponse(response)
         if not isinstance(payload, list):
             return JSONResponse({
                 "jsonrpc": "2.0",
                 "error": {"code": -32700, "message": "parse error"},
             })
+        if len(payload) > MAX_RPC_BATCH:
+            return JSONResponse(_rpc_error(
+                None, -32600, f"batch above {MAX_RPC_BATCH} calls"
+            ))
         out = []
-        for item in payload:
+        for index, item in enumerate(payload):
             if not isinstance(item, dict):
                 out.append(_rpc_error(None, -32600, "invalid request"))
                 continue
-            if "id" not in item:
-                dispatch(node, item, authorize_submission, audit_accept)
+            try:
+                # The request itself paid for the first call.
+                if index > 0:
+                    charge_rate(request)
+            except ApiError as exc:
+                if "id" in item:
+                    out.append(_rpc_error(item["id"], -32001, exc.message, exc.code))
                 continue
-            out.append(dispatch(node, item, authorize_submission, audit_accept))
+            response = await run_in_threadpool(
+                dispatch, node, item, authorize_submission, audit_accept
+            )
+            if "id" in item:
+                out.append(response)
         if not out:
             return Response(status_code=204)
         return JSONResponse(out)

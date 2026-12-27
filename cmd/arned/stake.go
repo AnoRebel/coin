@@ -13,7 +13,7 @@ func stakeCmd() *cobra.Command {
 		var network, mnemonic, amount string
 		var wait bool
 		sub := &cobra.Command{Use: use, Short: short, RunE: func(cmd *cobra.Command, args []string) error {
-			kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+			kp, err := walletKey(mnemonic, 0, network)
 			if err != nil {
 				return err
 			}
@@ -44,7 +44,7 @@ func stakeCmd() *cobra.Command {
 	var network, mnemonic, delegate string
 	var wait bool
 	delegateCmd := &cobra.Command{Use: "delegate", Short: "Point your bonded stake at another voter", RunE: func(cmd *cobra.Command, args []string) error {
-		kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+		kp, err := walletKey(mnemonic, 0, network)
 		if err != nil {
 			return err
 		}
@@ -61,7 +61,7 @@ func stakeCmd() *cobra.Command {
 	_ = delegateCmd.MarkFlagRequired("mnemonic")
 
 	withdraw := &cobra.Command{Use: "withdraw", Short: "Claim unbonded stake whose release time passed", RunE: func(cmd *cobra.Command, args []string) error {
-		kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+		kp, err := walletKey(mnemonic, 0, network)
 		if err != nil {
 			return err
 		}

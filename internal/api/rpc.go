@@ -34,15 +34,17 @@ type rpcError struct {
 	Data    any    `json:"data,omitempty"`
 }
 
+// maxRPCBatch bounds the calls, and so the response, of one request.
+const maxRPCBatch = 50
+
 func (s *Server) rpc(c *echo.Context) error {
 	body, err := readBody(c)
 	if err != nil {
 		return err
 	}
-	submissions := 0
 	var single rpcRequest
 	if err := json.Unmarshal(body, &single); err == nil && single.Method != "" {
-		resp := s.dispatch(c, single, &submissions)
+		resp := s.dispatch(c, single)
 		if len(single.ID) == 0 {
 			return c.NoContent(http.StatusNoContent)
 		}
@@ -52,13 +54,25 @@ func (s *Server) rpc(c *echo.Context) error {
 	if err := json.Unmarshal(body, &batch); err != nil {
 		return c.JSON(http.StatusOK, rpcResponse{JSONRPC: "2.0", Error: &rpcError{Code: -32700, Message: "parse error"}})
 	}
+	if len(batch) > maxRPCBatch {
+		return c.JSON(http.StatusOK, rpcResponse{JSONRPC: "2.0", Error: &rpcError{
+			Code: -32600, Message: fmt.Sprintf("batch above %d calls", maxRPCBatch)}})
+	}
 	out := make([]rpcResponse, 0, len(batch))
-	for _, req := range batch {
-		if len(req.ID) == 0 {
-			s.dispatch(c, req, &submissions)
+	for i, req := range batch {
+		// The request itself paid for the first call.
+		if i > 0 && s.lim != nil && !s.lim.allow(rateKey(c)) {
+			if len(req.ID) > 0 {
+				out = append(out, rpcResponse{JSONRPC: "2.0", ID: req.ID,
+					Error: &rpcError{Code: -32001, Message: "rate limit exceeded", Data: "RATE_LIMITED"}})
+			}
 			continue
 		}
-		out = append(out, s.dispatch(c, req, &submissions))
+		if len(req.ID) == 0 {
+			s.dispatch(c, req)
+			continue
+		}
+		out = append(out, s.dispatch(c, req))
 	}
 	if len(out) == 0 {
 		return c.NoContent(http.StatusNoContent)
@@ -66,7 +80,7 @@ func (s *Server) rpc(c *echo.Context) error {
 	return c.JSON(http.StatusOK, out)
 }
 
-func (s *Server) dispatch(c *echo.Context, req rpcRequest, submissions *int) rpcResponse {
+func (s *Server) dispatch(c *echo.Context, req rpcRequest) rpcResponse {
 	resp := rpcResponse{JSONRPC: "2.0", ID: req.ID}
 	if req.JSONRPC != "2.0" {
 		resp.Error = &rpcError{Code: -32600, Message: "invalid request"}
@@ -79,7 +93,7 @@ func (s *Server) dispatch(c *echo.Context, req rpcRequest, submissions *int) rpc
 			return resp
 		}
 	}
-	result, rerr := s.call(c, req.Method, params, submissions)
+	result, rerr := s.call(c, req.Method, params)
 	if rerr != nil {
 		resp.Error = rerr
 		return resp
@@ -88,7 +102,7 @@ func (s *Server) dispatch(c *echo.Context, req rpcRequest, submissions *int) rpc
 	return resp
 }
 
-func (s *Server) call(c *echo.Context, method string, p map[string]json.RawMessage, submissions *int) (any, *rpcError) {
+func (s *Server) call(c *echo.Context, method string, p map[string]json.RawMessage) (any, *rpcError) {
 	switch method {
 	case "arne_status", "arne_chainId":
 		st := s.node.Status()
@@ -156,12 +170,6 @@ func (s *Server) call(c *echo.Context, method string, p map[string]json.RawMessa
 		}
 		return out, nil
 	case "arne_sendRawTransaction":
-		if submissions != nil {
-			if *submissions > 0 && s.lim != nil && !s.lim.allow(rateKey(c)) {
-				return nil, &rpcError{Code: -32001, Message: "rate limit exceeded", Data: "RATE_LIMITED"}
-			}
-			*submissions++
-		}
 		if err := s.checkScope(c, "write"); err != nil {
 			return nil, rpcRefusal(err)
 		}
@@ -255,5 +263,3 @@ func asLedgerError(err error, target **ledger.Error) bool {
 	}
 	return false
 }
-
-var _ = fmt.Sprintf

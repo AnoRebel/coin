@@ -256,14 +256,15 @@ func (s *State) write(key string, value []byte) {
 }
 
 // heldAsset reports the asset of a balance/<addr>/<asset> or
-// pool/<pool>/<asset> key. Addresses, pool names, and asset IDs contain no
-// slash, so the asset is everything after the last one.
+// pool/<pool>/<asset> key. Addresses and pool names contain no slash, but a
+// consortium asset ID does (usd:consortium/acme), so the asset is everything
+// after the second one.
 func heldAsset(key string) (string, bool) {
 	if !strings.HasPrefix(key, "balance/") && !strings.HasPrefix(key, "pool/") {
 		return "", false
 	}
-	i := strings.LastIndexByte(key, '/')
-	return key[i+1:], true
+	parts := strings.SplitN(key, "/", 3)
+	return parts[len(parts)-1], true
 }
 
 // keysWithPrefix returns the live keys under prefix in sorted order. It scans

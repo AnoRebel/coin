@@ -22,6 +22,8 @@ type ledgerNode struct {
 	now   uint64
 }
 
+func (n *ledgerNode) Status(context.Context) (arne.Status, error) { return arne.Status{}, nil }
+
 func (n *ledgerNode) Account(_ context.Context, address string) (arne.Account, error) {
 	info, exists := n.state.Account(address)
 	return arne.Account{Address: address, Exists: exists, Nonce: info.Nonce}, nil
@@ -33,6 +35,10 @@ func (n *ledgerNode) SubmitTx(_ context.Context, tx arne.Tx) (string, error) {
 		return "", &settleError{code: string(receipt.Code), message: receipt.Error}
 	}
 	return receipt.Hash, nil
+}
+
+func (n *ledgerNode) Receipt(context.Context, string) (arne.Receipt, error) {
+	return arne.Receipt{Success: true}, nil
 }
 
 type settleError struct{ code, message string }

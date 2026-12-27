@@ -316,8 +316,11 @@ arned connector settle --file spec/vectors/iso20022/pacs008.xml \
   --network arne:devnet --max-fee 10000 --wait
 ```
 
-`--max-fee` is in base units and stops the connector from overpaying fees. To
-run it as a service instead:
+`--max-fee` is in base units and stops the connector from overpaying fees. Run
+the command again and it returns the first payment with `"duplicate": true`
+instead of paying twice, because it records payments in
+`deploy/connector/config.payments`. To run it as a service instead (stop using
+`settle` first, since the two keep separate records):
 
 ```sh
 mkdir -p inbox

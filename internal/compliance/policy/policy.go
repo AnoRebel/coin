@@ -106,6 +106,79 @@ func Parse(data []byte) (*PolicySet, error) {
 	return &ps, nil
 }
 
+// documentKeys are all the keys a policy document may use.
+var documentKeys = map[string]bool{
+	"network": true, "versions": true, "version": true, "activation_height": true,
+	"default": true, "rules": true, "id": true, "priority": true, "decision": true,
+	"reason": true, "requirements": true, "match": true, "assets": true,
+	"originator_jurisdictions": true, "beneficiary_jurisdictions": true,
+	"transfer_types": true, "min_amount": true, "max_amount": true,
+}
+
+// nullableKeys may be null, which means empty: Go writes empty lists that way.
+var nullableKeys = map[string]bool{
+	"rules": true, "requirements": true, "match": true, "assets": true,
+	"originator_jurisdictions": true, "beneficiary_jurisdictions": true, "transfer_types": true,
+}
+
+// ParseStrict is Parse for a document that every node must read the same way.
+// JSON parsers differ on escapes, invalid text, repeated or differently cased
+// keys, nulls, and number forms, so it accepts none of them: printable ASCII
+// without backslashes, exact keys at most once, plain unsigned integers, and
+// null only for an empty list or match.
+func ParseStrict(data []byte) (*PolicySet, error) {
+	for _, b := range data {
+		if b == '\\' || b > '~' || (b < ' ' && b != '\n' && b != '\r' && b != '\t') {
+			return nil, fmt.Errorf("%w: only printable ASCII without backslashes is allowed", ErrInvalidPolicy)
+		}
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := strictValue(dec, false); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidPolicy, err)
+	}
+	return Parse(data)
+}
+
+func strictValue(dec *json.Decoder, nullable bool) error {
+	token, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	switch t := token.(type) {
+	case nil:
+		if !nullable {
+			return errors.New("null is not allowed")
+		}
+	case json.Number:
+		if strings.ContainsAny(t.String(), "-.eE") {
+			return fmt.Errorf("%s is not an unsigned integer", t)
+		}
+	case json.Delim:
+		seen := map[string]bool{}
+		for dec.More() {
+			nullable = false
+			if t == '{' {
+				key, err := dec.Token()
+				if err != nil {
+					return err
+				}
+				name, _ := key.(string)
+				if !documentKeys[name] || seen[name] {
+					return fmt.Errorf("unknown or repeated key %q", name)
+				}
+				seen[name], nullable = true, nullableKeys[name]
+			}
+			if err := strictValue(dec, nullable); err != nil {
+				return err
+			}
+		}
+		_, err := dec.Token()
+		return err
+	}
+	return nil
+}
+
 // Validate checks the schema and semantic constraints.
 func (p *PolicySet) Validate() error {
 	if strings.TrimSpace(p.Network) == "" {

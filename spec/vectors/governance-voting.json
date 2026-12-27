@@ -52,10 +52,10 @@
         {"op": "set_delegation", "delegator": "a", "delegate": "b"},
         {"op": "vote", "voter": "b", "option": "yes", "at": 110},
         {"op": "set_delegation", "delegator": "a", "delegate": "c"},
-        {"op": "vote", "voter": "c", "option": "yes", "at": 111, "error": "voted"},
+        {"op": "vote", "voter": "c", "option": "yes", "at": 111},
         {"op": "vote", "voter": "a", "option": "no", "at": 112, "error": "power"}
       ],
-      "expect": {"status": "voting", "yes": 400}
+      "expect": {"status": "voting", "yes": 500}
     },
     {
       "name": "consortium roles vote by charter weight",

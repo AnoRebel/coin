@@ -12,21 +12,31 @@ customer's, so a compromised connector can only move its float.
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import hashlib
 import json
+import os
+import tempfile
+import threading
 import time
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Iterator
+from dataclasses import asdict, dataclass, replace
+from pathlib import Path
 from typing import Any
 
-from . import assetmap, connector_limits, iso20022, types
-from .sdk import Client, Wallet
+from . import assetmap, cbor, connector_limits, iso20022, types
+from .sdk import ApiError, Client, Wallet
 
 UNRESOLVED = "unresolved"
 INVALID = "invalid"
+DUPLICATE = "duplicate"  # the message IDs were paid with other content
+PENDING = "pending"  # sent, outcome unknown; settle the same message again
+FAILED = "failed"  # the ledger refused the payment, so nothing moved
 
 
 class SettleError(Exception):
-    """A settlement was refused before anything was signed."""
+    """A settlement was refused, or its outcome is not known yet."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(f"{code}: {message}")
@@ -143,6 +153,113 @@ class Result:
     amount: int
     to: str
     reservation: str
+    # Set when the message was paid earlier; nothing was sent now.
+    duplicate: bool = False
+
+
+_GUARD = threading.Lock()
+_HELD: set[str] = set()  # journal directories this process is using
+
+
+class Journal:
+    """Records every payment on disk before it is submitted.
+
+    A payment is ``<key>.open.json`` until the ledger has executed it, then
+    ``<key>.json``. The key covers the message IDs, so a crash, a lost reply, or
+    a resent file continues the same signed transaction instead of paying again.
+    The Go connector reads and writes the same files.
+    """
+
+    def __init__(self, directory: str | os.PathLike[str]) -> None:
+        self.dir = Path(directory)
+        self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._mutex = threading.Lock()
+
+    def open_path(self, key: str) -> Path:
+        return self.dir / f"{key}.open.json"
+
+    def done_path(self, key: str) -> Path:
+        return self.dir / f"{key}.json"
+
+    @contextlib.contextmanager
+    def lock(self) -> Iterator[None]:
+        """Admit one payment at a time, across threads and processes. Without it two
+        of them could both find a message unpaid. The Go connector takes the same
+        lock, a POSIX record lock on the file."""
+        path = str(self.dir.resolve())
+        with self._mutex:
+            # A record lock does not exclude its own process, and closing any handle
+            # on the file drops it, so claim the directory here first.
+            with _GUARD:
+                if path in _HELD:
+                    raise SettleError(PENDING, f"journal {self.dir} is in use")
+                _HELD.add(path)
+            try:
+                with open(self.dir / "lock", "a", encoding="utf-8") as handle:
+                    try:
+                        fcntl.lockf(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except OSError as exc:
+                        raise SettleError(PENDING, f"journal {self.dir} is in use") from exc
+                    yield
+            finally:
+                _HELD.discard(path)
+
+    def read(self, path: Path) -> dict[str, Any]:
+        """Read an entry. Its payment may have been made, so an unreadable one stops
+        everything until an operator has looked."""
+        try:
+            entry = json.loads(path.read_text(encoding="utf-8"))
+            if entry["key"] != path.name.split(".")[0] or len(entry["result"]["hash"]) != 64:
+                raise ValueError("not a payment record")
+            return entry
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise SettleError(PENDING, f"unreadable journal file {path}: {exc}") from exc
+
+    def write(self, path: Path, entry: dict[str, Any], create: bool) -> None:
+        descriptor, temp = tempfile.mkstemp(prefix=".tmp-", dir=self.dir)
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                json.dump(entry, handle)
+                handle.flush()
+                os.fsync(handle.fileno())
+            if create:
+                os.link(temp, path)  # fails if another process has it
+            else:
+                os.replace(temp, path)
+        finally:
+            Path(temp).unlink(missing_ok=True)
+        self._sync()
+
+    def _sync(self) -> None:
+        descriptor = os.open(self.dir, os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+    def finish(self, entry: dict[str, Any]) -> None:
+        self.write(self.done_path(entry["key"]), entry, create=False)
+        self.drop(entry)
+
+    def drop(self, entry: dict[str, Any]) -> None:
+        self.open_path(entry["key"]).unlink()
+        self._sync()
+
+
+def _payment_key(network: str, transfer: iso20022.Transfer) -> str:
+    """Identify a message on a network. The signing account is left out, so changing
+    it does not pay old messages again."""
+    digest = hashlib.sha256()
+    for part in (network, transfer.debtor.agent, transfer.message_id, transfer.end_to_end_id):
+        raw = part.encode()
+        digest.update(f"{len(raw)}:".encode() + raw)
+    return digest.hexdigest()
+
+
+def _refused(exc: Exception) -> bool:
+    """Whether the node definitely did not take the transaction."""
+    # HTTP_ERROR came from a proxy in between, which cannot say.
+    return isinstance(exc, ApiError) and 400 <= exc.status < 500 and exc.code != "HTTP_ERROR"
 
 
 class Pipeline:
@@ -155,14 +272,94 @@ class Pipeline:
         client: Client,
         now: Callable[[], float] = time.time,
         max_fee: int = 0,
+        journal: Journal | None = None,
+        confirm: float = 30.0,
     ) -> None:
         self.config = config
         self.wallet = wallet
         self.client = client
         self.now = now
         self.max_fee = max_fee
+        # Without a journal, settling a message twice pays it twice.
+        self.journal = journal
+        self.confirm = confirm
+
+    def _resolve(self) -> None:
+        """Settle what earlier calls left open; one payment is in flight at a time."""
+        for path in sorted(self.journal.dir.glob("*.open.json")):
+            try:
+                self._confirm(self.journal.read(path), resend=True)
+            except SettleError as exc:
+                # A failed payment is closed; its message may be settled afresh.
+                if exc.code != FAILED:
+                    raise
+
+    def _confirm(self, entry: dict[str, Any], resend: bool) -> None:
+        tx_hash = entry["result"]["hash"]
+        try:
+            tx = types.Tx.from_cbor(cbor.decode_map(bytes.fromhex(entry["tx"])))
+            if tx.hash() != tx_hash:
+                raise ValueError("transaction does not match its hash")
+        except (ValueError, KeyError, TypeError) as exc:
+            _fail(PENDING, f"journal {self.journal.open_path(entry['key'])}: {exc}")
+        deadline = time.monotonic() + self.confirm
+        while True:
+            reason = "no receipt yet"
+            undecided = False
+            try:
+                receipt = self.client.receipt(tx_hash)
+            except Exception as exc:
+                undecided = isinstance(exc, ApiError) and exc.status == 404
+                if not undecided:
+                    reason = str(exc)
+            else:
+                if receipt["success"]:
+                    self.journal.finish(entry)
+                    return
+                if receipt.get("fee"):
+                    self._close_failed(entry)
+                    _fail(FAILED, f"{receipt.get('code')}: {receipt.get('error')}")
+                # A failure that cost nothing did not use the nonce, so the
+                # transaction can still be included.
+                undecided = True
+            if undecided and self._dead(tx):
+                self._close_failed(entry)
+                _fail(FAILED, "expired before it was included")
+            if undecided and resend:
+                resend = False
+                try:
+                    self.client.submit(tx)
+                except Exception as sent:
+                    reason = str(sent)
+            if time.monotonic() >= deadline:
+                _fail(PENDING, f"tx {tx_hash}: {reason} "
+                               f"(journal {self.journal.open_path(entry['key'])})")
+            time.sleep(0.2)
+
+    def _dead(self, tx: types.Tx) -> bool:
+        """Whether a transaction can never be included. The chain itself must be past
+        the expiry, not just the local clock, with the nonce still unused: a node
+        that is catching up shows an old nonce, but also an old block time."""
+        try:
+            status = self.client.status()
+            if status["chain"] != tx.chain or not 0 < tx.expires_at < status["time"]:
+                return False
+            return self.client.account(tx.signer)["nonce"] <= tx.nonce
+        except Exception:
+            return False
+
+    def _close_failed(self, entry: dict[str, Any]) -> None:
+        self.journal.drop(entry)
+        # The reservation belongs to the process that made it; it is unknown here
+        # when an earlier run left the payment open.
+        with contextlib.suppress(connector_limits.LimitsError):
+            self.config.limits.release(entry["result"]["reservation"])
 
     def settle(self, raw: bytes) -> Result:
+        with self.journal.lock() if self.journal else contextlib.nullcontext():
+            return self._settle(raw)
+
+    def _settle(self, raw: bytes) -> Result:
         transfer = iso20022.parse_pacs008(raw)
         mapping = self.config.assets.resolve(
             assetmap.External(
@@ -176,6 +373,17 @@ class Pipeline:
         to = self.config.accounts.get(account)
         if not to:
             _fail(UNRESOLVED, f"account {account!r}")
+
+        key = _payment_key(self.wallet.keypair.network, transfer)
+        document = hashlib.sha256(raw).hexdigest()
+        if self.journal is not None:
+            self._resolve()
+            if self.journal.done_path(key).exists():
+                paid = self.journal.read(self.journal.done_path(key))
+                if paid["document"] != document:
+                    _fail(DUPLICATE, "message IDs were already used for a different payment: "
+                                     f"tx {paid['result']['hash']}")
+                return Result(**{**paid["result"], "duplicate": True})
 
         at = int(self.now())
         # Exposure is reserved before signing, so a burst of messages cannot
@@ -192,16 +400,30 @@ class Pipeline:
         wallet = replace(self.wallet, max_fee=self.max_fee or self.wallet.max_fee)
         try:
             tx = wallet.build(self.client, types.TX_TRANSFER, payload, now=at)
-            tx_hash = self.client.submit(tx)
-        except Exception as exc:
-            # A failed submit must not hold exposure, so a retry can succeed.
+            result = Result(
+                tx.hash(), transfer.end_to_end_id, mapping.canonical, amount, to, reservation.id,
+            )
+            stored = asdict(result)
+            del stored["duplicate"]
+            entry = {
+                "key": key, "document": document, "tx": cbor.encode(tx.to_cbor()).hex(),
+                "nonce": tx.nonce, "expires": tx.expires_at, "result": stored,
+            }
+            if self.journal is not None:
+                self.journal.write(self.journal.open_path(key), entry, create=True)
+        except Exception:
             self.config.limits.release(reservation.id)
-            raise exc
-        return Result(
-            tx_hash,
-            transfer.end_to_end_id,
-            mapping.canonical,
-            amount,
-            to,
-            reservation.id,
-        )
+            raise
+        try:
+            self.client.submit(tx)
+        except Exception as exc:
+            if not _refused(exc):
+                # The money may have moved, so the exposure stays held.
+                raise SettleError(PENDING, f"tx {result.hash}: {exc}") from exc
+            if self.journal is not None:
+                self.journal.drop(entry)
+            self.config.limits.release(reservation.id)
+            raise
+        if self.journal is not None:
+            self._confirm(entry, resend=False)
+        return result

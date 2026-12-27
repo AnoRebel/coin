@@ -152,6 +152,10 @@ func DecodeMap(b []byte) (map[string]any, error) {
 	return m, nil
 }
 
+// maxPrealloc caps the space reserved for a claimed length. The claim is checked
+// only against the input size, and nested claims would otherwise multiply.
+const maxPrealloc = 64
+
 func decodeItem(b []byte, off, depth int) (any, int, error) {
 	if depth > maxDepth {
 		return nil, 0, ErrCBORLimits
@@ -200,7 +204,7 @@ func decodeItem(b []byte, off, depth int) (any, int, error) {
 		if val > uint64(len(b)-next) {
 			return nil, 0, ErrCBOR
 		}
-		arr := make([]any, 0, val)
+		arr := make([]any, 0, min(val, maxPrealloc))
 		for i := uint64(0); i < val; i++ {
 			var err error
 			var item any
@@ -214,7 +218,7 @@ func decodeItem(b []byte, off, depth int) (any, int, error) {
 		if val > uint64(len(b)-next) {
 			return nil, 0, ErrCBOR
 		}
-		m := make(map[string]any, val)
+		m := make(map[string]any, min(val, maxPrealloc))
 		var prevKey []byte
 		for i := uint64(0); i < val; i++ {
 			start := next

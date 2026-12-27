@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import pathlib
 import re
+import subprocess
+import sys
 
 import pytest
 from arne import assetmap, connector_limits, iso20022, ledger, node, settle, types
 from arne.keys import new_keypair
-from arne.sdk import Wallet
+from arne.sdk import ApiError, Wallet
 
 NETWORK = "arne:devnet"
 NOW = 1_700_000_100
@@ -116,13 +118,158 @@ def test_settle_rejects_unresolved_account() -> None:
     assert excinfo.value.code == settle.UNRESOLVED
 
 
-def test_settle_releases_on_submit_failure() -> None:
-    keypair, _ = new_keypair(NETWORK)
-    client = FakeClient(fail=True)
-    pipeline = settle.Pipeline(_config(), Wallet(keypair), client, now=lambda: NOW)
-    with pytest.raises(RuntimeError):
-        pipeline.settle(PACS008.read_bytes())
+class Chain:
+    """A fake node that includes what it receives, like a real one."""
+
+    def __init__(self) -> None:
+        self.nonce = self.time = 0
+        self.receipts: dict[str, dict] = {}
+        self.error: Exception | None = None
+        self.lose_reply = self.hold = self.reject = False
+
+    def account(self, address: str) -> dict:
+        return {"address": address, "nonce": self.nonce}
+
+    def status(self) -> dict:
+        return {"chain": "arne-devnet-1", "time": self.time}
+
+    def receipt(self, tx_hash: str) -> dict:
+        if tx_hash not in self.receipts:
+            raise ApiError(404, "NOT_FOUND", "unknown")
+        return self.receipts[tx_hash]
+
+    def submit(self, tx: types.Tx) -> str:
+        if self.error:
+            raise self.error
+        if tx.nonce != self.nonce:
+            raise ApiError(400, "BAD_NONCE", "nonce")
+        if not self.hold:
+            self.receipts[tx.hash()] = {"success": not self.reject, "code": "X", "error": "x", "fee": 1000}
+            self.nonce += 1
+        if self.lose_reply:
+            raise ConnectionError("reset")
+        return tx.hash()
+
+
+def _journaled(tmp_path) -> tuple[settle.Pipeline, Chain]:
+    client = Chain()
+    return settle.Pipeline(
+        _config(), Wallet(new_keypair(NETWORK)[0]), client, now=lambda: NOW,
+        journal=settle.Journal(tmp_path / "payments"), confirm=0,
+    ), client
+
+
+def _refusal(pipeline: settle.Pipeline, raw: bytes) -> str:
+    with pytest.raises(settle.SettleError) as caught:
+        pipeline.settle(raw)
+    return caught.value.code
+
+
+def test_same_message_is_paid_once(tmp_path) -> None:
+    pipeline, client = _journaled(tmp_path)
+    raw = PACS008.read_bytes()
+    first, again = pipeline.settle(raw), pipeline.settle(raw)
+    assert again.duplicate and not first.duplicate and again.hash == first.hash
+    assert _refusal(pipeline, raw.replace(b"1500.50", b"1500.51")) == settle.DUPLICATE
+    assert client.nonce == 1
+    pipeline.settle(raw.replace(b"ARNE-MSG-0001", b"ARNE-MSG-0002"))
+    assert client.nonce == 2
+
+
+def test_lost_reply_is_not_paid_twice(tmp_path) -> None:
+    pipeline, client = _journaled(tmp_path)
+    client.lose_reply = True
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+    assert pipeline.config.limits.exposure("tzs:devnet") == 150_050
+    client.lose_reply = False
+    assert pipeline.settle(PACS008.read_bytes()).duplicate and client.nonce == 1
+
+
+def test_open_payment_is_resent_then_closed_once_it_cannot_land(tmp_path) -> None:
+    pipeline, client = _journaled(tmp_path)
+    client.hold = True
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+    pipeline.now = lambda: NOW + 100_000
+    client.nonce = 1  # used, receipt unknown: still open
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+    client.nonce = 0
+    # The local clock is past the expiry but the node is still catching up.
+    with pytest.raises(settle.SettleError):
+        pipeline._resolve()
+    client.time = NOW + 100_000
+    pipeline._resolve()
     assert pipeline.config.limits.exposure("tzs:devnet") == 0
+
+
+def test_refused_or_failed_payment_releases_exposure(tmp_path) -> None:
+    pipeline, client = _journaled(tmp_path)
+    client.error = ApiError(400, "FEE_TOO_LOW", "fee")
+    with pytest.raises(ApiError):
+        pipeline.settle(PACS008.read_bytes())
+    client.error, client.reject = None, True
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.FAILED
+    assert pipeline.config.limits.exposure("tzs:devnet") == 0
+    assert [path.name for path in pipeline.journal.dir.iterdir()] == ["lock"]
+
+
+def test_receipt_that_cost_nothing_is_not_final(tmp_path) -> None:
+    pipeline, client = _journaled(tmp_path)
+    client.lose_reply = True
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+    client.lose_reply = False
+    for tx_hash in client.receipts:
+        client.receipts[tx_hash] = {"success": False, "code": "BAD_NONCE", "error": "x", "fee": 0}
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+    assert client.nonce == 1 and pipeline.config.limits.exposure("tzs:devnet") == 150_050
+
+
+def test_journal_is_exclusive_and_stops_on_unreadable_entries(tmp_path) -> None:
+    pipeline, client = _journaled(tmp_path)
+    with settle.Journal(pipeline.journal.dir).lock():
+        assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         "import fcntl,sys; f=open(sys.argv[1],'a'); fcntl.lockf(f, fcntl.LOCK_EX);"
+         "print('held', flush=True); sys.stdin.read()", str(pipeline.journal.dir / "lock")],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    )
+    assert holder.stdout.readline() == b"held\n"
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+    holder.communicate()
+    (pipeline.journal.dir / "x.open.json").write_text("{}")
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+    assert client.nonce == 0
+
+
+def test_another_wallet_does_not_repay_an_entry(tmp_path) -> None:
+    pipeline, client = _journaled(tmp_path)
+    client.lose_reply = True
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+    client.lose_reply = False
+    pipeline.wallet = Wallet(new_keypair(NETWORK)[0])
+    assert pipeline.settle(PACS008.read_bytes()).duplicate and client.nonce == 1
+
+
+@pytest.mark.parametrize("change", [
+    lambda raw: raw.replace(b"</CdtTrfTxInf>", b"</CdtTrfTxInf><CdtTrfTxInf/>"),
+    lambda raw: raw.replace(b"</EndToEndId>", b"</EndToEndId><EndToEndId>X</EndToEndId>"),
+    lambda raw: raw.replace(b"</EndToEndId>", b"<x/>Y</EndToEndId>"),
+    lambda raw: raw.replace(b"pacs.008.001", b"pacs.009.001"),
+    lambda raw: raw.replace(b"<EndToEndId>", b"<EndToEndId> "),
+    lambda raw: raw.replace(b"<EndToEndId>", b'<EndToEndId x="1">'),
+    lambda raw: raw.replace(b"<EndToEndId>", b'<EndToEndId xmlns="urn:other">'),
+    lambda raw: raw.replace(b'Ccy="TZS"', b'Ccy="TZS" xmlns:x="urn:x" x:Ccy="USD"'),
+    lambda raw: raw.replace(b'Ccy="TZS"', b'xmlns:x="urn:x" x:Ccy="TZS"'),
+    lambda raw: raw.replace(b"<Document", b"<!DOCTYPE Document><Document"),
+    lambda raw: b"\xef\xbb\xbf" + raw,
+    lambda raw: raw.replace(b"UTF-8", b"ISO-8859-1"),
+    lambda raw: raw.decode().replace("UTF-8", "UTF-16").encode("utf-16"),
+])
+def test_ambiguous_messages_are_refused(change) -> None:
+    raw = PACS008.read_bytes()
+    assert change(raw) != raw
+    with pytest.raises(iso20022.ISO20022Error):
+        iso20022.parse_pacs008(change(raw))
 
 
 def test_settle_into_ledger() -> None:

@@ -113,17 +113,17 @@ func TestWriteCacheExpiryAndInFlight(t *testing.T) {
 	scope, fingerprint := [32]byte{1}, [32]byte{2}
 	now := time.Now()
 
-	if _, seen, err := cache.reserve(scope, fingerprint, now); err != nil || seen {
+	if _, seen, err := cache.reserve(scope, fingerprint, "", now); err != nil || seen {
 		t.Fatalf("first reserve = seen %v, %v", seen, err)
 	}
-	if previous, seen, err := cache.reserve(scope, fingerprint, now); err != nil || !seen || previous.status != 0 {
+	if previous, seen, err := cache.reserve(scope, fingerprint, "", now); err != nil || !seen || previous.status != 0 {
 		t.Fatalf("in-flight reserve = %+v, seen %v, %v", previous, seen, err)
 	}
 	cache.complete(scope, cachedWrite{fingerprint: fingerprint, status: http.StatusOK}, now)
-	if previous, seen, err := cache.reserve(scope, fingerprint, now.Add(time.Second)); err != nil || !seen || previous.status != http.StatusOK {
+	if previous, seen, err := cache.reserve(scope, fingerprint, "", now.Add(time.Second)); err != nil || !seen || previous.status != http.StatusOK {
 		t.Fatalf("completed reserve = %+v, seen %v, %v", previous, seen, err)
 	}
-	if _, seen, err := cache.reserve(scope, fingerprint, now.Add(idempotencyTTL+time.Second)); err != nil || seen {
+	if _, seen, err := cache.reserve(scope, fingerprint, "", now.Add(idempotencyTTL+time.Second)); err != nil || seen {
 		t.Fatalf("expired reserve = seen %v, %v", seen, err)
 	}
 }

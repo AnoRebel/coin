@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"unicode"
 )
 
 // ErrHash means the running artifact is not the one governance approved.
@@ -33,9 +34,18 @@ func NewUpgrade(action Action) (Upgrade, error) {
 	if action.Type != "code_upgrade" {
 		return Upgrade{}, fmt.Errorf("%w: action %s is not a code upgrade", ErrInvalid, action.Type)
 	}
+	// Values are used exactly as sent: trimming, or reading a wrong type as
+	// empty, would let two implementations disagree about the same proposal.
+	for _, name := range []string{"target", "hash", "previous_hash", "migration", "rollback", "version"} {
+		if value, ok := action.Params[name]; ok {
+			if _, text := value.(string); !text {
+				return Upgrade{}, fmt.Errorf("%w: %s must be a string", ErrInvalid, name)
+			}
+		}
+	}
 	get := func(name string) string {
 		value, _ := action.Params[name].(string)
-		return strings.TrimSpace(value)
+		return value
 	}
 	u := Upgrade{
 		Target:    get("target"),
@@ -53,13 +63,21 @@ func NewUpgrade(action Action) (Upgrade, error) {
 			return Upgrade{}, fmt.Errorf("%w: %s must be 64 lowercase hex characters", ErrInvalid, name)
 		}
 	}
-	if u.Migration == "" {
+	if Blank(u.Migration) {
 		return Upgrade{}, fmt.Errorf("%w: migration plan is required", ErrInvalid)
 	}
-	if u.Rollback == "" {
+	if Blank(u.Rollback) {
 		return Upgrade{}, fmt.Errorf("%w: rollback plan is required", ErrInvalid)
 	}
 	return u, nil
+}
+
+// Blank reports text with nothing visible in it. It counts U+001C to U+001F as
+// spaces, as Python's str.strip does.
+func Blank(s string) bool {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f)
+	}) == ""
 }
 
 func isHash(value string) bool {

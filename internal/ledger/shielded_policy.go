@@ -41,7 +41,7 @@ func (s *State) actionShieldedPolicy(action governance.Action, proposal *governa
 	if err != nil {
 		return nil, err
 	}
-	ps, err := policy.Parse([]byte(doc))
+	ps, err := policy.ParseStrict([]byte(doc))
 	if err != nil {
 		return nil, txErr(CodeInvalidPayload, "invalid policy document")
 	}

@@ -60,7 +60,7 @@ func TestDifferentialShielded(t *testing.T) {
 			Version: protocol.CurrentTxVersion, Network: network, Chain: genesis.Chain,
 			Type: typ, Signer: funder.Address, Nonce: account.Nonce,
 			CreatedAt: 1_700_000_000, ExpiresAt: 1_700_003_600,
-			FeeAsset: native, MaxFee: 10_000, Payload: payload,
+			FeeAsset: native, MaxFee: protocol.DefaultMaxFee(typ, payload), Payload: payload,
 		}
 		if err := tx.Sign(funder); err != nil {
 			t.Fatal(err)

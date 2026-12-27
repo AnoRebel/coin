@@ -92,6 +92,16 @@ func (k IncomingKey) Public() []byte {
 	return pub
 }
 
+// LegacyPublic is the X25519-only key shared before hybrid keys existed. Notes
+// sealed to it still open.
+func (k IncomingKey) LegacyPublic() []byte {
+	pub, err := memo.LegacyPublicKey(k.seed[:])
+	if err != nil {
+		return nil
+	}
+	return pub
+}
+
 // Open decrypts the note part of an envelope.
 func (k IncomingKey) Open(envelope []byte) (Note, error) {
 	env, err := parseEnvelope(envelope)
@@ -137,6 +147,15 @@ func (a *AuditorKey) Public() []byte {
 	return pub
 }
 
+// LegacyPublic is the X25519-only auditor key.
+func (a *AuditorKey) LegacyPublic() []byte {
+	pub, err := memo.LegacyPublicKey(a.seed[:])
+	if err != nil {
+		return nil
+	}
+	return pub
+}
+
 // Audit is the compliance view of a shielded output.
 type Audit struct {
 	Asset  string
@@ -174,7 +193,7 @@ func (a *AuditorKey) Open(envelope []byte) (Audit, error) {
 // SealNote encrypts a note to the recipient and, when auditor is non-empty,
 // attaches an audit ciphertext. rnd supplies all ephemeral key material.
 func SealNote(note Note, recipient, auditor []byte, rnd io.Reader) ([]byte, error) {
-	if len(recipient) != 32 {
+	if memo.CheckPublicKey(recipient) != nil {
 		return nil, fmt.Errorf("%w: recipient key", ErrNote)
 	}
 	plaintext, err := protocol.Encode(map[string]any{
@@ -191,7 +210,7 @@ func SealNote(note Note, recipient, auditor []byte, rnd io.Reader) ([]byte, erro
 	}
 	var auditCT []byte
 	if len(auditor) > 0 {
-		if len(auditor) != 32 {
+		if memo.CheckPublicKey(auditor) != nil {
 			return nil, fmt.Errorf("%w: auditor key", ErrNote)
 		}
 		auditPlain, err := protocol.Encode(map[string]any{"asset": note.Asset, "amount": note.Amount})

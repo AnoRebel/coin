@@ -148,7 +148,7 @@ func governanceCmd() *cobra.Command {
 	var rawActions []string
 	var wait bool
 	submit := &cobra.Command{Use: "submit", Short: "Open a proposal as its proposer", RunE: func(cmd *cobra.Command, args []string) error {
-		kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+		kp, err := walletKey(mnemonic, 0, network)
 		if err != nil {
 			return err
 		}
@@ -204,7 +204,7 @@ func governanceCmd() *cobra.Command {
 		if !validProposalID(id) {
 			return errors.New("proposal ID must be 32 lowercase hex characters")
 		}
-		kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+		kp, err := walletKey(mnemonic, 0, network)
 		if err != nil {
 			return err
 		}
@@ -230,7 +230,7 @@ func governanceCmd() *cobra.Command {
 			if !validProposalID(id) {
 				return errors.New("proposal ID must be 32 lowercase hex characters")
 			}
-			kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+			kp, err := walletKey(mnemonic, 0, network)
 			if err != nil {
 				return err
 			}

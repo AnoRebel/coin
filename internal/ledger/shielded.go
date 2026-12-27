@@ -243,6 +243,20 @@ func (s *State) spendInputs(asset string, inputs []spendInput) ([]shielded.Point
 	return pts, nil
 }
 
+// WarmProofs verifies the range proofs a transaction carries and remembers the
+// results. It reads no state, so it needs no lock.
+func WarmProofs(tx protocol.Tx) {
+	outputs, err := payloadOutputs(tx.Payload)
+	if err != nil {
+		return
+	}
+	for _, out := range outputs {
+		if shielded.WarmRange(out) != nil {
+			return
+		}
+	}
+}
+
 func (s *State) insertOutputs(asset string, outputs []shielded.Output) error {
 	pool := s.ShieldedPool()
 	for i, out := range outputs {
@@ -282,13 +296,14 @@ func (s *State) execShield(tx protocol.Tx, r *Receipt) error {
 	if err := shielded.VerifyBalance(nil, outputsToPoints(outputs), amount, 0, netR); err != nil {
 		return txErr(CodeInvalidPayload, "%v", err)
 	}
-	if err := s.insertOutputs(asset, outputs); err != nil {
-		return err
-	}
+	// Take the funds before checking range proofs, which are slow.
 	if err := s.subBalance(tx.Signer, asset, amount); err != nil {
 		return err
 	}
 	s.addPool(PoolShielded, asset, amount)
+	if err := s.insertOutputs(asset, outputs); err != nil {
+		return err
+	}
 	r.Events = append(r.Events, Event{Type: "shield", Attrs: map[string]string{
 		"from": tx.Signer, "asset": asset, "amount": fmt.Sprint(amount),
 		"outputs": fmt.Sprint(len(outputs)),

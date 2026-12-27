@@ -705,7 +705,7 @@ class NodeServiceServicer:
     def ProduceBlock(self, request, context):
         """Produce a block now
 
-        Devnet and operator use. Requires the `admin` scope.
+        Devnet and operator use. Requires the `admin` scope. A node under consensus answers `409 CONSENSUS`.
 
         REST: POST /v1/blocks/produce
         Metadata: idempotency-key
@@ -776,7 +776,7 @@ class NodeServiceServicer:
     def SimulateTransaction(self, request, context):
         """Dry-run a signed transaction
 
-        Runs the transaction exactly as a block would, including the fee charged when execution fails, and always rolls it back.
+        Runs the transaction exactly as a block would, including the fee charged when execution fails, and always rolls it back. Requires the `write` scope when credentials are configured, because verifying the transaction costs the node real work.
 
         REST: POST /v1/transactions/simulate
         """

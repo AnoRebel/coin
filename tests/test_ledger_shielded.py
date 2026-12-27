@@ -64,7 +64,7 @@ class Fixture:
         tx = types.Tx(
             version=1, network=NETWORK, chain=CHAIN, tx_type=tx_type, signer=kp.address,
             nonce=nonce, created_at=1_700_000_000, expires_at=1_700_003_600,
-            fee_asset=NATIVE, max_fee=10_000, payload=payload,
+            fee_asset=NATIVE, max_fee=types.default_max_fee(tx_type, payload), payload=payload,
         )
         tx.sign(kp)
         return tx

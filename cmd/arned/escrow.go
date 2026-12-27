@@ -62,7 +62,7 @@ func escrowCmd() *cobra.Command {
 		if err != nil {
 			return err
 		}
-		kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+		kp, err := walletKey(mnemonic, 0, network)
 		if err != nil {
 			return err
 		}
@@ -103,7 +103,7 @@ func escrowCmd() *cobra.Command {
 			if _, err := fetchEscrow(network, id); err != nil {
 				return err
 			}
-			kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+			kp, err := walletKey(mnemonic, 0, network)
 			if err != nil {
 				return err
 			}

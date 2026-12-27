@@ -34,12 +34,11 @@ def address_from_pubkey(public: bytes, network: str) -> str:
 
 
 def decode_address(addr: str) -> tuple[str, bytes]:
-    if addr.lower() != addr and addr.upper() != addr:
-        raise AddressError("mixed case")
-    addr = addr.lower()
+    # Lowercase only, like the Go node: an address that one node accepts and the
+    # other refuses would split the network.
     index = addr.rfind("1")
-    if index < 1:
-        raise AddressError("separator")
+    if index < 1 or index + 7 > len(addr) or len(addr) > 90:
+        raise AddressError("shape")
     hrp, rest = addr[:index], addr[index + 1 :]
     if hrp not in HRPS:
         raise AddressError("unknown hrp")

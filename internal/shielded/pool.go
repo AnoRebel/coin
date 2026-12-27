@@ -13,7 +13,7 @@ const (
 	spentPrefix     = "shielded/spent/"
 	nullifierPrefix = "shielded/nullifier/"
 	ownerPrefix     = "shielded/owner/"
-	maxEnvelope     = 512
+	maxEnvelope     = 3072 // two hybrid sealed parts at their largest, 2864 bytes
 )
 
 // Store is the key/value view the pool writes through. The ledger implements it
@@ -104,7 +104,7 @@ func (p *Pool) Insert(asset string, out Output) error {
 	if err != nil {
 		return err
 	}
-	if err := VerifyValueAt(Value{Commitment: out.CV[:], Proof: out.Proof}, version); err != nil {
+	if err := verifyOnce(Value{Commitment: out.CV[:], Proof: out.Proof}, version); err != nil {
 		return err
 	}
 	raw, err := protocol.Encode(map[string]any{
@@ -156,6 +156,11 @@ func (p *Pool) Spend(asset string, cm, nf Point, proof []byte) (Record, error) {
 	if nf.IsZero() {
 		return Record{}, fmt.Errorf("%w: empty nullifier", ErrForged)
 	}
+	// Checked before the proof: it is cheap, and a note is spent only once
+	// whatever nullifier is presented.
+	if p.SpentNote(cm) || p.Spent(nf) {
+		return Record{}, ErrDoubleUse
+	}
 	if err := VerifyBinding(cm, rec.CV, rec.Asset, rec.Owner, rec.D); err != nil {
 		return Record{}, err
 	}
@@ -165,9 +170,6 @@ func (p *Pool) Spend(asset string, cm, nf Point, proof []byte) (Record, error) {
 	}
 	if err := VerifyNullifierProofAt(rec.Owner, cm, nf, proof, version); err != nil {
 		return Record{}, err
-	}
-	if _, seen := p.store.Get(nullifierPrefix + hex.EncodeToString(nf[:])); seen {
-		return Record{}, ErrDoubleUse
 	}
 	p.store.Set(nullifierPrefix+hex.EncodeToString(nf[:]), cm[:])
 	p.store.Set(spentPrefix+hex.EncodeToString(cm[:]), nf[:])

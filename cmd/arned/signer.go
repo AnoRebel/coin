@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cockroachdb/pebble/v2/vfs"
 	cmtproto "github.com/cometbft/cometbft/api/cometbft/types/v1"
 	cmtcrypto "github.com/cometbft/cometbft/crypto"
 	cmted25519 "github.com/cometbft/cometbft/crypto/ed25519"
@@ -88,6 +90,7 @@ type rotatingPV struct {
 	next     *privval.FilePV
 	planMod  time.Time
 	last     int64 // highest height asked to sign
+	nextLock io.Closer
 }
 
 func newRotatingPV(keyFile, stateFile, planPath string) (*rotatingPV, error) {
@@ -117,6 +120,18 @@ func (r *rotatingPV) reloadPlan() {
 	if err := json.Unmarshal(raw, &plan); err != nil || plan.SwitchAt <= 0 {
 		fmt.Fprintln(os.Stderr, "signer: ignoring unreadable rotation plan:", err)
 		return
+	}
+	// Hold the new state too, or a second signer could start on it.
+	if r.nextLock == nil || r.plan.NewState != plan.NewState {
+		lock, err := vfs.Default.Lock(plan.NewState + ".lock")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "signer: ignoring rotation plan, its state is in use:", err)
+			return
+		}
+		if r.nextLock != nil {
+			_ = r.nextLock.Close()
+		}
+		r.nextLock = lock
 	}
 	next := privval.LoadFilePV(plan.NewKey, plan.NewState)
 	r.plan, r.next, r.planMod = &plan, next, info.ModTime()
@@ -162,10 +177,10 @@ func (r *rotatingPV) SignProposal(chainID string, proposal *cmtproto.Proposal) e
 	return r.keyFor(proposal.Height).SignProposal(chainID, proposal)
 }
 
-func (r *rotatingPV) SignBytes(b []byte) ([]byte, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.keyFor(r.last + 1).SignBytes(b)
+// SignBytes always refuses. CometBFT does not need it, and raw signatures would
+// let whoever controls the node sign conflicting votes or a key rotation.
+func (r *rotatingPV) SignBytes([]byte) ([]byte, error) {
+	return nil, errors.New("signer: refusing to sign arbitrary bytes")
 }
 
 var _ cmttypes.PrivValidator = (*rotatingPV)(nil)
@@ -176,6 +191,12 @@ func signerRunCmd() *cobra.Command {
 		Use:   "run",
 		Short: "Serve signatures to a node started with --priv-validator-laddr",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// Two signers on one state file could sign conflicting votes.
+			lock, err := vfs.Default.Lock(stateFile + ".lock")
+			if err != nil {
+				return fmt.Errorf("another signer holds %s: %w", stateFile, err)
+			}
+			defer lock.Close()
 			pv, err := newRotatingPV(keyFile, stateFile, planPath)
 			if err != nil {
 				return err
@@ -257,7 +278,7 @@ func signerRotateCmd() *cobra.Command {
 				"old": []byte(oldPub), "new": []byte(newPub),
 				"old_sig": ed25519.Sign(oldPriv, msg), "new_sig": ed25519.Sign(newPriv, msg),
 			}
-			kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+			kp, err := walletKey(mnemonic, 0, network)
 			if err != nil {
 				return fmt.Errorf("fee payer: %w", err)
 			}

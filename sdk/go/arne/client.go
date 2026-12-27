@@ -173,6 +173,10 @@ type Proof struct {
 	Depth    int      `json:"depth"`
 	Terminal string   `json:"terminal"`
 	Siblings []string `json:"siblings"`
+	// LeafPath and LeafValue are set in an exclusion proof that ends at another
+	// key's leaf.
+	LeafPath  string `json:"leaf_path,omitempty"`
+	LeafValue string `json:"leaf_value,omitempty"`
 }
 
 // Error is a node error with the stable ledger/API code.

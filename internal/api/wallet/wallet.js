@@ -341,7 +341,13 @@ export function buildTransfer(wallet, options) {
 
 // buildTx builds and signs any v1 transaction. Field names, ordering, and
 // integer widths match sdk/go/arne.Wallet.BuildNonce.
-export async function buildTx(wallet, type, payload, { nonce, feeAsset, maxFee = 10000, priorityFee = 0, ttl = 3600, now }) {
+// Each shielded output adds 100 base fees, because nodes must verify its proof.
+export function defaultMaxFee(type, payload) {
+  const shielded = ["shield", "shielded_transfer", "unshield"].includes(type);
+  return 10000 * (1 + (shielded ? 100 * (payload.outputs?.length ?? 0) : 0));
+}
+
+export async function buildTx(wallet, type, payload, { nonce, feeAsset, maxFee = defaultMaxFee(type, payload), priorityFee = 0, ttl = 3600, now }) {
   const createdAt = now ?? Math.floor(Date.now() / 1000);
   const body = {
     v: 1,

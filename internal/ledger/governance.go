@@ -6,17 +6,12 @@ import (
 	"math"
 	"math/big"
 	"strings"
-	"unicode"
 
 	"github.com/anorebel/coin/internal/governance"
 	"github.com/anorebel/coin/internal/protocol"
 )
 
-func blankText(s string) bool {
-	return strings.TrimFunc(s, func(r rune) bool {
-		return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f)
-	}) == ""
-}
+func blankText(s string) bool { return governance.Blank(s) }
 
 // govErr maps governance outcomes onto stable ledger error codes.
 func govErr(err error) error {
@@ -107,6 +102,9 @@ func payloadActions(m map[string]any) ([]governance.Action, error) {
 	if !ok || len(items) == 0 {
 		return nil, txErr(CodeInvalidPayload, "actions must be a non-empty array")
 	}
+	if encoded, err := protocol.Encode(items); err != nil || len(encoded) > governance.MaxActionBytes {
+		return nil, txErr(CodeInvalidPayload, "actions are larger than %d bytes", governance.MaxActionBytes)
+	}
 	actions := make([]governance.Action, 0, len(items))
 	for i, item := range items {
 		am, ok := item.(map[string]any)
@@ -194,18 +192,15 @@ func (s *State) execVoteProposal(tx protocol.Tx, now uint64, r *Receipt) error {
 	if err != nil {
 		return err
 	}
-	power := s.votingPower()
-	weight, role, delegators := power.Ballot(tx.Signer)
-	if weight == 0 {
-		return txErr(CodeProposalPower, "no voting power for %s", tx.Signer)
-	}
 	st, err := s.Governance()
 	if err != nil {
 		return err
 	}
-	if err := st.CastBallot(id, tx.Signer, governance.Option(option), weight, role, delegators, now); err != nil {
+	if err := st.CastVote(id, tx.Signer, governance.Option(option), s.votingPower(), now); err != nil {
 		return govErr(err)
 	}
+	p, _ := st.Get(id)
+	weight := p.Votes[tx.Signer].Weight
 	if err := s.putGovernance(st); err != nil {
 		return err
 	}
@@ -260,6 +255,13 @@ func (s *State) execExecuteProposal(tx protocol.Tx, now uint64, r *Receipt) erro
 	// proposal as failed; the transaction itself succeeds so the outcome is
 	// observable on chain.
 	if execErr := st.Execute(id, now, s.governanceRegistry()); execErr != nil {
+		// State holds the stable code only. Error text may differ between
+		// implementations, and state is hashed; the receipt has the text.
+		p.ExecutionError = string(CodeInvalidPayload)
+		var ledgerErr *Error
+		if errors.As(govErr(execErr), &ledgerErr) {
+			p.ExecutionError = string(ledgerErr.Code)
+		}
 		if err := s.putGovernance(st); err != nil {
 			return err
 		}
@@ -309,6 +311,7 @@ func (s *State) governanceRegistry() *governance.Registry {
 	_ = registry.Register("set_treasury_budget", s.actionTreasuryBudget)
 	_ = registry.Register("set_shielded_policy", s.actionShieldedPolicy)
 	_ = registry.Register("install_shielded_circuit", s.actionInstallCircuit)
+	_ = registry.Register("enable_signature_suite", s.actionEnableSuite)
 	return registry
 }
 

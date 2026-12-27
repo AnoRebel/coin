@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/labstack/echo/v5"
@@ -16,6 +17,40 @@ import (
 	"github.com/anorebel/coin/internal/node"
 	"github.com/anorebel/coin/internal/workspace"
 )
+
+// Open event streams, in total and per caller. Each holds a connection and a
+// subscription for as long as the client likes.
+const (
+	maxStreams          = 4096
+	maxStreamsPerCaller = 256
+)
+
+type streamSlots struct {
+	mu    sync.Mutex
+	total int
+	by    map[string]int
+}
+
+func (s *streamSlots) open(caller string) (func(), error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.total >= maxStreams || s.by[caller] >= maxStreamsPerCaller {
+		return nil, apiErr(http.StatusTooManyRequests, "RATE_LIMITED", "too many open event streams")
+	}
+	if s.by == nil {
+		s.by = map[string]int{}
+	}
+	s.total++
+	s.by[caller]++
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.total--
+		if s.by[caller]--; s.by[caller] == 0 {
+			delete(s.by, caller)
+		}
+	}, nil
+}
 
 // eventCursor identifies the last event a client saw. Block streams use the
 // height; transaction streams add the position within the block so two
@@ -64,6 +99,11 @@ func writeEvent(w http.ResponseWriter, id, event string, payload any) {
 // and a cursor older than retention gets a cursor_expired event with the
 // earliest cursor before the replay starts.
 func (s *Server) events(c *echo.Context) error {
+	release, err := s.streams.open(rateKey(c))
+	if err != nil {
+		return err
+	}
+	defer release()
 	stream := c.QueryParamOr("stream", "blocks")
 	switch stream {
 	case "block", "blocks":

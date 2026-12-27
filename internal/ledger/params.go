@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
+	"github.com/anorebel/coin/internal/governance"
 	"github.com/anorebel/coin/internal/protocol"
 )
 
@@ -47,6 +48,9 @@ func (p Params) Validate() error {
 	}
 	if p.NativeMaxSupply == 0 || p.MaxBatchItems == 0 {
 		return fmt.Errorf("%w: zero parameter", protocol.ErrValidation)
+	}
+	if p.MaxTxValidity > governance.MaxPeriod || p.UnbondingSeconds > governance.MaxPeriod {
+		return fmt.Errorf("%w: period above %d seconds", protocol.ErrValidation, uint64(governance.MaxPeriod))
 	}
 	if p.MinFee > p.BaseFee {
 		return fmt.Errorf("%w: min_fee above base_fee", protocol.ErrValidation)

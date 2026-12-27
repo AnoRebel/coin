@@ -28,7 +28,7 @@ func submitShielded(t *testing.T, n *node.Node, signer *protocol.KeyPair, typ st
 	tx := protocol.Tx{
 		Version: 1, Network: testNetwork, Chain: "arne-devnet-1", Type: typ, Signer: signer.Address,
 		Nonce: account.Nonce, CreatedAt: now, ExpiresAt: now + 3600,
-		FeeAsset: protocol.NativeAsset(testNetwork), MaxFee: 10_000, Payload: payload,
+		FeeAsset: protocol.NativeAsset(testNetwork), MaxFee: protocol.DefaultMaxFee(typ, payload), Payload: payload,
 	}
 	if err := tx.Sign(signer); err != nil {
 		t.Fatal(err)

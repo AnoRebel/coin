@@ -73,7 +73,9 @@ class Member:
             _fail(GROUP, "member id")
         if len(self.identity) != 32:
             _fail(GROUP, "member identity")
-        if len(self.key) != 32:
+        try:
+            memo.check_public_key(self.key)
+        except memo.MemoError:
             _fail(GROUP, "member key")
 
 
@@ -284,11 +286,7 @@ def join(welcome: Welcome, member_id: str, seed: bytes) -> Group:
     member = _find_member(welcome.members, member_id)
     if member is None:
         _fail(MEMBER, "unknown member")
-    try:
-        public = memo.public_key(seed)
-    except memo.MemoError:
-        _fail(NOT_MEMBER, "not a group member")
-    if public != member.key:
+    if not memo.matches(seed, member.key):
         _fail(NOT_MEMBER, "not a group member")
     try:
         secret = memo.open_memo(seed, welcome.sealed)
@@ -325,11 +323,7 @@ def restore(state: State, member_id: str, seed: bytes) -> Group:
         if not group.secrets:
             _fail(NOT_MEMBER, "not a group member")
         return group
-    try:
-        public = memo.public_key(seed)
-    except memo.MemoError:
-        _fail(NOT_MEMBER, "not a group member")
-    if public != member.key:
+    if not memo.matches(seed, member.key):
         _fail(NOT_MEMBER, "not a group member")
     if group.epoch not in group.secrets:
         sealed = state.doc.wrapped.get(member_id)

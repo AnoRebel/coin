@@ -122,7 +122,7 @@ class Credential:
     not_after: int = 0
 
     def validate(self) -> None:
-        if not _IDENTIFIER.match(self.id):
+        if not _IDENTIFIER.fullmatch(self.id):
             _fail("invalid", "id must be 1..128 characters of [A-Za-z0-9_.:-]")
         if len(self.fingerprint) != 64 or any(
             char not in _LOWER_HEX for char in self.fingerprint

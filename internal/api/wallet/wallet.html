@@ -806,7 +806,7 @@ async function privateSubmit(event) {
     const toOwner = mod.fromHex($("private-to").value.trim());
     if (toOwner.length !== 48) throw new Error("owner key must be 48 bytes of hex");
     const toIncoming = mod.fromHex($("private-incoming-key").value.trim());
-    if (toIncoming.length !== 32) throw new Error("incoming key must be 32 bytes of hex");
+    if (toIncoming.length !== 1216 && toIncoming.length !== 32) throw new Error("that is not a full incoming key; copy it again from their private pool card");
 
     const { picked, total } = pickPoolNotes(asset, amount);
     const outputs = [{ asset, amount, owner: toOwner, rcm: crypto.getRandomValues(new Uint8Array(32)) }];

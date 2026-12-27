@@ -211,3 +211,34 @@ func TestABCISpans(t *testing.T) {
 		t.Fatal("rejected transaction span does not carry abci.rejected=true")
 	}
 }
+
+// TestProposalProofLimit refuses a block that asks for more proof checking than
+// a node can finish in time.
+func TestProposalProofLimit(t *testing.T) {
+	app, funder := newApp(t)
+	block := func(outputs int) abci.ProcessProposalStatus {
+		tx := protocol.Tx{
+			Version: 1, Network: testNet, Chain: app.node.Status().Chain, Type: protocol.TxShield,
+			Signer: funder.Address, CreatedAt: 1, FeeAsset: protocol.NativeAsset(testNet),
+			Payload: map[string]any{"outputs": make([]any, outputs)},
+		}
+		for i := range outputs {
+			tx.Payload["outputs"].([]any)[i] = map[string]any{}
+		}
+		if err := tx.Sign(funder); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := protocol.Encode(tx.ToCBOR())
+		if err != nil {
+			t.Fatal(err)
+		}
+		half, _ := app.ProcessProposal(context.Background(), &abci.ProcessProposalRequest{Txs: [][]byte{raw, raw}})
+		return half.Status
+	}
+	if got := block(protocol.MaxBlockShieldedOutputs / 2); got != abci.PROCESS_PROPOSAL_STATUS_ACCEPT {
+		t.Fatalf("block at the limit: %v", got)
+	}
+	if got := block(protocol.MaxBlockShieldedOutputs/2 + 1); got != abci.PROCESS_PROPOSAL_STATUS_REJECT {
+		t.Fatalf("block above the limit: %v", got)
+	}
+}

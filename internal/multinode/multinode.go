@@ -176,7 +176,7 @@ func (c *Cluster) Start(makeApp func(index int) (abci.Application, func() error,
 		}
 		_ = closer // the caller owns app lifetime
 		cmtNode, err := cmtnode.NewNode(context.Background(), n.Config, n.PV, n.NodeKey,
-			cmtproxy.NewLocalClientCreator(app), cmtnode.DefaultGenesisDocProviderFunc(n.Config),
+			cmtproxy.NewConnSyncLocalClientCreator(app), cmtnode.DefaultGenesisDocProviderFunc(n.Config),
 			cmtcfg.DefaultDBProvider, cmtnode.DefaultMetricsProvider(n.Config.Instrumentation), logger)
 		if err != nil {
 			stopAll(started)

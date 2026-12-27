@@ -17,6 +17,7 @@ import (
 
 	"github.com/anorebel/coin/internal/ledger"
 	"github.com/anorebel/coin/internal/node"
+	"github.com/anorebel/coin/internal/protocol"
 	"github.com/anorebel/coin/internal/telemetry"
 )
 
@@ -37,6 +38,7 @@ func NewApp(n *node.Node, network, chain string, maxTxs int) *App {
 	if maxTxs <= 0 {
 		maxTxs = 500
 	}
+	n.UseConsensus()
 	return &App{
 		BaseApplication: abci.NewBaseApplication(), node: n,
 		network: network, chain: chain, maxTxs: maxTxs,
@@ -58,7 +60,7 @@ func (a *App) Info(ctx context.Context, _ *abci.InfoRequest) (*abci.InfoResponse
 	span.SetAttributes(attribute.Int64("abci.height", int64(st.Height)))
 	return &abci.InfoResponse{
 		Data:             "arne/1",
-		Version:          "0.2.0",
+		Version:          "0.3.0",
 		AppVersion:       1,
 		LastBlockHeight:  int64(st.Height),
 		LastBlockAppHash: a.node.Root(),
@@ -149,13 +151,19 @@ func (a *App) PrepareProposal(ctx context.Context, req *abci.PrepareProposalRequ
 
 // ProcessProposal accepts a block whose transactions all decode for this
 // network. Invalid transactions are allowed to fail during execution (they pay
-// their fee and roll back the rest), so this only rejects malformed data.
+// their fee and roll back the rest), so this only rejects malformed data and
+// blocks with more shielded outputs than a node can verify in time.
 func (a *App) ProcessProposal(ctx context.Context, req *abci.ProcessProposalRequest) (*abci.ProcessProposalResponse, error) {
 	_, span := a.start(ctx, "abci.process_proposal",
 		attribute.Int("abci.tx_count", len(req.Txs)))
 	defer span.End()
+	outputs := 0
 	for _, raw := range req.Txs {
-		if _, err := a.node.DecodeTx(raw); err != nil {
+		tx, err := a.node.DecodeTx(raw)
+		if err == nil {
+			outputs += protocol.ShieldedOutputs(tx.Type, tx.Payload)
+		}
+		if err != nil || outputs > protocol.MaxBlockShieldedOutputs {
 			span.SetAttributes(attribute.Bool("abci.rejected", true))
 			return &abci.ProcessProposalResponse{Status: abci.PROCESS_PROPOSAL_STATUS_REJECT}, nil
 		}

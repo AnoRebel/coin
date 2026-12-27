@@ -55,6 +55,10 @@ def read_schema_version(directory: str | Path) -> int:
     return int(json.loads(path.read_text())["version"]) if path.exists() else 0
 
 
+class ConsensusError(Exception):
+    """A consensus engine owns block production on this node."""
+
+
 @dataclass
 class Config:
     network: str
@@ -387,6 +391,10 @@ class Node:
         # When consensus owns the mempool, submit forwards an admitted
         # transaction there instead of keeping it here (see arne.abci).
         self.submit: Callable[[bytes], None] | None = None
+        # Set when an external engine owns block production.
+        self.consensus = False
+        # One range proof check at a time outside the lock.
+        self._proof_slot = threading.Lock()
         self.webhook_dispatcher: webhook_codec.Dispatcher | None = None
         if cfg.webhooks:
             if cfg.webhook_seed is None:
@@ -436,6 +444,14 @@ class Node:
                 f"state {height} root {root.hex()}"
             )
 
+    def _keep_receipt(self, tx_hash: str, receipt: ledger.Receipt) -> None:
+        """Index a receipt by hash. A proposer can put an executed transaction in a
+        later block, where it fails on its used nonce; that failure must not hide
+        the payment that was made."""
+        old = self.receipts.get(tx_hash)
+        if old is None or receipt.success or not old.success:
+            self.receipts[tx_hash] = receipt
+
     def _load_blocks(self) -> None:
         for height in range(1, self.state.height() + 1):
             block = self.store.block(height)
@@ -444,7 +460,7 @@ class Node:
             self.blocks[height] = block
             for index, tx_hash in enumerate(block.tx_hashes):
                 if index < len(block.receipts):
-                    self.receipts[tx_hash] = block.receipts[index]
+                    self._keep_receipt(tx_hash, block.receipts[index])
             self._index_block(block)
 
     # --- queries ---
@@ -464,6 +480,7 @@ class Node:
                 "time": self.state.block_time(), "mempool": len(self.mempool),
                 "halted": self.halted, "devnet": self.cfg.devnet,
                 "protocol_version": PROTOCOL_VERSION,
+                "signature_suites": self.state.signature_suites(),
             }
 
     def block(self, height: int) -> ledger.Block | None:
@@ -548,6 +565,7 @@ class Node:
             tx.validate()
         except (cbor.CBORError, types.ValidationError, types.SignatureError) as exc:
             raise ledger.LedgerError(ledger.INVALID_SCHEMA, f"decode: {exc}") from exc
+        self._check_proofs(tx)
         with self._lock:
             if self.halted:
                 raise ledger.InvariantError(f"node is halted: {self.halted}")
@@ -570,11 +588,36 @@ class Node:
         self.submit(raw)
         return tx_hash
 
+    def _check_proofs(self, tx: types.Tx) -> None:
+        """Verify range proofs before the node lock is taken.
+
+        The slow part then never holds up consensus; the results are remembered
+        and used again under the lock. A transaction that cannot pay or has a used
+        nonce is skipped, because the ledger refuses it before it looks at a proof.
+        """
+        units = types.base_fee_units(tx.tx_type, tx.payload)
+        if units == 1:
+            return
+        with self._lock:
+            fee = self.state.params.base_fee * units + tx.priority_fee
+            pays = tx.max_fee >= fee and self.state.balance(tx.signer, tx.fee_asset) >= fee
+            fresh = tx.nonce >= self.state.nonce(tx.signer)
+        if not pays or not fresh:
+            return
+        try:
+            tx.validate()
+            tx.verify()
+        except (types.ValidationError, types.SignatureError):
+            return
+        with self._proof_slot:
+            ledger.warm_proofs(tx)
+
     def simulate(self, raw: bytes) -> ledger.Receipt:
         try:
             tx = types.Tx.from_cbor(cbor.decode_map(raw))
         except (cbor.CBORError, types.ValidationError) as exc:
             raise ledger.LedgerError(ledger.INVALID_SCHEMA, f"decode: {exc}") from exc
+        self._check_proofs(tx)
         with self._lock:
             return self.state.simulate_tx(tx, int(time.time()), self.state.height() + 1)
 
@@ -594,6 +637,7 @@ class Node:
 
     def check_raw(self, raw: bytes) -> None:
         tx = self.decode_tx(raw)
+        self._check_proofs(tx)
         with self._lock:
             if self.halted:
                 raise ledger.InvariantError(f"node is halted: {self.halted}")
@@ -625,7 +669,7 @@ class Node:
             now = int(time.time())
             height = self.state.height() + 1
             out: list[bytes] = []
-            size = 0
+            size = outputs = 0
             # Plan on top of the transactions already chosen, then undo it.
             self.state.begin()
             try:
@@ -637,8 +681,12 @@ class Node:
                     raw = by_hash[tx.hash()]
                     if max_bytes > 0 and size + len(raw) > max_bytes:
                         continue
+                    proofs = types.shielded_outputs(tx.tx_type, tx.payload)
+                    if outputs + proofs > types.MAX_BLOCK_SHIELDED_OUTPUTS:
+                        continue
                     if not self.state.try_tx(tx, now, height):
                         continue
+                    outputs += proofs
                     out.append(raw)
                     size += len(raw)
                     expected[tx.signer] = tx.nonce + 1
@@ -679,12 +727,14 @@ class Node:
             self.blocks[block.height] = block
             for index, tx_hash in enumerate(block.tx_hashes):
                 if index < len(block.receipts):
-                    self.receipts[tx_hash] = block.receipts[index]
+                    self._keep_receipt(tx_hash, block.receipts[index])
             self._index_block(block)
             self._pending = None
             self._publish(block, block.receipts)
 
     def produce_block(self, now: int | None = None) -> ledger.Block:
+        if self.consensus:
+            raise ConsensusError("consensus produces blocks on this node")
         with self._lock:
             if self.halted:
                 raise ledger.InvariantError(f"node is halted: {self.halted}")
@@ -715,7 +765,7 @@ class Node:
             self.blocks[block.height] = block
             for index, tx_hash in enumerate(block.tx_hashes):
                 if index < len(receipts):
-                    self.receipts[tx_hash] = receipts[index]
+                    self._keep_receipt(tx_hash, receipts[index])
             self._index_block(block)
             self._publish(block, receipts)
             return block

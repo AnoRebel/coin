@@ -32,14 +32,15 @@ func main() {
 	flag.Parse()
 
 	files := map[string][]byte{
-		"cbor.json":     marshal(cborVectors()),
-		"keys.json":     marshal(keyVectors()),
-		"smt.json":      marshal(smtVectors()),
-		"ledger.json":   marshal(ledgerVectors()),
-		"tx.json":       marshal(txVectors()),
-		"memo.json":     marshal(memoVectors()),
-		"shielded.json": marshal(shieldedVectors()),
-		"supply.json":   marshal(supplyVectors()),
+		"cbor.json":           marshal(cborVectors()),
+		"keys.json":           marshal(keyVectors()),
+		"smt.json":            marshal(smtVectors()),
+		"ledger.json":         marshal(ledgerVectors()),
+		"tx.json":             marshal(txVectors()),
+		"hybrid_account.json": marshal(hybridAccountVectors()),
+		"memo.json":           marshal(memoVectors()),
+		"shielded.json":       marshal(shieldedVectors()),
+		"supply.json":         marshal(supplyVectors()),
 	}
 	if *check {
 		if stale := verify(dir, files); stale > 0 {
@@ -79,6 +80,59 @@ func verify(dir string, files map[string][]byte) int {
 		}
 	}
 	return stale
+}
+
+// hybridAccountVectors pins the hybrid address derived from a mnemonic, a signed
+// transfer, and the state roots around it on a network that enables the suite.
+func hybridAccountVectors() map[string]any {
+	const network = "arne:devnet"
+	chain, _ := protocol.ChainID(network)
+	native := protocol.NativeAsset(network)
+	base, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+	if err != nil {
+		panic(err)
+	}
+	kp := base.Hybrid()
+	st, err := ledger.NewGenesis(ledger.Genesis{
+		Network: network, Chain: chain, Time: 1_700_000_000, Params: ledger.DefaultParams(),
+		Allocations:     []ledger.Allocation{{Address: kp.Address, Asset: native, Amount: 1_000_000_000}},
+		SignatureSuites: []string{protocol.SuiteHybrid},
+	})
+	if err != nil {
+		panic(err)
+	}
+	genesisRoot := st.Root()
+	tx := protocol.Tx{
+		Version: protocol.CurrentTxVersion, Network: network, Chain: chain,
+		Type: protocol.TxTransfer, Signer: kp.Address,
+		CreatedAt: 1_700_000_000, ExpiresAt: 1_700_003_600,
+		FeeAsset: native, MaxFee: 1_000,
+		Payload: map[string]any{"to": base.Address, "asset": native, "amount": uint64(1_000_000)},
+	}
+	if err := tx.Sign(kp); err != nil {
+		panic(err)
+	}
+	signed, err := protocol.Encode(tx.ToCBOR())
+	if err != nil {
+		panic(err)
+	}
+	hash, err := tx.Hash()
+	if err != nil {
+		panic(err)
+	}
+	_, receipts, err := st.ApplyBlock([]protocol.Tx{tx}, 1_700_000_100, 1, kp.Address)
+	if err != nil || !receipts[0].Success {
+		panic(fmt.Sprint("hybrid transfer: ", err, receipts))
+	}
+	root := st.Root()
+	return map[string]any{
+		"mnemonic": mnemonic, "suite": protocol.SuiteHybrid,
+		"ed25519_address": base.Address, "address": kp.Address,
+		"tx_cbor": hex.EncodeToString(signed), "tx_hash": hash,
+		"block_time": 1_700_000_100, "genesis_amount": 1_000_000_000,
+		"genesis_root": hex.EncodeToString(genesisRoot[:]),
+		"state_root":   hex.EncodeToString(root[:]),
+	}
 }
 
 // txVectors pins the transaction envelope bytes, hash, and closed-schema
@@ -144,6 +198,11 @@ func txVectors() map[string]any {
 	}
 }
 
+// hybridMemo is one version 2 envelope for "invoice 42". Hybrid sealing always
+// uses fresh randomness, so the vector pins a sealed memo every implementation
+// must open instead of bytes they must reproduce.
+const hybridMemo = "a261760262637459047afb5403111f9d597d184c947d11293b01b49dd0815dae7cfd4636516586db3eb8aab536f53b2fd76ac59a9e718ba404d77fce0c6397253cf053378f3af73beaef213076ad8986d26febd2a42b060018179520746306d7e808e2e7f9ca70c04cbb28406fd2a0cadd20a0ac92ca4455d899bfc2f54d2ea43b92909190b6e36eefecb85c0c7b0460b4257170ce5f1e42fbb4cf903ba3ecec1d79cd2383697a8f77a9ff649d85caab164089eb6c8d7416d3284a368964200146f3ee0d5b837bd077d313c87512fbff686caa5bac1f80dacfbf6e04b37b8fb756f9772305e33c3f3c5c37d103aff16eabd42a6a6f053b6f9f735a6bb3ddd385dc4cd40c77855f5d9169cf5a8dfa118602c41ef20dd768ad0d1bd02a9f1adc0074419f096f99ba8ec3c9265135d8dac55f491e6f483e3de54df8c09ba98b4c9cd12ce0c560df1df8b3eae20b590d925f058da2ffee02bf8dc03f40ee9c36815dc7f449134618e20cce30a44c9a1d7f90d7c64c424fc7085c8ceb1bc33ecd76e316b8b168784fc459c3f65ffbfe5256487dd1504b5765f882cac4ec488e7566107fe24b7b79a42c1859be6210c8d26e4a16ef98658e57bdc0ba59f7d63c8d4d517095b42f0640673a98c677e41986e8e650596332df10eb53159d80bea60450980083891bf2edf518b416e3257c7fef59855e231126bfb66cdf81d29c0aa7e7a422fca92ad4c09daee366e5ab93a180c92bc0eb3b12de8bebb854948ae9f6d5b96d4819d88dd56a130a5f23bf8263941762a43f69e380d804e8de143d51148c4d85d55b99ef4a35711191b2da70390c0ba10740e1628d0c9f373928466c368c1ec58be2991a6b292e16de2b4ec5561d6f842ebe8ec8c7c74e4336b93b8faa51913319810eb89d1d3bef708cd691cefecccf5427cea699ae028bb32a38812bada4ed6bc6c74ecac739860223eae6548ea10d1a2c84185d894d7b4c98f0e81c1b7ce8b70119afe4fc9c38520e321bfcd8752d0d5f4af32b87dd7df579eccdd7fdf2c615c1c1c06a7cb15b51b315beb2769b6a4b8846ce0c424d310fc3450b7a01d2e352c5af8a094b9bbd475db9545331506330c0379056c0ad4330564334a369432c1637f90b8cda79876d8edb72f74e83befc1290f8f706fcd5bcd2d6d8bc84b2d85923425482abbd12dc9945407e10899ded1dc8ee06c011eeecdb87571960141a908d923f369384f9ee166c76499ba7037dbd6b76386c0b61e430f7b05f11b9c8fd302b17357a29976064a3c65f9ab4389524dceaefdd27c16ff3da76f7174514237f7464464cca2005ed04c1d00c5c1c9953af40bfe62f79691e04294660f3eda2f6472c9a079241372492b3ba7dd5d038252999d48b0a8c12959f670207cc2d9b66674989f21ac0d387d9231a02e4d69f64a43562e365f36982a6fb3d2a3ca23ef73e4a6735d877385e613b51fabaf5cd8609156320ef970e054d196879f09d2ec6c8f73c05927fc86f755a241e5ef3fa654f6dc9ec3b3f2c162203870038fe84cda3d7eabc886597e46d933bbae547ffe1ecc6495791f3cbc75c7acc3ed9a3561009a6b50d096c60f983d79206603b9ff17dc204226a6848d268f71d65f21178ed03"
+
 // memoVectors pins key derivation and ciphertext bytes with fixed entropy so
 // both implementations can decrypt and reproduce the same sealed memo.
 func memoVectors() map[string]any {
@@ -153,7 +212,7 @@ func memoVectors() map[string]any {
 		panic(err)
 	}
 	seed := recipient.Private.Seed()
-	pub, err := arnememo.PublicKey(seed)
+	pub, err := arnememo.LegacyPublicKey(seed)
 	if err != nil {
 		panic(err)
 	}
@@ -169,8 +228,22 @@ func memoVectors() map[string]any {
 	if err != nil {
 		panic(err)
 	}
+	hybridPub, err := arnememo.PublicKey(seed)
+	if err != nil {
+		panic(err)
+	}
+	hybridSealed, err := hex.DecodeString(hybridMemo)
+	if err != nil {
+		panic(err)
+	}
+	if plain, err := arnememo.Open(seed, hybridSealed); err != nil || string(plain) != "invoice 42" {
+		panic("pinned hybrid memo does not open")
+	}
 	return map[string]any{
-		"mnemonic": mnemonic, "network": network, "recipient_index": 1,
+		"hybrid_public":  hex.EncodeToString(hybridPub),
+		"hybrid_sealed":  hybridMemo,
+		"recipient_seed": hex.EncodeToString(seed),
+		"mnemonic":       mnemonic, "network": network, "recipient_index": 1,
 		"recipient_public": hex.EncodeToString(pub),
 		"plaintext":        "invoice 42",
 		"ephemeral_seed":   hex.EncodeToString(ephemeral),
@@ -473,7 +546,7 @@ func supplyVectors() map[string]any {
 			Version: protocol.CurrentTxVersion, Network: network, Chain: chain,
 			Type: typ, Signer: keys[signer].Address, Nonce: nonce,
 			CreatedAt: now, ExpiresAt: 1_700_003_600,
-			FeeAsset: protocol.NativeAsset(network), MaxFee: 10_000, Payload: payload,
+			FeeAsset: protocol.NativeAsset(network), MaxFee: protocol.DefaultMaxFee(typ, payload), Payload: payload,
 		}
 		if err := tx.Sign(keys[signer]); err != nil {
 			panic(err)
@@ -850,7 +923,7 @@ func ledgerVectors() map[string]any {
 		Owner: aliceSpend.Owner(), Rcm: [32]byte{1},
 	}
 	aliceOut, err := shielded.BuildOutput(
-		aliceNote, aliceSpend.IncomingKey().Public(), nil, detStream("ledger-shield-output"),
+		aliceNote, aliceSpend.IncomingKey().LegacyPublic(), nil, detStream("ledger-shield-output"),
 	)
 	if err != nil {
 		panic(err)
@@ -868,7 +941,7 @@ func ledgerVectors() map[string]any {
 		Owner: bobSpend.Owner(), Rcm: [32]byte{2},
 	}
 	bobOut, err := shielded.BuildOutput(
-		bobNote, bobSpend.IncomingKey().Public(), nil, detStream("ledger-transfer-bob"),
+		bobNote, bobSpend.IncomingKey().LegacyPublic(), nil, detStream("ledger-transfer-bob"),
 	)
 	if err != nil {
 		panic(err)
@@ -878,7 +951,7 @@ func ledgerVectors() map[string]any {
 		Owner: aliceSpend.Owner(), Rcm: [32]byte{3},
 	}
 	changeOut, err := shielded.BuildOutput(
-		changeNote, aliceSpend.IncomingKey().Public(), nil, detStream("ledger-transfer-change"),
+		changeNote, aliceSpend.IncomingKey().LegacyPublic(), nil, detStream("ledger-transfer-change"),
 	)
 	if err != nil {
 		panic(err)
@@ -1078,7 +1151,7 @@ func shieldedVectors() map[string]any {
 	}
 
 	const sealPrefix = "arne-shielded-seal-1"
-	envelope, err := shielded.SealNote(notes[1], spend.IncomingKey().Public(), auditor.Public(), detStream(sealPrefix))
+	envelope, err := shielded.SealNote(notes[1], spend.IncomingKey().LegacyPublic(), auditor.LegacyPublic(), detStream(sealPrefix))
 	if err != nil {
 		panic(err)
 	}
@@ -1087,7 +1160,7 @@ func shieldedVectors() map[string]any {
 	outputOut := make([]any, 2)
 	for i := 0; i < 2; i++ {
 		prefix := fmt.Sprintf("arne-shielded-output-%d", i)
-		outputs[i], err = shielded.BuildOutput(notes[i], spend.IncomingKey().Public(), auditor.Public(), detStream(prefix))
+		outputs[i], err = shielded.BuildOutput(notes[i], spend.IncomingKey().LegacyPublic(), auditor.LegacyPublic(), detStream(prefix))
 		if err != nil {
 			panic(err)
 		}
@@ -1195,8 +1268,8 @@ func shieldedVectors() map[string]any {
 		"bindings":     bindings,
 		"nullifiers":   nullifiers,
 		"spend_proofs": proofs,
-		"recipient":    hex.EncodeToString(spend.IncomingKey().Public()),
-		"auditor":      hex.EncodeToString(auditor.Public()),
+		"recipient":    hex.EncodeToString(spend.IncomingKey().LegacyPublic()),
+		"auditor":      hex.EncodeToString(auditor.LegacyPublic()),
 		"sealed":       map[string]any{"rng": sealPrefix, "envelope": hex.EncodeToString(envelope)},
 		"outputs":      outputOut,
 		"balance": map[string]any{

@@ -170,9 +170,52 @@ changes a payment; trailing zeros are fine.
 
 `connector run` settles every `*.xml` file that appears in an inbox directory,
 which matches how most banks deliver `pacs.008` files (SFTP or a shared drop).
-Each file is moved to `done/` or `failed/` after one attempt, so a restart
-cannot pay the same file twice. A failed file is retried only if the move itself
-failed and it is still in the inbox.
+A paid file moves to `done/` and a refused one to `failed/`. A payment whose
+outcome is not known yet stays in the inbox, and the connector waits for it
+before it pays anything else. If a file cannot be moved, the connector stops.
+
+### Never paying twice
+
+Before a payment is submitted, the connector writes it to a journal directory:
+`<inbox>/limits.payments` for `connector run` (next to the `--state` file) and
+`<config>.payments` for `connector settle` (`--journal` overrides it). The entry
+holds the signed transaction and is keyed by the network, the debtor's bank,
+`MsgId`, and `EndToEndId`.
+
+- The same message settled again returns the first payment, marked
+  `"duplicate": true`, and sends nothing.
+- Different content under the same IDs is refused.
+- After a crash, a timeout, or a lost reply, the connector looks up the receipt
+  and, if there is none, sends the same signed transaction again. The ledger
+  accepts a nonce once, so it cannot pay twice.
+- A payment is given up only when the node's latest block is past its expiry and
+  its nonce is still unused. Its exposure is then released. Ask one node you
+  trust: behind a load balancer, the two answers could come from different nodes.
+- A failed receipt closes a payment only if a fee was charged. A failure without
+  a fee did not use the nonce, so the payment stays open.
+- One process at a time can use a journal; another one is told it is in use.
+- An unreadable journal file stops all payments until you have looked at it.
+
+`connector run` and `connector settle` keep separate journals and exposure
+records by default, so send a message through only one of them: a message sent
+through each is paid twice. A message counts as the same on one network whichever
+account signs it, so changing the signing account is safe.
+
+If a payment stays open, the error names its transaction and its
+`<key>.open.json` file. Look the transaction up first with
+`GET /v1/transactions/<hash>` or `arned history`. Delete
+the file only when you know the payment did not and will not happen.
+
+Put one document in each file. If a file holds two, the Go connector may settle
+the first and ignore the second.
+
+A dishonest validator can include a paid transaction again. The repeat fails
+without a fee and can appear in account history, live events, and webhooks. Look
+the payment up by its transaction hash before you treat such a failure as final.
+
+Keep the journal with the connector's state and back it up: deleting it removes
+this protection. Use one signing account per connector, and do not send other
+transactions from that account.
 
 ```sh
 export ARNE_API=http://127.0.0.1:8080
@@ -203,11 +246,11 @@ own state and is not part of the node:
 
 | Metric | Meaning |
 | --- | --- |
-| `arne_connector_settlements_total{result="settled"\|"failed"}` | Files processed, by outcome |
-| `arne_connector_settlement_duration_seconds` | Time from reading a file to a submitted transaction |
+| `arne_connector_settlements_total{result="settled"\|"duplicate"\|"pending"\|"failed"}` | Attempts, by outcome |
+| `arne_connector_settlement_duration_seconds` | Time from reading a file to a confirmed payment |
 | `arne_connector_exposure_base_units{asset}` | Exposure held by settled payments, in base units |
 
-A payment is only "settled" in the metric once the node accepted the
+A payment is only "settled" in the metric once the ledger executed the
 transaction. Reservations are not released after a successful submit; that is
 what bounds the connector's cumulative exposure.
 
@@ -260,7 +303,8 @@ docker compose -f deploy/docker-compose.yml exec -T connector \
   arned connector enqueue --inbox /inbox < spec/vectors/iso20022/pacs008.xml
 ```
 
-It moves to `done/` or `failed/` after one attempt.
+It moves to `done/` once the ledger has executed the payment, or to `failed/`
+if it was refused.
 
 For Kubernetes, `deploy/helm/arne` deploys the node and, with
 `connector.enabled=true`, one connector replica, its config, and an inbox

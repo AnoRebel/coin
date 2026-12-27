@@ -89,7 +89,8 @@ arned memo seal --recipient <bob-memo-public-key> --text "wire reference 9981"
 arned memo open --mnemonic "$BOB_MNEMONIC" --sealed <sealed-hex>
 ```
 
-Memos are opt-in: attach the sealed value with `--memo-to <bob-public-key>` on
+The public key is 2,432 characters long, because it protects memos against
+future quantum computers. Memos are opt-in: attach the sealed value with `--memo-to <bob-public-key>` on
 `arned pay`. The plaintext never reaches the chain or the API.
 
 ## 5. Private payments (shielded pool)

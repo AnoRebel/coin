@@ -8,8 +8,6 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-
-	"github.com/anorebel/coin/internal/protocol"
 )
 
 type historyEntry struct {
@@ -41,7 +39,7 @@ func historyCmd() *cobra.Command {
 		Short: "List an account's transactions, newest first",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if address == "" {
-				kp, err := protocol.KeyPairFromMnemonic(mnemonic, "", 0, 0, 0, network)
+				kp, err := walletKey(mnemonic, 0, network)
 				if err != nil {
 					return err
 				}

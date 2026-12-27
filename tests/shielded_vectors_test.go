@@ -244,14 +244,14 @@ func TestShieldedVector(t *testing.T) {
 		}
 	}
 
-	if hex.EncodeToString(spend.IncomingKey().Public()) != f.Recipient {
+	if hex.EncodeToString(spend.IncomingKey().LegacyPublic()) != f.Recipient {
 		t.Fatal("recipient key differs")
 	}
 	auditor, err := shielded.NewAuditorKey(mustHex(t, f.AuditorSeed))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if hex.EncodeToString(auditor.Public()) != f.Auditor {
+	if hex.EncodeToString(auditor.LegacyPublic()) != f.Auditor {
 		t.Fatal("auditor key differs")
 	}
 	envelope := mustHex(t, f.Sealed.Envelope)
@@ -275,7 +275,7 @@ func TestShieldedVector(t *testing.T) {
 			D: mustHex(t, o.D), Proof: mustHex(t, o.Proof), Enc: mustHex(t, o.Enc),
 		}
 		outputs[i] = out
-		built, err := shielded.BuildOutput(notes[i], spend.IncomingKey().Public(), nil, vectorStream(o.RNG))
+		built, err := shielded.BuildOutput(notes[i], spend.IncomingKey().LegacyPublic(), nil, vectorStream(o.RNG))
 		if err != nil {
 			t.Fatal(err)
 		}
