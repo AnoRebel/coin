@@ -17,7 +17,6 @@ import httpx
 from . import cbor, types
 from .keys import KeyPair, keypair_from_mnemonic, new_keypair
 
-DEFAULT_FEE = 10_000
 DEFAULT_TTL = 3600
 
 
@@ -255,7 +254,7 @@ class Wallet:
             chain=types.chain_id(self.network), tx_type=tx_type, signer=self.address,
             nonce=nonce, created_at=now, expires_at=now + ttl,
             fee_asset=self.fee_asset or types.native_asset(self.network),
-            max_fee=self.max_fee or DEFAULT_FEE, priority_fee=self.priority_fee,
+            max_fee=self.max_fee or types.default_max_fee(tx_type, payload), priority_fee=self.priority_fee,
             payload=dict(payload),
         )
         tx.sign(self.keypair)

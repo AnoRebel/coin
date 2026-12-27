@@ -6,12 +6,75 @@ informational; these three identifiers decide whether components interoperate.
 
 | Component | Current |
 | --- | --- |
-| Release | `0.2.0` |
+| Release | `0.3.0` |
 | Protocol | `arne/1` |
 | Transaction envelope | `1` |
 | Storage schema | `2` |
 | REST API | `v1` |
 | gRPC API | `arne.v1` (`spec/proto/arne/v1/node.proto`) |
+
+## Changes in 0.3.0
+
+`0.3.0` differs from `0.2.0` in rules that every node on a network must share:
+
+- `memo_enc` accepts version 2 (hybrid) envelopes as well as version 1.
+- A shielded output envelope may be up to 3,072 bytes instead of 512.
+- Channel groups accept members with 1,216-byte memo keys.
+- Governance or the genesis can enable the `hybrid-ed25519-mldsa65-v1` account
+  suite. It is off by default, and Ed25519 accounts keep working either way.
+- A transaction carries exactly one signature.
+- The Python node refuses curve points outside the prime-order group, scalars that
+  are not 32 bytes, uppercase addresses, and loosely typed asset fields. The Go
+  node already did.
+- Each shielded output adds 100 base fees (0.001 ARCE at the default fee), so
+  `max_fee` must be higher than before for `shield`, `shielded_transfer`, and
+  `unshield` with change.
+- A shielded note is spent once, whatever nullifier is presented, and shielding
+  takes the funds before it checks proofs.
+- A proposal title is at most 256 bytes and its actions 16 KiB. The 100 most
+  recent finished proposals are kept; older ones are pruned, except executed code
+  upgrades.
+- A delegator who already voted is left out of the delegate's ballot. Before, it
+  blocked the delegate's vote.
+- A failed proposal stores its error code in `execution_error`, not the message.
+- Upgrade plan fields must be text and are no longer trimmed. A policy document
+  set by governance must be plain ASCII JSON without escapes, repeated keys, or
+  stray nulls.
+- The minimum proposal deposit doubles for every 25 unfinished proposals, and
+  governance, unbonding, and transaction-validity periods are at most ten years.
+- A block holds at most 16 shielded outputs.
+- State proofs of absence carry `leaf_path` and `leaf_value`. A verifier must
+  check them, so older SDKs should not be used to verify absence.
+
+These changes affect operators and clients, not the chain state:
+
+- `POST /v1/transactions/simulate` needs the `write` scope when credentials are
+  configured. `POST /v1/blocks/produce` answers `409 CONSENSUS` on a validator.
+- A `/rpc` batch holds at most 50 calls, and each call after the first costs a
+  rate-limit token.
+- `arned start --app-cmd` refuses flags the Python API does not support, such as
+  TLS and rate limits. It used to ignore them, `--api-key` included.
+- Consortium networks start and enforce `--p2p-allowlist`. Every member's node ID
+  must be listed.
+- `arned signer` refuses to sign raw bytes and locks its state file.
+- The connector journals payments in `<state>.payments`. Settling a message again
+  returns the first payment. Empty the inbox before upgrading, because payments
+  made by an older connector are not in the journal.
+- ISO 20022 messages with another namespace, repeated payment elements, elements
+  nested in a value, unexpected attributes, spaces around a value, a DTD, or an
+  encoding other than UTF-8 are refused.
+- A genesis with unknown, wrongly cased, repeated, null, or missing fields is
+  refused. Check yours with `arned genesis review`.
+- The Compose stack publishes its APIs on `127.0.0.1` only.
+
+**Upgrade Python nodes that hold shielded funds now.** Python nodes up to `0.2.0`
+can accept a second spend of a shielded note. After upgrading, compare state
+roots with a Go node.
+
+A `0.2.0` node and a `0.3.0` node can therefore disagree on the chain state.
+Upgrade every validator together, before anyone shares a new memo or incoming
+key. Existing memos, notes, groups, and 32-byte keys keep working, and there is
+no storage migration.
 
 ## Release matrix
 
@@ -23,11 +86,13 @@ networks are supported.
 <!-- matrix:begin -->
 | Release | Protocol | Transaction | Storage schema | REST | gRPC | Interoperates with |
 | --- | --- | --- | --- | --- | --- | --- |
+| `0.3.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.2.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.1.2` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.1.1` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.1.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 
+- **0.3.0**: Security release with breaking consensus rules: upgrade all validators together, and upgrade Python nodes that hold shielded funds first, because Python nodes up to 0.2.0 can accept a second spend of a shielded note. Afterwards compare state roots between nodes. The full list of changed rules is under "Changes in 0.3.0" above. No storage migration is needed, and existing accounts, memos, notes, and 32-byte keys keep working. New: hybrid post-quantum memo encryption, opt-in hybrid accounts (off until governance or the genesis enables them), a fee per shielded output, and a connector payment journal. Before upgrading: run `arned genesis review`, take a backup, empty the connector inbox, list every member's node ID in `--p2p-allowlist` on consortium networks, and give callers of the simulate endpoint a `write` key.
 - **0.2.0**: Breaking consensus arithmetic: governance tallies, voter caps, upgrade adoption, staking, rewards, slashing, fee splits, genesis supply checks, and mint caps are exact for all 64-bit amounts; Go nodes that wrapped previously can disagree on proposals above 9.2e15 total power, so validators must upgrade together. No storage schema, transaction format, or protocol identifier changed. Pre-upgrade checks: run `arned genesis review`; list past decided proposals whose total power exceeded 9.2e15 and coordinate an export and restart if any outcome changes; give `/rpc` submitters a `write` key (and workspace `payment.write` where configured); configure an EVM bridge limit for every asset; finish keyed retries before upgrading (idempotency scopes now use the full credential identity); and take a backup. Also breaking: `/rpc` `arne_sendRawTransaction` now requires the same authorization and is audited; over-cap genesis files are refused; Python rejects unaccepted origins and keyless admin routes outside devnet; a Python node with a mismatched store halts and must be restored from backup; the EVM bridge refuses assets with no configured limit. Upgrade all validators together and confirm state roots match afterwards.
 - **0.1.2**: First release with Python packages on PyPI, including platform wheels that bundle the Rust crypto core. Same protocol identifiers as 0.1.0 and 0.1.1.
 - **0.1.1**: Published binaries, container images, Helm chart and the Go module, but the macOS wheel build failed (BSD realpath) so no Python package reached PyPI. Superseded by 0.1.2.

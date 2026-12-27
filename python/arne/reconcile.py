@@ -291,7 +291,7 @@ class Ledger:
 
 
 def _identifier(field_name: str, value: str) -> None:
-    if not _IDENTIFIER.match(value):
+    if not _IDENTIFIER.fullmatch(value):
         _fail("invalid", f"{field_name} must be 1..128 characters of [A-Za-z0-9_.:-]")
 
 

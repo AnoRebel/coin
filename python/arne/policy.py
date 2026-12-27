@@ -8,6 +8,7 @@ rejected rather than defaulted.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -253,6 +254,54 @@ def _parse_version(raw: Any, path: str) -> Version:
         default=_parse_default(raw.get("default", {}), f"{path}.default"),
         rules=rules,
     )
+
+
+# These may be null, which means empty: Go writes empty lists that way.
+_NULLABLE = frozenset((
+    "rules", "requirements", "match", "assets", "originator_jurisdictions",
+    "beneficiary_jurisdictions", "transfer_types",
+))
+
+
+def parse_strict(document: str) -> PolicySet:
+    """Parse a document that every node must read the same way.
+
+    JSON parsers differ on escapes, invalid text, repeated keys, nulls, and
+    number forms, so none of them are accepted: printable ASCII without
+    backslashes, each key once, plain unsigned integers, and null only for an
+    empty list or match.
+    """
+    if any(c == "\\" or c > "~" or (c < " " and c not in "\n\r\t") for c in document):
+        raise PolicyError("only printable ASCII without backslashes is allowed")
+
+    def integer(text: str) -> int:
+        if text.startswith("-") or len(text) > 20:
+            raise PolicyError("not an unsigned 64-bit integer")
+        return int(text)
+
+    def refuse(text: str) -> Any:
+        raise PolicyError(f"{text} is not an unsigned integer")
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        out = dict(pairs)
+        if len(out) != len(pairs):
+            raise PolicyError("repeated key")
+        if any(
+            (v is None and k not in _NULLABLE) or (isinstance(v, list) and None in v)
+            for k, v in out.items()
+        ):
+            raise PolicyError("null is not allowed")
+        return out
+
+    try:
+        return parse(json.loads(
+            document, parse_int=integer, parse_float=refuse, parse_constant=refuse,
+            object_pairs_hook=unique,
+        ))
+    except PolicyError:
+        raise
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise PolicyError(str(exc)) from exc
 
 
 def parse(raw: dict[str, Any]) -> PolicySet:

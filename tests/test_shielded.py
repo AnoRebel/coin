@@ -164,8 +164,8 @@ def test_balance(data):
 def test_view_keys_and_sealing(data):
     spend = shielded.SpendKey(bytes.fromhex(data["owner_seed"]))
     auditor = shielded.AuditorKey(bytes.fromhex(data["auditor_seed"]))
-    assert spend.incoming_key().public().hex() == data["recipient"]
-    assert auditor.public().hex() == data["auditor"]
+    assert spend.incoming_key().legacy_public().hex() == data["recipient"]
+    assert auditor.legacy_public().hex() == data["auditor"]
 
     envelope = bytes.fromhex(data["sealed"]["envelope"])
     note = spend.incoming_key().open(envelope)

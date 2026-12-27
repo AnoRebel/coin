@@ -19,10 +19,21 @@ from __future__ import annotations
 import hashlib
 import os
 from dataclasses import dataclass
+from functools import lru_cache
 
 from py_ecc.bls.hash_to_curve import hash_to_G1
 from py_ecc.bls.point_compression import compress_G1, decompress_G1
-from py_ecc.optimized_bls12_381 import G1, Z1, add, curve_order, multiply
+from py_ecc.optimized_bls12_381 import (
+    FQ,
+    G1,
+    Z1,
+    add,
+    curve_order,
+    eq,
+    field_modulus,
+    multiply,
+    neg,
+)
 
 from . import cbor, core, memo, smt
 
@@ -53,7 +64,7 @@ OWNER_PREFIX = "shielded/owner/"
 SPENT_PREFIX = "shielded/spent/"
 NULLIFIER_PREFIX = "shielded/nullifier/"
 CIRCUIT_PREFIX = "shielded/circuit/"
-MAX_ENVELOPE = 512
+MAX_ENVELOPE = 3072  # two hybrid sealed parts at their largest, 2864 bytes
 
 H_LABEL = b"arne-pedersen-h-v1"
 ASSET_LABEL = b"arne-pedersen-asset-v1"
@@ -88,8 +99,13 @@ def _point_bytes(p) -> bytes:
 
 
 def _point_from_bytes(raw: bytes):
-    if len(raw) != 48:
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) != 48:
         raise ShieldedError("point length")
+    return _decode_point(bytes(raw))
+
+
+@lru_cache(maxsize=4096)
+def _decode_point(raw: bytes):
     value = int.from_bytes(raw, "big")
     try:
         point = decompress_G1(value)
@@ -97,7 +113,25 @@ def _point_from_bytes(raw: bytes):
         raise ShieldedError("point encoding") from exc
     if _point_bytes(point) != raw:
         raise ShieldedError("point encoding")
+    # The curve has points outside the prime-order group. Accepting one as a
+    # nullifier would give a note several nullifiers, and so several spends.
+    if not _in_subgroup(point):
+        raise ShieldedError("point subgroup")
     return point
+
+
+# On the prime-order subgroup, and only there, the curve endomorphism
+# (x, y) -> (beta*x, y) equals multiplication by -z^2, where z is the curve
+# parameter. This is about three times faster than multiplying by the order.
+_Z = 0xD201000000010000
+_BETA = FQ(pow(2, (field_modulus - 1) // 3, field_modulus))
+if not eq((G1[0] * _BETA, G1[1], G1[2]), neg(multiply(multiply(G1, _Z), _Z))):
+    _BETA = _BETA * _BETA
+
+
+def _in_subgroup(point) -> bool:
+    x, y, z = point
+    return eq((x * _BETA, y, z), neg(multiply(multiply(point, _Z), _Z)))
 
 
 def parse_point(raw: bytes) -> bytes:
@@ -116,6 +150,13 @@ def _sub(a, b):
 
 def _scalar(raw: bytes) -> int:
     return int.from_bytes(raw, "big") % curve_order
+
+
+def _wire_scalar(raw) -> int:
+    """A scalar from a transaction or proof: exactly 32 bytes, as in Go."""
+    if not isinstance(raw, (bytes, bytearray)) or len(raw) != 32:
+        raise ShieldedError("scalar length")
+    return _scalar(raw)
 
 
 def _scalar_bytes(value: int) -> bytes:
@@ -249,7 +290,7 @@ def verify_binding(cm: bytes, cv: bytes, asset: str, owner: bytes, d: bytes) -> 
     left = _sub(left, multiply(ASSET_GENERATOR, asset_scalar(asset)))
     left = _sub(left, multiply(OWNER_GENERATOR, owner_scalar(owner)))
     left = _sub(left, _point_from_bytes(cv))
-    if _point_bytes(left) != _point_bytes(multiply(H_GENERATOR, _scalar(d))):
+    if _point_bytes(left) != _point_bytes(multiply(H_GENERATOR, _wire_scalar(d))):
         raise ShieldedError("commitment does not bind the value commitment")
 
 
@@ -266,7 +307,7 @@ def verify_balance(
     right = multiply(G1, public_out)
     for raw in outputs:
         right = add(right, _point_from_bytes(raw))
-    right = add(right, multiply(H_GENERATOR, _scalar(net_r)))
+    right = add(right, multiply(H_GENERATOR, _wire_scalar(net_r)))
     if _point_bytes(left) != _point_bytes(right):
         raise ShieldedError("transaction does not conserve value")
 
@@ -437,6 +478,43 @@ def verify_value_at(commitment: bytes, proof: bytes, version: int) -> None:
         raise ShieldedError("range proof version")
 
 
+# A node checks the same range proof several times: on submission, in a proposal,
+# and in the block. Verification depends only on its inputs, so the result, good
+# or bad, is remembered under a hash of all of them.
+_verified: dict[bytes, str] = {}
+_MAX_VERIFIED = 4096
+
+
+def verify_once(commitment: bytes, proof: bytes, version: int) -> None:
+    """verify_value_at, remembering the result."""
+    key = hashlib.sha256(
+        version.to_bytes(8, "big") + len(commitment).to_bytes(8, "big") + commitment + proof
+    ).digest()
+    error = _verified.get(key)
+    if error is None:
+        try:
+            verify_value_at(commitment, proof, version)
+            error = ""
+        except ShieldedError as exc:
+            error = str(exc)
+        if len(_verified) >= _MAX_VERIFIED:
+            _verified.clear()
+        _verified[key] = error
+    if error:
+        raise ShieldedError(error)
+
+
+def warm_range(commitment: bytes, proof: bytes) -> None:
+    """Verify a proof ahead of Pool.insert, which then uses the result."""
+    try:
+        version = cbor.decode_map(proof).get("v")
+    except cbor.CBORError as exc:
+        raise ShieldedError(f"range proof: {exc}") from exc
+    if version not in (VERSION, RANGE_VERSION):
+        raise ShieldedError("range proof version")
+    verify_once(commitment, proof, version)
+
+
 def _range_bits(m: dict, fields: set[str]) -> int:
     if set(m) != fields:
         raise ShieldedError("range proof fields")
@@ -451,6 +529,8 @@ def _range_lists(m: dict, keys: tuple[str, ...], bits: int) -> list[list[bytes]]
     for key in keys:
         value = m[key]
         if not isinstance(value, list) or len(value) != bits:
+            raise ShieldedError("range proof list")
+        if not all(isinstance(v, (bytes, bytearray)) for v in value):
             raise ShieldedError("range proof list")
         lists.append([bytes(v) for v in value])
     return lists
@@ -616,7 +696,7 @@ def verify_threshold(
     if m.get("bits") != RANGE_BITS:
         raise ShieldedError("threshold proof: bit width")
     try:
-        r_point = _point_from_bytes(bytes(m["owner_r"]))
+        r_point = _point_from_bytes(m["owner_r"])
         s = _canonical_scalar(m["owner_s"])
     except (KeyError, TypeError, ShieldedError) as exc:
         raise ShieldedError("threshold proof: owner signature") from exc
@@ -639,10 +719,10 @@ def _verify_range_v2(m: dict, cv) -> None:
     bits = _range_bits(m, {"v", "bits", "cs", "e0", "e1", "s0", "s1"})
     cs_raw, e0_raw, e1_raw, s0_raw, s1_raw = _range_lists(m, ("cs", "e0", "e1", "s0", "s1"), bits)
     cs = [_point_from_bytes(raw) for raw in cs_raw]
-    e0s = [_scalar(raw) for raw in e0_raw]
-    e1s = [_scalar(raw) for raw in e1_raw]
-    s0s = [_scalar(raw) for raw in s0_raw]
-    s1s = [_scalar(raw) for raw in s1_raw]
+    e0s = [_wire_scalar(raw) for raw in e0_raw]
+    e1s = [_wire_scalar(raw) for raw in e1_raw]
+    s0s = [_wire_scalar(raw) for raw in s0_raw]
+    s1s = [_wire_scalar(raw) for raw in s1_raw]
     total = Z1
     for i in range(bits):
         c = cs[i]
@@ -724,8 +804,8 @@ def verify_nullifier_proof_at(
         raise ShieldedError(f"nullifier proof: {exc}") from exc
     if set(m) != {"v", "e", "s"} or m["v"] != version:
         raise ShieldedError("nullifier proof fields")
-    e = _scalar(bytes(m["e"]))
-    s = _scalar(bytes(m["s"]))
+    e = _wire_scalar(m["e"])
+    s = _wire_scalar(m["s"])
     pk_point = _point_from_bytes(pk)
     nf_point = _point_from_bytes(nf)
     base = hash_to_G1(nullifier_base(commitment), DST, hashlib.sha256)
@@ -743,6 +823,10 @@ class IncomingKey:
 
     def public(self) -> bytes:
         return memo.public_key(self.seed)
+
+    def legacy_public(self) -> bytes:
+        """X25519-only key shared before hybrid keys existed."""
+        return memo.legacy_public_key(self.seed)
 
     def open(self, envelope: bytes) -> Note:
         env = _parse_envelope(envelope)
@@ -798,6 +882,10 @@ class AuditorKey:
     def public(self) -> bytes:
         return memo.public_key(self.seed)
 
+    def legacy_public(self) -> bytes:
+        """X25519-only key shared before hybrid keys existed."""
+        return memo.legacy_public_key(self.seed)
+
     def open(self, envelope: bytes) -> tuple[str, int]:
         env = _parse_envelope(envelope)
         if not env["audit"]:
@@ -813,14 +901,18 @@ class AuditorKey:
 
 
 def seal_note(note: Note, recipient: bytes, auditor: bytes | None = None, rnd=None) -> bytes:
-    if len(recipient) != 32:
-        raise ShieldedError("recipient key")
+    try:
+        memo.check_public_key(recipient)
+    except memo.MemoError as exc:
+        raise ShieldedError("recipient key") from exc
     plaintext = cbor.encode({"asset": note.asset, "amount": note.amount, "rcm": note.rcm})
     note_ct = memo.seal(recipient, plaintext, _read(rnd, 32), _read(rnd, 12))
     audit_ct = b""
     if auditor:
-        if len(auditor) != 32:
-            raise ShieldedError("auditor key")
+        try:
+            memo.check_public_key(auditor)
+        except memo.MemoError as exc:
+            raise ShieldedError("auditor key") from exc
         audit_plain = cbor.encode({"asset": note.asset, "amount": note.amount})
         audit_ct = memo.seal(auditor, audit_plain, _read(rnd, 32), _read(rnd, 12))
     return cbor.encode({"v": VERSION, "note": note_ct, "audit": audit_ct})
@@ -1053,7 +1145,7 @@ class Pool:
         cv = bytes(output["cv"])
         verify_binding(cm, cv, asset, owner, bytes(output["d"]))
         version = self._circuit_version(bytes(output["proof"]))
-        verify_value_at(cv, bytes(output["proof"]), version)
+        verify_once(cv, bytes(output["proof"]), version)
         self.store.set(
             key,
             cbor.encode(
@@ -1094,13 +1186,14 @@ class Pool:
             raise Forged("note is not in this asset")
         if nullifier == b"\x00" * 48:
             raise Forged("empty nullifier")
+        # Checked before the proof: it is cheap, and a note is spent only once
+        # whatever nullifier is presented.
+        if self.spent_note(commitment) or self.spent(nullifier):
+            raise DoubleUse("note already spent")
         verify_binding(commitment, record["cv"], record["asset"], record["owner"], record["d"])
         version = self._circuit_version(proof)
         verify_nullifier_proof_at(record["owner"], commitment, nullifier, proof, version)
-        key = NULLIFIER_PREFIX + nullifier.hex()
-        if self.store.get(key) is not None:
-            raise DoubleUse("nullifier already spent")
-        self.store.set(key, commitment)
+        self.store.set(NULLIFIER_PREFIX + nullifier.hex(), commitment)
         self.store.set(SPENT_PREFIX + commitment.hex(), nullifier)
         return record
 

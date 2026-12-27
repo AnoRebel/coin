@@ -104,32 +104,32 @@ def _text(field_name: str, value: str, minimum: int, maximum: int) -> None:
 def _party(label: str, party: Party) -> None:
     _text(f"{label}.name", party.name, 1, 140)
     _account(f"{label}.account", party.account)
-    if not _BIC.match(party.agent):
+    if not _BIC.fullmatch(party.agent):
         _fail("invalid", f"{label}.bic must be 8 or 11 characters")
-    if party.country and not _COUNTRY.match(party.country):
+    if party.country and not _COUNTRY.fullmatch(party.country):
         _fail("invalid", f"{label}.country must be ISO 3166-1 alpha-2")
 
 
 def _validate_amount(amount: Amount) -> None:
     _currency("currency", amount.currency)
-    if not _AMOUNT.match(amount.value):
+    if not _AMOUNT.fullmatch(amount.value):
         _fail("invalid", "amount must be a positive decimal with at most 5 fraction digits")
     if not amount.value.replace(".", "", 1).strip("0"):
         _fail("invalid", "amount must be positive")
 
 
 def _currency(field_name: str, value: str) -> None:
-    if not _CURRENCY.match(value):
+    if not _CURRENCY.fullmatch(value):
         _fail("invalid", f"{field_name} must be ISO 4217")
 
 
 def _account(field_name: str, value: str) -> None:
-    if not _ACCOUNT.match(value):
+    if not _ACCOUNT.fullmatch(value):
         _fail("invalid", f"{field_name} must be 5..34 uppercase alphanumeric characters")
 
 
 def _timestamp(field_name: str, value: str) -> None:
-    if not _TIMESTAMP.match(value):
+    if not _TIMESTAMP.fullmatch(value):
         _fail("invalid", f"{field_name} must be RFC 3339")
     try:
         datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -177,7 +177,7 @@ def validate_statement(statement: Statement) -> None:
             _fail("invalid", f"entry {index} direction must be CRDT or DBIT")
         if entry.status not in ("BOOK", "PDNG"):
             _fail("invalid", f"entry {index} status must be BOOK or PDNG")
-        if not _DATE.match(entry.booking_date):
+        if not _DATE.fullmatch(entry.booking_date):
             _fail("invalid", f"entry {index} booking_date must be YYYY-MM-DD")
         try:
             datetime.strptime(entry.booking_date, "%Y-%m-%d")
@@ -360,6 +360,61 @@ def _load(raw: bytes, body_name: str) -> ElementTree.Element:
     return body
 
 
+# The elements a payment is read from. Each may appear once under its parent; a
+# second one would let two parsers pay different accounts.
+_ONCE = frozenset((
+    "FIToFICstmrCdtTrf", "CstmrCdtTrfInitn", "GrpHdr", "PmtInf", "CdtTrfTxInf", "MsgId",
+    "CreDtTm", "NbOfTxs", "CtrlSum", "PmtId", "EndToEndId", "IntrBkSttlmAmt", "Amt",
+    "InstdAmt", "Dbtr", "DbtrAcct", "DbtrAgt", "Cdtr", "CdtrAcct", "CdtrAgt", "Id", "IBAN",
+    "FinInstnId", "BICFI",
+))
+# These hold text only. A child element inside one would split its text, and
+# parsers disagree on which part is the value.
+_LEAVES = frozenset((
+    "MsgId", "CreDtTm", "NbOfTxs", "CtrlSum", "EndToEndId", "IntrBkSttlmAmt", "InstdAmt",
+    "IBAN", "BICFI", "Nm", "Ctry", "Ustrd",
+))
+
+
+def _load_payment(raw: bytes, body_name: str, namespace: str) -> ElementTree.Element:
+    """_load, requiring the message's namespace family and no repeated elements."""
+    # Go reads UTF-8 only and expands no entities, so nothing else is accepted.
+    declared = re.match(rb"<\?xml[^>]*?encoding\s*=\s*[\"']([^\"']*)", raw)
+    try:
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        _fail("invalid", "not UTF-8")
+    if (
+        raw.startswith(b"\xef\xbb\xbf") or b"<!DOCTYPE" in raw
+        or (declared and declared[1].lower() != b"utf-8")
+    ):
+        _fail("invalid", "only UTF-8 without a byte order mark or DTD is accepted")
+    body = _load(raw, body_name)
+    root = ElementTree.fromstring(raw)
+    space = root.tag.rpartition("}")[0] + "}"
+    family = "{" + namespace[: namespace.rindex(".") + 1]
+    if not root.tag.startswith(family):
+        raise ISO20022Error("unexpected message type", body_name)
+    for parent in root.iter():
+        names = [_local(child.tag) for child in parent]
+        name = _local(parent.tag)
+        if name in _ONCE | _LEAVES and parent.tag != space + name:
+            _fail("invalid", f"{name} is in another namespace")
+        if name in _LEAVES:
+            if names:
+                _fail("invalid", "element inside a value")
+            # An amount carries exactly its currency, other values nothing.
+            if parent.attrib and (list(parent.attrib) != ["Ccy"] or not name.endswith("Amt")):
+                _fail("invalid", f"unexpected attribute on {name}")
+            text = parent.text or ""
+            if text.strip() != text:
+                _fail("invalid", f"spaces around the value of {name}")
+        for name in _ONCE.intersection(names):
+            if names.count(name) > 1:
+                _fail("invalid", f"{name} appears twice")
+    return body
+
+
 def _amount(parent: ElementTree.Element, path: str) -> Amount:
     element = _path(parent, path)
     if element is None:
@@ -378,7 +433,7 @@ def _read_party(parent: ElementTree.Element, name: str) -> Party:
 
 
 def parse_pacs008(raw: bytes) -> Transfer:
-    body = _load(raw, "FIToFICstmrCdtTrf")
+    body = _load_payment(raw, "FIToFICstmrCdtTrf", PACS008_NAMESPACE)
     header = _child(body, "GrpHdr")
     if header is None or not _value(header, "MsgId"):
         raise ISO20022Error("unexpected message type", "pacs.008")
@@ -413,7 +468,7 @@ def _party_with_account(
 
 
 def parse_pain001(raw: bytes) -> Transfer:
-    body = _load(raw, "CstmrCdtTrfInitn")
+    body = _load_payment(raw, "CstmrCdtTrfInitn", PAIN001_NAMESPACE)
     header = _child(body, "GrpHdr")
     payment = _child(body, "PmtInf")
     if header is None or not _value(header, "MsgId"):

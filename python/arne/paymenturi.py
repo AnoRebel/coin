@@ -80,7 +80,7 @@ def parse(raw: str, now: int | None = None) -> Payment:
     if not raw or "#" in raw:
         raise URIError("empty or fragment")
     scheme, sep, rest = raw.partition(":")
-    if not sep or not _SCHEME.match(scheme):
+    if not sep or not _SCHEME.fullmatch(scheme):
         raise URIError(f"scheme {scheme!r}")
     if scheme not in ("arce", "arne"):
         raise URIError(f"unsupported scheme {scheme!r}")
@@ -118,7 +118,7 @@ def parse(raw: str, now: int | None = None) -> Payment:
         raise URIError(str(exc)) from exc
     if not valid_asset_id(payment.asset):
         raise URIError("asset")
-    if not _AMOUNT.match(payment.amount) or not any(c in "123456789" for c in payment.amount):
+    if not _AMOUNT.fullmatch(payment.amount) or not any(c in "123456789" for c in payment.amount):
         raise URIError("amount")
     if payment.memo:
         if len(payment.memo.encode()) > 256:

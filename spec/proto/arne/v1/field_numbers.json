@@ -402,6 +402,8 @@
       "depth": 4,
       "included": 5,
       "key": 1,
+      "leaf_path": 7,
+      "leaf_value": 8,
       "siblings": 2,
       "terminal": 6,
       "value": 3
@@ -509,6 +511,7 @@
       "mempool": 5,
       "network": 6,
       "protocol_version": 7,
+      "signature_suites": 10,
       "state_root": 8,
       "time": 9
     },

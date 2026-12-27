@@ -245,7 +245,7 @@ service NodeService {
 
   // Produce a block now
   //
-  // Devnet and operator use. Requires the `admin` scope.
+  // Devnet and operator use. Requires the `admin` scope. A node under consensus answers `409 CONSENSUS`.
   //
   // REST: POST /v1/blocks/produce
   // Metadata: idempotency-key
@@ -288,7 +288,7 @@ service NodeService {
 
   // Dry-run a signed transaction
   //
-  // Runs the transaction exactly as a block would, including the fee charged when execution fails, and always rolls it back.
+  // Runs the transaction exactly as a block would, including the fee charged when execution fails, and always rolls it back. Requires the `write` scope when credentials are configured, because verifying the transaction costs the node real work.
   //
   // REST: POST /v1/transactions/simulate
   rpc SimulateTransaction(SimulateTransactionRequest) returns (Receipt);
@@ -459,7 +459,7 @@ message ChannelGroupMember {
   optional string id = 1;
   // Ed25519 public key.
   optional string identity = 2;
-  // X25519 memo public key.
+  // Memo public key: 1216 bytes (ML-KEM-768 then X25519), or an older 32-byte X25519 key.
   optional string key = 3;
 }
 
@@ -958,6 +958,10 @@ message Proof {
   optional bool included = 5;
   // Hex hash of the leaf or empty subtree the path ends at.
   optional string terminal = 6;
+  // Hex path of the other key's leaf that `terminal` commits to. Present only when an exclusion proof ends at one.
+  optional string leaf_path = 7;
+  // Hex SHA-256 of that leaf's value. Present with `leaf_path`.
+  optional string leaf_value = 8;
 }
 
 message Proposal {
@@ -987,7 +991,7 @@ message Proposal {
 
 message ProposalAction {
   google.protobuf.Struct params = 1;
-  // Action handler: `set_parameter`, `treasury_spend`, `set_treasury_budget`, `set_shielded_policy`, or `install_shielded_circuit` with `{"version": 3}`. The treasury actions require a `treasury` proposal, `set_shielded_policy` a `compliance_policy` proposal, and `install_shielded_circuit` a `suite_change` proposal; a mismatch fails the proposal at execution.
+  // Action handler: `set_parameter`, `treasury_spend`, `set_treasury_budget`, `set_shielded_policy`, `install_shielded_circuit`, or `enable_signature_suite` with `{"version": 3}`. The treasury actions require a `treasury` proposal, `set_shielded_policy` a `compliance_policy` proposal, and `install_shielded_circuit` a `suite_change` proposal; a mismatch fails the proposal at execution.
   optional string type = 2;
 }
 
@@ -1108,6 +1112,8 @@ message Status {
   optional string state_root = 8;
   // Last block time, Unix seconds.
   optional uint64 time = 9;
+  // Signature suites accounts may use on this network. `ed25519-v1` is always present; `hybrid-ed25519-mldsa65-v1` appears once governance or the genesis enables it.
+  repeated string signature_suites = 10;
 }
 
 // Request for StreamEvents.

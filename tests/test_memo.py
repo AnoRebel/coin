@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
-from arne import keys, memo
+from arne import cbor, keys, memo
 
 VECTORS = Path(__file__).resolve().parent.parent / "spec" / "vectors"
 
@@ -43,7 +43,7 @@ def test_memo_vector() -> None:
     recipient = keys.keypair_from_mnemonic(
         data["mnemonic"], "", 0, 0, data["recipient_index"], data["network"]
     )
-    assert memo.public_key(recipient.private).hex() == data["recipient_public"]
+    assert memo.legacy_public_key(recipient.private).hex() == data["recipient_public"]
     sealed = bytes.fromhex(data["sealed"])
     assert memo.open_memo(recipient.private, sealed) == data["plaintext"].encode()
     # Same fixed entropy must reproduce the vector byte for byte.
@@ -54,6 +54,49 @@ def test_memo_vector() -> None:
         nonce=bytes.fromhex(data["nonce"]),
     ) == sealed
 
+
+def test_hybrid_vector() -> None:
+    data = json.loads((VECTORS / "memo.json").read_text(encoding="utf-8"))
+    recipient = keys.keypair_from_mnemonic(
+        data["mnemonic"], "", 0, 0, data["recipient_index"], data["network"]
+    )
+    assert memo.public_key(recipient.private).hex() == data["hybrid_public"]
+    sealed = bytes.fromhex(data["hybrid_sealed"])
+    memo.validate(sealed)
+    assert memo.open_memo(recipient.private, sealed) == data["plaintext"].encode()
+
+
+def test_hybrid_rejects_tampering() -> None:
+    bob = _key(1)
+    env = cbor.decode_map(memo.seal(memo.public_key(bob.private), b"invoice 42"))
+    assert set(env) == {"v", "ct"}
+    # One flipped bit in the ML-KEM part, the X25519 part, and the payload.
+    for at in (0, 1088, 1120, len(env["ct"]) - 1):
+        ct = bytearray(env["ct"])
+        ct[at] ^= 1
+        with pytest.raises(memo.MemoError):
+            memo.open_memo(bob.private, cbor.encode({"v": 2, "ct": bytes(ct)}))
+    for bad in (
+        {"v": 2, "ct": env["ct"][: 1120 + 15]},
+        {"v": 2, "ct": env["ct"], "epk": bytes(32)},
+        {"v": 2, "ct": env["ct"] + bytes(memo.MAX_PLAINTEXT)},
+        {"v": 1, "ct": env["ct"]},
+        {"v": 3, "ct": env["ct"]},
+    ):
+        with pytest.raises(memo.MemoError):
+            memo.validate(cbor.encode(bad))
+
+
+def test_legacy_keys_still_work() -> None:
+    bob = _key(1)
+    old = memo.legacy_public_key(bob.private)
+    assert memo.matches(bob.private, old)
+    assert memo.matches(bob.private, memo.public_key(bob.private))
+    assert not memo.matches(_key(0).private, old)
+    assert memo.open_memo(bob.private, memo.seal(old, b"older")) == b"older"
+    for bad in (b"", bytes(31), bytes(1215), b"\xff" * memo.PUBLIC_KEY_SIZE):
+        with pytest.raises(memo.MemoError):
+            memo.check_public_key(bad)
 
 
 def test_errors_do_not_leak_key_or_plaintext() -> None:

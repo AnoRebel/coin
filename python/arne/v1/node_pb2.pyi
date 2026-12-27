@@ -872,20 +872,24 @@ class ProduceBlockRequest(_message.Message):
     def __init__(self) -> None: ...
 
 class Proof(_message.Message):
-    __slots__ = ("key", "siblings", "value", "depth", "included", "terminal")
+    __slots__ = ("key", "siblings", "value", "depth", "included", "terminal", "leaf_path", "leaf_value")
     KEY_FIELD_NUMBER: _ClassVar[int]
     SIBLINGS_FIELD_NUMBER: _ClassVar[int]
     VALUE_FIELD_NUMBER: _ClassVar[int]
     DEPTH_FIELD_NUMBER: _ClassVar[int]
     INCLUDED_FIELD_NUMBER: _ClassVar[int]
     TERMINAL_FIELD_NUMBER: _ClassVar[int]
+    LEAF_PATH_FIELD_NUMBER: _ClassVar[int]
+    LEAF_VALUE_FIELD_NUMBER: _ClassVar[int]
     key: str
     siblings: _containers.RepeatedScalarFieldContainer[str]
     value: str
     depth: int
     included: bool
     terminal: str
-    def __init__(self, key: _Optional[str] = ..., siblings: _Optional[_Iterable[str]] = ..., value: _Optional[str] = ..., depth: _Optional[int] = ..., included: _Optional[bool] = ..., terminal: _Optional[str] = ...) -> None: ...
+    leaf_path: str
+    leaf_value: str
+    def __init__(self, key: _Optional[str] = ..., siblings: _Optional[_Iterable[str]] = ..., value: _Optional[str] = ..., depth: _Optional[int] = ..., included: _Optional[bool] = ..., terminal: _Optional[str] = ..., leaf_path: _Optional[str] = ..., leaf_value: _Optional[str] = ...) -> None: ...
 
 class Proposal(_message.Message):
     __slots__ = ("abstain", "actions", "activation_height", "attributed", "created_at", "deposit", "execution_error", "id", "kind", "network", "no", "nonce", "proposer", "refunded", "status", "timelock_end", "title", "total_power", "votes", "voting_end", "voting_start", "yes")
@@ -1103,7 +1107,7 @@ class Stake(_message.Message):
     def __init__(self, address: _Optional[str] = ..., delegation: _Optional[str] = ..., stake: _Optional[int] = ..., unbonding: _Optional[_Iterable[_Union[Stake.UnbondingItem, _Mapping]]] = ...) -> None: ...
 
 class Status(_message.Message):
-    __slots__ = ("chain", "devnet", "halted", "height", "mempool", "network", "protocol_version", "state_root", "time")
+    __slots__ = ("chain", "devnet", "halted", "height", "mempool", "network", "protocol_version", "state_root", "time", "signature_suites")
     CHAIN_FIELD_NUMBER: _ClassVar[int]
     DEVNET_FIELD_NUMBER: _ClassVar[int]
     HALTED_FIELD_NUMBER: _ClassVar[int]
@@ -1113,6 +1117,7 @@ class Status(_message.Message):
     PROTOCOL_VERSION_FIELD_NUMBER: _ClassVar[int]
     STATE_ROOT_FIELD_NUMBER: _ClassVar[int]
     TIME_FIELD_NUMBER: _ClassVar[int]
+    SIGNATURE_SUITES_FIELD_NUMBER: _ClassVar[int]
     chain: str
     devnet: bool
     halted: str
@@ -1122,7 +1127,8 @@ class Status(_message.Message):
     protocol_version: str
     state_root: str
     time: int
-    def __init__(self, chain: _Optional[str] = ..., devnet: _Optional[bool] = ..., halted: _Optional[str] = ..., height: _Optional[int] = ..., mempool: _Optional[int] = ..., network: _Optional[str] = ..., protocol_version: _Optional[str] = ..., state_root: _Optional[str] = ..., time: _Optional[int] = ...) -> None: ...
+    signature_suites: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, chain: _Optional[str] = ..., devnet: _Optional[bool] = ..., halted: _Optional[str] = ..., height: _Optional[int] = ..., mempool: _Optional[int] = ..., network: _Optional[str] = ..., protocol_version: _Optional[str] = ..., state_root: _Optional[str] = ..., time: _Optional[int] = ..., signature_suites: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class StreamEventsRequest(_message.Message):
     __slots__ = ("channel", "stream")

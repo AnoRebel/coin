@@ -33,7 +33,7 @@ from . import (
 from . import channel as messaging
 from . import memo as memo_codec
 from .address import validate_address
-from .keys import keypair_from_mnemonic, new_keypair
+from .keys import KeyPair, keypair_from_mnemonic, new_keypair
 from .node import (
     PROTOCOL_VERSION,
     SCHEMA_VERSION,
@@ -157,7 +157,10 @@ def cmd_serve(args: argparse.Namespace) -> int:
         faucet_amount=100 * 100_000_000, devnet=True,
         webhooks=args.webhook, webhook_seed=seed,
     )
-    node = Node.open(config, devnet_genesis(network, int(time.time()), funder, faucet), store)
+    genesis = devnet_genesis(network, int(time.time()), funder, faucet)
+    if args.hybrid_accounts:
+        genesis.signature_suites = [types.SUITE_HYBRID]
+    node = Node.open(config, genesis, store)
     if generated:
         print("Generated devnet mnemonic (write it down):")
         print("  " + mnemonic)
@@ -259,8 +262,18 @@ def cmd_wallet_new(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_wallet_address(args: argparse.Namespace) -> int:
+def _wallet_key(args: argparse.Namespace) -> KeyPair:
+    """Derive the account key a client command signs with."""
     kp = keypair_from_mnemonic(args.mnemonic, "", 0, 0, args.index, args.network)
+    return kp.hybrid() if args.hybrid else kp
+
+
+def cmd_wallet_address(args: argparse.Namespace) -> int:
+    kp = _wallet_key(args)
+    if args.hybrid:
+        print("note: this is a hybrid account. Funds sent to it can only be spent once the "
+              "network enables hybrid accounts; check signature_suites in /v1/status.",
+              file=sys.stderr)
     print(kp.address)
     return 0
 
@@ -343,7 +356,7 @@ def _submit(url: str, tx: types.Tx, wait: bool) -> int:
 def _signed_tx(
     args: argparse.Namespace, tx_type: str, payload: dict, expires_at: int | None = None
 ) -> types.Tx:
-    kp = keypair_from_mnemonic(args.mnemonic, "", 0, 0, args.index, args.network)
+    kp = _wallet_key(args)
     account = _get(args.url, f"/v1/accounts/{kp.address}")
     now = int(time.time())
     tx = types.Tx(
@@ -385,7 +398,9 @@ def _transfer_payload(args: argparse.Namespace, units: int) -> dict[str, Any]:
     if args.refund_of:
         payload["refund_of"] = args.refund_of
     if args.memo and args.memo_to:
-        payload["memo_enc"] = memo_codec.seal(bytes.fromhex(args.memo_to), args.memo.encode())
+        payload["memo_enc"] = memo_codec.seal(
+            _memo_recipient("--memo-to", args.memo_to), args.memo.encode(),
+        )
     elif args.memo:
         print("warning: --memo is public on chain; use --memo-to to encrypt it", file=sys.stderr)
         payload["memo"] = args.memo
@@ -740,7 +755,7 @@ def cmd_preview(args: argparse.Namespace) -> int:
     expires = uri.expires if uri and uri.expires else None
     tx = _signed_tx(args, types.TX_TRANSFER, payload, expires)
     receipt = _simulate(args.url, tx)
-    kp = keypair_from_mnemonic(args.mnemonic, "", 0, 0, args.index, args.network)
+    kp = _wallet_key(args)
     fee = receipt.get("fee", 0)  # charged even when the transfer fails
     result = preview.build(preview.Input(
         network=args.network, signer=kp.address, to=args.to, asset=args.asset,
@@ -765,13 +780,23 @@ def cmd_preview(args: argparse.Namespace) -> int:
 
 
 def cmd_memo_pub(args: argparse.Namespace) -> int:
-    kp = keypair_from_mnemonic(args.mnemonic, "", 0, 0, args.index, args.network)
+    kp = _wallet_key(args)
     print(memo_codec.public_key(kp.private).hex())
     return 0
 
 
+def _memo_recipient(flag: str, value: str) -> bytes:
+    """Decode a recipient memo key, warning when it is the older kind that does
+    not protect against a future quantum computer."""
+    key = bytes.fromhex(value)
+    if len(key) == memo_codec.LEGACY_PUBLIC_KEY_SIZE:
+        print(f"warning: {flag} is an older key without post-quantum protection; "
+              "ask the recipient for a new one", file=sys.stderr)
+    return key
+
+
 def cmd_memo_seal(args: argparse.Namespace) -> int:
-    print(memo_codec.seal(bytes.fromhex(args.recipient), args.text.encode()).hex())
+    print(memo_codec.seal(_memo_recipient("--recipient", args.recipient), args.text.encode()).hex())
     return 0
 
 
@@ -780,7 +805,7 @@ def cmd_memo_open(args: argparse.Namespace) -> int:
         raw = bytes.fromhex(args.sealed)
     except ValueError:
         raw = base64.b64decode(args.sealed, validate=True)
-    kp = keypair_from_mnemonic(args.mnemonic, "", 0, 0, args.index, args.network)
+    kp = _wallet_key(args)
     print(memo_codec.open_memo(kp.private, raw).decode())
     return 0
 
@@ -875,9 +900,14 @@ def cmd_connector_settle(args: argparse.Namespace) -> int:
         config = settle_codec.Config.load(handle.read())
     with open(args.file, "rb") as handle:
         raw = handle.read()
-    wallet = sdk.Wallet.from_mnemonic(args.mnemonic, "", args.network, args.index)
+    wallet = sdk.Wallet(_wallet_key(args))
     with sdk.Client(args.url) as client:
-        pipeline = settle_codec.Pipeline(config, wallet, client, max_fee=args.max_fee)
+        journal = settle_codec.Journal(
+            args.journal or args.config.removesuffix(".json") + ".payments"
+        )
+        pipeline = settle_codec.Pipeline(
+            config, wallet, client, max_fee=args.max_fee, journal=journal,
+        )
         try:
             result = pipeline.settle(raw)
         except (settle_codec.SettleError, assetmap.AssetMapError,
@@ -887,6 +917,7 @@ def cmd_connector_settle(args: argparse.Namespace) -> int:
         "hash": result.hash, "end_to_end_id": result.end_to_end_id,
         "asset": result.asset, "amount": result.amount, "to": result.to,
         "reservation": result.reservation,
+        **({"duplicate": True} if result.duplicate else {}),
     }, indent=2))
     return _wait_for_receipt(args.url, result.hash) if args.wait else 0
 
@@ -942,8 +973,12 @@ def _parse_group_token(token: str) -> mls.Member:
         key = bytes.fromhex(parts[2])
     except ValueError as exc:
         raise ValueError("--member identity and memo key must be hex") from exc
-    if len(identity) != 32 or len(key) != 32:
-        raise ValueError("--member identity and memo key must be 32 bytes")
+    if len(identity) != 32:
+        raise ValueError("--member identity must be 32 bytes")
+    try:
+        memo_codec.check_public_key(key)
+    except memo_codec.MemoError as exc:
+        raise ValueError("--member memo key is not a valid key (copy it from keygen)") from exc
     return mls.Member(parts[0], identity, key)
 
 
@@ -1089,6 +1124,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--listen", default="127.0.0.1:8080")
     serve.add_argument("--data-dir", default=".arne-devnet")
     serve.add_argument("--mnemonic", default="")
+    serve.add_argument("--hybrid-accounts", action="store_true",
+                       help="accept hybrid accounts from genesis (new data directory only)")
     serve.add_argument("--block-interval", type=float, default=2.0)
     serve.add_argument("--ephemeral", action="store_true")
     serve.add_argument("--store", choices=["file", "rocksdb"], default="file")
@@ -1108,6 +1145,8 @@ def build_parser() -> argparse.ArgumentParser:
     devnet.add_argument("--listen", default="127.0.0.1:8080")
     devnet.add_argument("--data-dir", default=".arne-devnet")
     devnet.add_argument("--mnemonic", default="")
+    devnet.add_argument("--hybrid-accounts", action="store_true",
+                       help="accept hybrid accounts from genesis (new data directory only)")
     devnet.add_argument("--block-interval", type=float, default=2.0)
     devnet.add_argument("--ephemeral", action="store_true")
     devnet.add_argument("--store", choices=["file", "rocksdb"], default="file")
@@ -1129,6 +1168,8 @@ def build_parser() -> argparse.ArgumentParser:
     new.set_defaults(func=cmd_wallet_new)
     address = wallet_sub.add_parser("address", help="derive an address from a mnemonic")
     address.add_argument("--mnemonic", required=True)
+    address.add_argument("--hybrid", action="store_true",
+                         help="use the wallet's hybrid (Ed25519 + ML-DSA-65) account")
     address.add_argument("--index", type=int, default=0)
     address.add_argument("--network", default="arne:devnet")
     address.set_defaults(func=cmd_wallet_address)
@@ -1154,6 +1195,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     def write_flags(command: argparse.ArgumentParser) -> None:
         command.add_argument("--mnemonic", required=True)
+        command.add_argument("--hybrid", action="store_true",
+                             help="use the wallet's hybrid (Ed25519 + ML-DSA-65) account")
         command.add_argument("--index", type=int, default=0)
         command.add_argument("--network", default="arne:devnet")
         command.add_argument("--fee-asset", default="")
@@ -1267,7 +1310,13 @@ def build_parser() -> argparse.ArgumentParser:
     connector_settle.add_argument("--config", required=True, help="connector settlement config JSON")
     connector_settle.add_argument("--network", default="arne:devnet")
     connector_settle.add_argument("--mnemonic", required=True)
+    connector_settle.add_argument("--hybrid", action="store_true",
+                                  help="use the wallet's hybrid (Ed25519 + ML-DSA-65) account")
     connector_settle.add_argument("--index", type=int, default=0)
+    connector_settle.add_argument(
+        "--journal", default="",
+        help="directory that records payments so none is made twice (default <config>.payments)",
+    )
     connector_settle.add_argument("--max-fee", type=int, default=0)
     connector_settle.add_argument("--url", default=DEFAULT_URL)
     connector_settle.add_argument("--wait", action="store_true")
@@ -1322,6 +1371,8 @@ def build_parser() -> argparse.ArgumentParser:
     memo_sub = memo.add_subparsers(dest="memo_command", required=True)
     memo_pub = memo_sub.add_parser("pub", help="print your memo public key")
     memo_pub.add_argument("--mnemonic", required=True)
+    memo_pub.add_argument("--hybrid", action="store_true",
+                          help="use the wallet's hybrid (Ed25519 + ML-DSA-65) account")
     memo_pub.add_argument("--index", type=int, default=0)
     memo_pub.add_argument("--network", default="arne:devnet")
     memo_pub.set_defaults(func=cmd_memo_pub)
@@ -1331,6 +1382,8 @@ def build_parser() -> argparse.ArgumentParser:
     memo_seal.set_defaults(func=cmd_memo_seal)
     memo_open = memo_sub.add_parser("open", help="decrypt a sealed memo")
     memo_open.add_argument("--mnemonic", required=True)
+    memo_open.add_argument("--hybrid", action="store_true",
+                           help="use the wallet's hybrid (Ed25519 + ML-DSA-65) account")
     memo_open.add_argument("--index", type=int, default=0)
     memo_open.add_argument("--network", default="arne:devnet")
     memo_open.add_argument("--sealed", required=True, help="hex or base64")

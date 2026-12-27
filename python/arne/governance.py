@@ -10,7 +10,7 @@ import hashlib
 import os
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -48,6 +48,16 @@ TIMELOCK = "timelock"
 EXECUTED = "executed"
 CANCELLED = "cancelled"
 FAILED = "failed"
+
+# Every node loads all governance state each block, so its size is bounded.
+MAX_TITLE_BYTES = 256
+MAX_ACTION_BYTES = 16 * 1024
+MAX_FINISHED = 100
+# Unfinished proposals per doubling of the minimum deposit.
+LIVE_STEP = 25
+# Longest governance period, ten years in seconds, so adding one to a block time
+# cannot overflow 64 bits.
+MAX_PERIOD = 10 * 365 * 24 * 3600
 
 
 class GovernanceError(Exception):
@@ -167,6 +177,9 @@ def _validate_params(params: Params) -> None:
         _fail("invalid", "bps above 10000")
     if params.max_voter_bps > 10_000:
         _fail("invalid", "max_voter_bps above 10000")
+    if max(params.deposit_period, params.voting_period, params.timelock,
+           params.constitutional_timelock) > MAX_PERIOD:
+        _fail("invalid", f"period above {MAX_PERIOD} seconds")
     if params.constitutional_threshold_bps < params.threshold_bps:
         _fail("invalid", "constitutional threshold below ordinary")
     if params.constitutional_timelock < params.timelock:
@@ -185,8 +198,8 @@ def submit(state: State, proposal: Proposal, total_power: int, now: int) -> None
         _fail("invalid", "proposer is required")
     if proposal.kind not in KINDS:
         _fail("invalid", f"kind {proposal.kind!r}")
-    if proposal.deposit < state.params.min_deposit:
-        _fail("invalid", f"deposit below {state.params.min_deposit}")
+    if proposal.deposit < (needed := required_deposit(state)):
+        _fail("invalid", f"deposit below {needed}")
     if proposal.activation_height == 0:
         _fail("invalid", "activation_height is required")
     if total_power == 0:
@@ -194,7 +207,7 @@ def submit(state: State, proposal: Proposal, total_power: int, now: int) -> None
     if not proposal.actions or len(proposal.actions) > state.params.max_actions:
         _fail("invalid", f"actions must be 1..{state.params.max_actions}")
     for action in proposal.actions:
-        if not action.type.strip():
+        if _blank(action.type):
             _fail("invalid", "action type is required")
         if action.type == "code_upgrade" and proposal.kind != CODE_UPGRADE:
             _fail("invalid", "code_upgrade requires a code upgrade proposal")
@@ -212,6 +225,8 @@ def submit(state: State, proposal: Proposal, total_power: int, now: int) -> None
             )
     if proposal.kind == CODE_UPGRADE:
         _validate_code_upgrade(proposal)
+    if len(proposal.title.encode()) > MAX_TITLE_BYTES:
+        _fail("invalid", f"title is longer than {MAX_TITLE_BYTES} bytes")
     if not proposal.id:
         proposal.id = proposal_id(state.network, proposal.proposer, proposal.nonce)
     if proposal.id in state.proposals:
@@ -226,7 +241,33 @@ def submit(state: State, proposal: Proposal, total_power: int, now: int) -> None
     proposal.attributed = {}
     if state.params.deposit_period == 0:
         proposal.status = VOTING
+    _prune(state)
     state.proposals[proposal.id] = proposal
+
+
+def required_deposit(state: State) -> int:
+    """The minimum deposit, doubled for every LIVE_STEP unfinished proposals.
+    Flooding governance state ties up ever more funds until the proposals end,
+    and no hard cap exists that could be filled to lock everyone else out."""
+    live = sum(p.status in (DEPOSIT, VOTING, PASSED, TIMELOCK) for p in state.proposals.values())
+    return min(state.params.min_deposit << (live // LIVE_STEP), 2**64 - 1)
+
+
+def _blank(text: str) -> bool:
+    # str.isspace counts \x1c-\x1f as spaces; Go does not.
+    return all(c.isspace() and c not in "\x1c\x1d\x1e\x1f" for c in text)
+
+
+def _prune(state: State) -> None:
+    """Drop the oldest finished proposals beyond MAX_FINISHED. An executed code
+    upgrade is kept, because its schedule is read after it executes."""
+    finished = sorted(
+        (p.created_at, pid) for pid, p in state.proposals.items()
+        if p.status in (REJECTED, CANCELLED, FAILED)
+        or (p.status == EXECUTED and p.kind != CODE_UPGRADE)
+    )
+    for _, pid in finished[:max(0, len(finished) - MAX_FINISHED)]:
+        del state.proposals[pid]
 
 
 def get(state: State, proposal_id_: str) -> Proposal:
@@ -422,15 +463,15 @@ def new_upgrade(action: Action) -> Upgrade:
         value = action.params.get(name, "")
         if not isinstance(value, str):
             _fail("invalid", f"{name} must be a string")
-        values[name] = value.strip()
+        values[name] = value  # exactly as sent, as in Go
     if values["target"] not in ("binary", "wasm"):
         _fail("invalid", "target must be binary or wasm")
     for name in ("hash", "previous_hash"):
         if not HASH_RE.fullmatch(values[name]):
             _fail("invalid", f"{name} must be 64 lowercase hex characters")
-    if not values["migration"]:
+    if not values["migration"].strip():
         _fail("invalid", "migration plan is required")
-    if not values["rollback"]:
+    if not values["rollback"].strip():
         _fail("invalid", "rollback plan is required")
     return Upgrade(
         target=values["target"],
@@ -566,8 +607,14 @@ def total(power: VotingPower) -> int:
     return sum(power.stake.values())
 
 
-def ballot(power: VotingPower, voter: str) -> tuple[int, str, dict[str, int] | None]:
-    """Return (weight, role, delegators) for one voter."""
+def ballot(
+    power: VotingPower, voter: str, counted: Mapping[str, str] | None = None
+) -> tuple[int, str, dict[str, int] | None]:
+    """Return (weight, role, delegators) for one voter.
+
+    Delegators in counted already voted on the proposal and are left out. Anyone
+    can delegate to anyone, so they must not block the delegate's own vote.
+    """
     if voter in power.role_of:
         role = power.role_of[voter]
         weight = power.role_weights.get(role, 0)
@@ -578,7 +625,7 @@ def ballot(power: VotingPower, voter: str) -> tuple[int, str, dict[str, int] | N
         weight = 0
     delegators: dict[str, int] = {}
     for member, delegate in power.delegated_to.items():
-        if delegate == voter and member != voter:
+        if delegate == voter and member != voter and member not in (counted or {}):
             delegators[member] = power.stake.get(member, 0)
             weight += power.stake.get(member, 0)
     if 0 < power.max_voter_bps < 10_000:
@@ -592,7 +639,10 @@ def cast_vote(
     state: State, pid: str, voter: str, option: str, power: VotingPower, now: int
 ) -> None:
     """Compute a ballot from the power set and record it."""
-    weight, role, delegators = ballot(power, voter)
+    proposal = state.proposals.get(pid)
+    if proposal is None:
+        _fail("unknown", f"proposal {pid}")
+    weight, role, delegators = ballot(power, voter, proposal.attributed)
     if weight == 0:
         _fail("power", f"voter {voter} has no voting power")
     _cast(state, pid, voter, option, weight, role, delegators, now)
