@@ -500,8 +500,18 @@ def test_event_stream_delivers_live_blocks(client: TestClient, setup) -> None:
 def test_quiet_transaction_stream_heartbeats(client: TestClient, setup, monkeypatch) -> None:
     node, _ = setup
     monkeypatch.setattr(api_module, "HEARTBEAT_EVERY", 0.0)
-    timer = threading.Timer(0.5, lambda: node.produce_block(int(time.time()) + 1))
-    timer.start()
+    seen = threading.Event()
+
+    # Blocks keep coming until the stream has seen one: on a busy computer it can
+    # connect late, and would wait forever for a block made before that.
+    def produce() -> None:
+        at = int(time.time())
+        while not seen.wait(0.1):
+            at += 1
+            node.produce_block(at)
+
+    producer = threading.Thread(target=produce, daemon=True)
+    producer.start()
     try:
         with client.stream("GET", "/v1/events?stream=transactions") as response:
             assert response.headers["x-accel-buffering"] == "no"
@@ -514,7 +524,8 @@ def test_quiet_transaction_stream_heartbeats(client: TestClient, setup, monkeypa
                         break
                     frames.append([])
     finally:
-        timer.cancel()
+        seen.set()
+        producer.join()
     # The stream opens with a retry frame so browsers report it open at once.
     assert frames[0] == ["retry: 3000"]
     lines = frames[1]
