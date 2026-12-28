@@ -169,6 +169,8 @@
       "error": 1
     },
     "Error.Error": {
+      "block_time": 3,
+      "chain": 4,
       "code": 1,
       "message": 2
     },
@@ -569,6 +571,8 @@
       "asset": 2,
       "from": 3,
       "hash": 4,
+      "memo": 9,
+      "memo_enc": 10,
       "refund_of": 5,
       "refundable": 6,
       "refunded": 7,

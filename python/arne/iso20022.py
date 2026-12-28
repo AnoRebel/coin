@@ -11,6 +11,7 @@ a caller cannot silently settle part of a message.
 
 from __future__ import annotations
 
+import io
 import re
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -27,7 +28,8 @@ _COUNTRY = re.compile(r"^[A-Z]{2}$")
 _AMOUNT = re.compile(r"^[0-9]{1,13}(\.[0-9]{1,5})?$")
 _DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _TIMESTAMP = re.compile(
-    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$"
+    r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]+)?"
+    r"(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$"
 )
 
 
@@ -366,7 +368,7 @@ _ONCE = frozenset((
     "FIToFICstmrCdtTrf", "CstmrCdtTrfInitn", "GrpHdr", "PmtInf", "CdtTrfTxInf", "MsgId",
     "CreDtTm", "NbOfTxs", "CtrlSum", "PmtId", "EndToEndId", "IntrBkSttlmAmt", "Amt",
     "InstdAmt", "Dbtr", "DbtrAcct", "DbtrAgt", "Cdtr", "CdtrAcct", "CdtrAgt", "Id", "IBAN",
-    "FinInstnId", "BICFI",
+    "FinInstnId", "BICFI", "Nm", "PstlAdr", "Ctry", "RmtInf",
 ))
 # These hold text only. A child element inside one would split its text, and
 # parsers disagree on which part is the value.
@@ -376,23 +378,57 @@ _LEAVES = frozenset((
 ))
 
 
+# The only form accepted; the Go parser uses the same pattern.
+_DECLARATION = re.compile(
+    rb"""<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*("1\.0"|'1\.0')"""
+    rb"""([ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*("[Uu][Tt][Ff]-8"|'[Uu][Tt][Ff]-8'))?"""
+    rb"""([ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*("(yes|no)"|'(yes|no)'))?[ \t\r\n]*\?>"""
+)
+
+
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+_SPACE = re.compile(r"[!-z|~]*")  # printable ASCII, no braces
+
+
+def _check_names(raw: bytes) -> None:
+    """Refuse what Go's decoder refuses and ElementTree hides: names that are not
+    ASCII, reserved prefixes, and namespace declarations on a value."""
+    declared: list[tuple[str, str]] = []
+    for event, item in ElementTree.iterparse(io.BytesIO(raw), events=("start-ns", "start")):
+        if event == "start-ns":
+            declared.append(item)
+            continue
+        for prefix, space in declared:
+            if (prefix and not _NAME.fullmatch(prefix)) or not _SPACE.fullmatch(
+                space or ""
+            ) or prefix == "xml" or space.startswith(
+                ("http://www.w3.org/XML/", "http://www.w3.org/2000/xmlns")
+            ):
+                _fail("invalid", "invalid namespace declaration")
+        if declared and _local(item.tag) in _LEAVES:
+            _fail("invalid", f"unexpected attribute on {_local(item.tag)}")
+        declared.clear()
+        for name in (item.tag, *item.attrib):
+            if not _NAME.fullmatch(_local(name)):
+                _fail("invalid", f"unexpected name {_local(name)}")
+
+
 def _load_payment(raw: bytes, body_name: str, namespace: str) -> ElementTree.Element:
     """_load, requiring the message's namespace family and no repeated elements."""
     # Go reads UTF-8 only and expands no entities, so nothing else is accepted.
-    declared = re.match(rb"<\?xml[^>]*?encoding\s*=\s*[\"']([^\"']*)", raw)
-    version = re.match(rb"<\?xml\s+version\s*=\s*[\"']([^\"']*)", raw)
-    if version and version[1] != b"1.0":
-        _fail("invalid", "only XML 1.0 is accepted")
+    # No processing instruction but the declaration at the start: parsers differ on
+    # which ones are well formed.
+    declaration = _DECLARATION.match(raw)
+    if b"<?" in raw[declaration.end() if declaration else 0:]:
+        _fail("invalid", "malformed XML declaration or processing instruction")
     try:
         raw.decode("utf-8")
     except UnicodeDecodeError:
         _fail("invalid", "not UTF-8")
-    if (
-        raw.startswith(b"\xef\xbb\xbf") or b"<!DOCTYPE" in raw
-        or (declared and declared[1].lower() != b"utf-8")
-    ):
+    if raw.startswith(b"\xef\xbb\xbf") or b"<!DOCTYPE" in raw:
         _fail("invalid", "only UTF-8 without a byte order mark or DTD is accepted")
     body = _load(raw, body_name)
+    _check_names(raw)
     root = ElementTree.fromstring(raw)
     space = root.tag.rpartition("}")[0] + "}"
     family = "{" + namespace[: namespace.rindex(".") + 1]

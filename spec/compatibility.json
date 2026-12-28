@@ -50,6 +50,16 @@
       "grpc_api": "arne.v1",
       "interoperates_with": [],
       "notes": "Security release with breaking consensus rules: upgrade all validators together, and upgrade Python nodes that hold shielded funds first, because Python nodes up to 0.2.0 can accept a second spend of a shielded note. Afterwards compare state roots between nodes. The full list of changed rules is under \"Changes in 0.3.0\" above. No storage migration is needed, and existing accounts, memos, notes, and 32-byte keys keep working. New: hybrid post-quantum memo encryption, opt-in hybrid accounts (off until governance or the genesis enables them), a fee per shielded output, and a connector payment journal. Before upgrading: run `arned genesis review`, take a backup, empty the connector inbox, list every member's node ID in `--p2p-allowlist` on consortium networks, and give callers of the simulate endpoint a `write` key."
+    },
+    {
+      "version": "0.4.0",
+      "protocol": "arne/1",
+      "tx_version": 1,
+      "schema_version": 2,
+      "rest_api": "v1",
+      "grpc_api": "arne.v1",
+      "interoperates_with": [],
+      "notes": "Breaking consensus rules: upgrade all validators together. Batch items can carry a memo and are recorded and refunded one by one, and an account can have one shielded transaction pending, with its next nonce. The full list is under \"Changes in 0.4.0\" above. It also closes ways in which the bank connector could pay a message twice, so upgrade connectors of 0.3.0 and earlier. No storage migration is needed. Before upgrading: take a backup and empty the connector inbox. Connect the connector to an upgraded node. If you used both `connector run` and `connector settle`, choose one payment journal or join the two as docs/connectors.md describes."
     }
   ]
 }

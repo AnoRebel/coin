@@ -26,17 +26,19 @@ from pathlib import Path
 from typing import Any
 
 from . import assetmap, cbor, connector_limits, iso20022, types
-from .sdk import ApiError, Client, Wallet
+from .sdk import ApiError, Client, Wallet, refused
 
 UNRESOLVED = "unresolved"
 INVALID = "invalid"
 DUPLICATE = "duplicate"  # the message IDs were paid with other content
-PENDING = "pending"  # sent, outcome unknown; settle the same message again
+# Not decided: sent with an unknown outcome, or not sent because of something other
+# than the message, such as an unreachable node. Settle the same message again.
+PENDING = "pending"
 FAILED = "failed"  # the ledger refused the payment, so nothing moved
 
 
 class SettleError(Exception):
-    """A settlement was refused, or its outcome is not known yet."""
+    """A settlement was refused, or it is still open."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(f"{code}: {message}")
@@ -256,18 +258,12 @@ def _payment_key(network: str, transfer: iso20022.Transfer) -> str:
     return digest.hexdigest()
 
 
-# Failures from before the nonce check, which a repeat of an executed transaction
-# always gets. Any other failure without a fee may still have failed on its fee,
-# without using the nonce, so it is final only once the transaction has expired.
-_NOT_EXECUTED = frozenset((
-    "INVALID_SCHEMA", "WRONG_NETWORK", "EXPIRED", "BAD_SIGNATURE", "BAD_NONCE",
-))
+# How long a payment may wait for a block, in seconds. It also bounds how long a
+# payment with an unknown outcome can hold up the next one.
+DEFAULT_TTL = 600
 
-
-def _refused(exc: Exception) -> bool:
-    """Whether the node definitely did not take the transaction."""
-    # HTTP_ERROR came from a proxy in between, which cannot say.
-    return isinstance(exc, ApiError) and 400 <= exc.status < 500 and exc.code != "HTTP_ERROR"
+# How often a message is signed again when sending it gets no answer.
+MAX_RETRIES = 2
 
 
 class Pipeline:
@@ -292,9 +288,16 @@ class Pipeline:
         self.journal = journal
         self.confirm = confirm
 
-    def _resolve(self) -> None:
-        """Settle what earlier calls left open; one payment is in flight at a time."""
-        for path in sorted(self.journal.dir.glob("*.open.json")):
+    def _resolve(self, key: str = "") -> int:
+        """Settle what earlier calls left open; one payment is in flight at a time.
+
+        Returns how many payments of the message ``key`` ended without being made."""
+        retries = 0
+        try:  # glob would hide a directory that cannot be read
+            names = sorted(os.listdir(self.journal.dir))
+        except OSError as exc:
+            _fail(PENDING, f"journal: {exc}")
+        for path in (self.journal.dir / name for name in names if name.endswith(".open.json")):
             entry = self.journal.read(path)
             paid = entry["result"]
             # Its exposure is missing after a crash, or when another connector that
@@ -303,11 +306,17 @@ class Pipeline:
                 paid["reservation"], paid["asset"], paid["to"], paid["amount"], int(self.now()),
             ))
             try:
-                self._confirm(entry, resend=True)
+                # Not sent again if its message is already paid, as after joining two
+                # journals.
+                self._confirm(entry, resend=not self.journal.done_path(entry["key"]).exists())
             except SettleError as exc:
-                # A failed payment is closed; its message may be settled afresh.
-                if exc.code != FAILED:
+                # A failed payment is closed, and its message starts afresh, unless
+                # this is the message and a node had refused it: that would only repeat.
+                if exc.code != FAILED or (entry["key"] == key and entry.get("refused")):
                     raise
+                if entry["key"] == key:
+                    retries = entry.get("retries", 0) + 1
+        return retries
 
     def _confirm(self, entry: dict[str, Any], resend: bool) -> None:
         tx_hash = entry["result"]["hash"]
@@ -321,28 +330,35 @@ class Pipeline:
         while True:
             reason = "no receipt yet"
             undecided = False
-            # Read before the receipt. Once the chain is past the expiry nothing can
-            # change the outcome, so the receipt that follows is the last one.
-            over = self._expired(tx)
             try:
                 receipt = self.client.receipt(tx_hash)
+                if not isinstance(receipt, dict) or receipt.get("hash") != tx_hash:
+                    # Something other than a node answered, such as a maintenance page.
+                    raise ValueError("the reply is not this payment's receipt")
             except Exception as exc:
                 undecided = isinstance(exc, ApiError) and exc.status == 404
                 if not undecided:
                     reason = str(exc)
             else:
                 if receipt["success"]:
-                    self.journal.finish(entry)
+                    self._finish(entry)
                     return
-                if receipt.get("fee") or (over and receipt.get("code") not in _NOT_EXECUTED):
+                if receipt.get("fee"):
                     self._close_failed(entry)
                     _fail(FAILED, f"{receipt.get('code')}: {receipt.get('error')}")
                 # A failure that cost nothing did not use the nonce, so the
                 # transaction can still be included.
                 undecided = True
-            if undecided and self._dead(tx):
-                self._close_failed(entry)
-                _fail(FAILED, "expired before it was included")
+            if undecided:
+                paid = self._on_ledger(tx, entry["result"])
+                if paid:
+                    self._finish(entry)
+                    return
+                if paid is False:
+                    self._close_failed(entry)
+                    if entry.get("refused"):
+                        _fail(FAILED, f"refused and expired: {entry['refused']}")
+                    _fail(FAILED, "expired before it was included")
             if undecided and resend:
                 resend = False
                 try:
@@ -354,23 +370,61 @@ class Pipeline:
                                f"(journal {self.journal.open_path(entry['key'])})")
             time.sleep(0.2)
 
-    def _dead(self, tx: types.Tx) -> bool:
-        """Whether a transaction can never be included. The chain itself must be past
-        the expiry, not just the local clock, with the nonce still unused: a node
-        that is catching up shows an old nonce, but also an old block time."""
-        try:
-            return self._expired(tx) and self.client.account(tx.signer)["nonce"] <= tx.nonce
-        except Exception:
-            return False
+    def _on_ledger(self, tx: types.Tx, want: dict[str, Any]) -> bool | None:
+        """Look a payment up in the ledger's own record of transfers.
 
-    def _expired(self, tx: types.Tx) -> bool:
+        Every validator agrees on that record, and unlike receipts it is complete on
+        a node that started from a snapshot. False means the payment was not made and
+        cannot be any more: the same answer that lacks it is from a block past its
+        expiry. The two must come together, because a load balancer can send two
+        requests to nodes at different heights. None means it is not decided."""
         try:
-            status = self.client.status()
-            return status["chain"] == tx.chain and 0 < tx.expires_at < status["time"]
-        except Exception:
-            return False
+            got = self.client.transfer(want["hash"])
+            # Something other than a node may have answered, such as a maintenance page.
+            same = isinstance(got, dict) and all(
+                got.get(field) == want[field] for field in ("hash", "to", "asset", "amount")
+            )
+            return True if same else None
+        except Exception as exc:
+            final = (
+                isinstance(exc, ApiError) and exc.status == 404
+                and exc.code == "TRANSFER_NOT_FOUND" and exc.chain == tx.chain
+                and isinstance(exc.block_time, int) and 0 < tx.expires_at < exc.block_time
+            )
+            return False if final else None
+
+    def _note_refusal(self, entry: dict[str, Any], exc: Exception) -> None:
+        """Record the error a node or proxy answered a payment with, or that the last
+        retry got no answer.
+
+        It is not final by itself: with several nodes behind a proxy, one that is behind
+        can refuse for lack of funds what another accepted. Without the record, a message
+        that always fails the same way would be signed afresh after every expiry, and
+        hold up the ones behind it for good."""
+        if isinstance(exc, ApiError) or entry.get("retries", 0) >= MAX_RETRIES:
+            entry["refused"] = str(exc)
+            try:
+                self.journal.write(self.journal.open_path(entry["key"]), entry, create=False)
+            except OSError as failed:
+                _fail(PENDING, f"tx {entry['result']['hash']}: {exc} (journal: {failed})")
+
+    def _note(self, entry: dict[str, Any], kind: str) -> None:
+        """Tell the Go connector, which saves its exposure, how a payment it opened
+        ended: ``.release`` if it failed, ``.hold`` if it was made."""
+        if not entry.get("counted"):
+            return
+        paid = entry["result"]
+        self.journal.write(self.journal.dir / f"{paid['reservation']}{kind}", {
+            "id": paid["reservation"], "asset": paid["asset"], "counterparty": paid["to"],
+            "amount": paid["amount"], "at": int(self.now()),
+        }, create=False)
+
+    def _finish(self, entry: dict[str, Any]) -> None:
+        self._note(entry, ".hold")
+        self.journal.finish(entry)
 
     def _close_failed(self, entry: dict[str, Any]) -> None:
+        self._note(entry, ".release")
         self.config.limits.release(entry["result"]["reservation"])
         self.journal.drop(entry)
 
@@ -395,8 +449,9 @@ class Pipeline:
 
         key = _payment_key(self.wallet.keypair.network, transfer)
         document = hashlib.sha256(raw).hexdigest()
+        retries = 0
         if self.journal is not None:
-            self._resolve()
+            retries = self._resolve(key)
             if self.journal.done_path(key).exists():
                 paid = self.journal.read(self.journal.done_path(key))
                 if paid["document"] != document:
@@ -405,6 +460,11 @@ class Pipeline:
                 return Result(**{**paid["result"], "duplicate": True})
 
         at = int(self.now())
+        # Before the limits, so that attempts during an outage do not use up the rate.
+        try:
+            nonce = int(self.client.account(self.wallet.address)["nonce"])
+        except Exception as exc:
+            raise SettleError(PENDING, f"nothing was sent: account: {exc}") from exc
         # Exposure is reserved before signing, so a burst of messages cannot
         # overshoot a limit while transactions are in flight.
         reservation = self.config.limits.submit(mapping.canonical, to, amount, at)
@@ -416,9 +476,9 @@ class Pipeline:
         if transfer.end_to_end_id.strip():
             payload["memo"] = transfer.end_to_end_id
 
-        wallet = replace(self.wallet, max_fee=self.max_fee or self.wallet.max_fee)
+        wallet = replace(self.wallet, max_fee=self.max_fee or self.wallet.max_fee, ttl=DEFAULT_TTL)
         try:
-            tx = wallet.build(self.client, types.TX_TRANSFER, payload, now=at)
+            tx = wallet.build(self.client, types.TX_TRANSFER, payload, nonce=nonce, now=at)
             result = Result(
                 tx.hash(), transfer.end_to_end_id, mapping.canonical, amount, to, reservation.id,
             )
@@ -428,21 +488,27 @@ class Pipeline:
                 "key": key, "document": document, "tx": cbor.encode(tx.to_cbor()).hex(),
                 "nonce": tx.nonce, "expires": tx.expires_at, "result": stored,
             }
+            if retries:
+                entry["retries"] = retries
             if self.journal is not None:
-                self.journal.write(self.journal.open_path(key), entry, create=True)
+                try:
+                    self.journal.write(self.journal.open_path(key), entry, create=True)
+                except OSError as exc:
+                    self.config.limits.unsent(reservation.id)
+                    raise SettleError(PENDING, f"nothing was sent: journal: {exc}") from exc
         except Exception:
             self.config.limits.release(reservation.id)
             raise
         try:
             self.client.submit(tx)
         except Exception as exc:
-            if not _refused(exc):
-                # The money may have moved, so the exposure stays held.
-                raise SettleError(PENDING, f"tx {result.hash}: {exc}") from exc
             if self.journal is not None:
-                self.journal.drop(entry)
-            self.config.limits.release(reservation.id)
-            raise
+                self._note_refusal(entry, exc)
+            elif refused(exc):
+                self.config.limits.release(reservation.id)
+                raise
+            # The money may have moved, so the exposure stays held.
+            raise SettleError(PENDING, f"tx {result.hash}: {exc}") from exc
         if self.journal is not None:
             self._confirm(entry, resend=False)
         return result

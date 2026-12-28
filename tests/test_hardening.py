@@ -257,7 +257,7 @@ def test_recheck_verifies_no_proofs(monkeypatch) -> None:
 
     def recheck(**changed) -> None:
         fields = {
-            "tx_type": types.TX_SHIELD, "nonce": 1, "expires_at": 0, "max_fee": 1_000_000,
+            "tx_type": types.TX_SHIELD, "nonce": served.state.nonce(keys["funder"].address), "expires_at": 0, "max_fee": 1_000_000,
             "payload": {"asset": native, "amount": 1, "outputs": [{"cm": b"\x02" * 48}]}, **changed,
         }
         tx = types.Tx(
@@ -271,7 +271,7 @@ def test_recheck_verifies_no_proofs(monkeypatch) -> None:
     point = b"\x01" * 48
     for code, changed in (
         (ledger.EXPIRED, {"expires_at": 1}),
-        (ledger.BAD_NONCE, {"nonce": 65}),
+        (ledger.BAD_NONCE, {"nonce": served.state.nonce(keys["funder"].address) + 1}),
         (ledger.FEE_TOO_LOW, {"max_fee": 1}),
         (ledger.INSUFFICIENT_FUNDS, {
             "payload": {"asset": native, "amount": 2**62, "outputs": [{"cm": b"\x02" * 48}]}}),

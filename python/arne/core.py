@@ -23,6 +23,7 @@ ED25519_SIGNATURE_LEN = 64
 BLS_SECRET_LEN = 32
 BLS_PUBLIC_LEN = 48
 BLS_SIGNATURE_LEN = 96
+G1_LEN = 96
 ML_DSA_SEED_LEN = 32
 ML_DSA_PUBLIC_LEN = 1952
 ML_DSA_SIGNATURE_LEN = 3309
@@ -70,6 +71,12 @@ _ffi.cdef(
     int arne_bls_aggregate_verify(const unsigned char *pks, size_t count,
                                   const unsigned char *msg, size_t msg_len,
                                   const unsigned char *sig);
+    int arne_g1_in_group(const unsigned char *point);
+    int arne_g1_mul(const unsigned char *point, const unsigned char *scalar,
+                    unsigned char *out);
+    int arne_g1_sub_muls(const unsigned char *base, const unsigned char *points,
+                         const unsigned char *a, const unsigned char *b,
+                         size_t count, unsigned char *out);
     int arne_ml_dsa65_keypair(const unsigned char *seed, unsigned char *public_out);
     int arne_ml_dsa65_sign(const unsigned char *seed, const unsigned char *msg,
                            size_t msg_len, const unsigned char *ctx,
@@ -253,6 +260,53 @@ def bls_aggregate_verify(public_keys: list[bytes], message: bytes, signature: by
         )
         == 1
     )
+
+
+def has_g1() -> bool:
+    """Whether the library is present and multiplies G1 points; older builds do not."""
+    try:
+        return bool(_library().arne_g1_mul)
+    except (CoreUnavailable, AttributeError):
+        return False
+
+
+def g1_in_group(point: bytes) -> bool:
+    """Whether an uncompressed point (x || y) is in the prime-order group."""
+    return len(point) == G1_LEN and _library().arne_g1_in_group(_ffi.from_buffer(point)) == 1
+
+
+def g1_mul(point: bytes, scalar: bytes) -> bytes:
+    """Multiply an uncompressed point of the prime-order group by a non-zero scalar."""
+    if len(point) != G1_LEN or len(scalar) != 32:
+        raise InvalidInput("crypto core: point or scalar length")
+    out = _output(G1_LEN)
+    _check(_library().arne_g1_mul(_ffi.from_buffer(point), _ffi.from_buffer(scalar), out))
+    return bytes(out)
+
+
+def has_g1_batch() -> bool:
+    """Whether the library has g1_sub_muls; older builds do not."""
+    try:
+        return bool(_library().arne_g1_sub_muls)
+    except (CoreUnavailable, AttributeError):
+        return False
+
+
+def g1_sub_muls(base: bytes, points: list[bytes], a: list[bytes], b: list[bytes]) -> list[bytes]:
+    """Return a[i]*base - b[i]*points[i], compressed, for uncompressed points."""
+    count = len(points)
+    if (
+        len(base) != G1_LEN or len(a) != count or len(b) != count
+        or any(len(p) != G1_LEN for p in points) or any(len(s) != 32 for s in (*a, *b))
+    ):
+        raise InvalidInput("crypto core: point or scalar length")
+    out = _output(48 * count)
+    _check(_library().arne_g1_sub_muls(
+        *(_ffi.from_buffer(x) for x in (base, b"".join(points), b"".join(a), b"".join(b))),
+        count, out,
+    ))
+    raw = bytes(out)
+    return [raw[i:i + 48] for i in range(0, len(raw), 48)]
 
 
 def ml_dsa_public_key(seed: bytes) -> bytes:

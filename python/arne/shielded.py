@@ -31,9 +31,9 @@ from py_ecc.optimized_bls12_381 import (
     curve_order,
     eq,
     field_modulus,
-    multiply,
     neg,
 )
+from py_ecc.optimized_bls12_381 import multiply as _py_multiply
 
 from . import cbor, core, memo, smt
 
@@ -73,6 +73,47 @@ OWNER_LABEL = b"arne-pedersen-owner-v1"
 
 class ShieldedError(ValueError):
     pass
+
+
+_CORE_G1 = core.has_g1()
+_CORE_BATCH = core.has_g1_batch()
+
+
+def _affine(point) -> bytes:
+    x, y, z = (int(v) for v in point)
+    if z != 1:
+        inverse = pow(z, -1, field_modulus)
+        x, y = x * inverse % field_modulus, y * inverse % field_modulus
+    return x.to_bytes(48, "big") + y.to_bytes(48, "big")
+
+
+def multiply(point, scalar: int):
+    """Multiply a point of the prime-order group.
+
+    The shared Rust core does it many times faster than Python, which matters
+    because checking a proof takes hundreds of multiplications. Without the core
+    the result is the same, only slower.
+    """
+    if not _CORE_G1 or int(point[2]) == 0:
+        return _py_multiply(point, scalar)
+    scalar %= curve_order
+    if scalar == 0:
+        return Z1
+    raw = core.g1_mul(_affine(point), scalar.to_bytes(32, "big"))
+    return FQ(int.from_bytes(raw[:48], "big")), FQ(int.from_bytes(raw[48:], "big")), FQ(1)
+
+
+def _sub_muls(points: list, a: list[int], b: list[int]) -> list[bytes]:
+    """Return a[i]*H - b[i]*points[i], compressed. Only for public scalars."""
+    if _CORE_BATCH and all(int(p[2]) for p in points):
+        return core.g1_sub_muls(
+            _affine(H_GENERATOR), [_affine(p) for p in points],
+            [_scalar_bytes(x) for x in a], [_scalar_bytes(x) for x in b],
+        )
+    return [
+        _point_bytes(_sub(multiply(H_GENERATOR, x), multiply(p, y)))
+        for p, x, y in zip(points, a, b, strict=True)
+    ]
 
 
 class DoubleUse(ShieldedError):
@@ -131,7 +172,9 @@ if not eq((G1[0] * _BETA, G1[1], G1[2]), neg(multiply(multiply(G1, _Z), _Z))):
 
 def _in_subgroup(point) -> bool:
     x, y, z = point
-    return eq((x * _BETA, y, z), neg(multiply(multiply(point, _Z), _Z)))
+    if _CORE_G1 and int(z) != 0:
+        return core.g1_in_group(_affine(point))
+    return eq((x * _BETA, y, z), neg(_py_multiply(_py_multiply(point, _Z), _Z)))
 
 
 def parse_point(raw: bytes) -> bytes:
@@ -312,16 +355,18 @@ def verify_balance(
         raise ShieldedError("transaction does not conserve value")
 
 
-def _challenge(version: int, cv, index: int, c, a0, a1) -> int:
+def _challenge(
+    version: int, cv: bytes, index: int, c: bytes, a0: bytes, a1: bytes
+) -> int:
     return _scalar(
         _sha(
             RANGE_DOMAIN,
             version.to_bytes(8, "big"),
-            _point_bytes(cv),
+            cv,
             index.to_bytes(8, "big"),
-            _point_bytes(c),
-            _point_bytes(a0),
-            _point_bytes(a1),
+            c,
+            a0,
+            a1,
         )
     )
 
@@ -341,30 +386,32 @@ class _Transcript:
 _RANGE_V3 = _Transcript(RANGE_V3_DOMAIN, RANGE_V3_RING_DOMAIN, RANGE_VERSION)
 
 
-def _ring_challenge(t: _Transcript, cv, index: int, c, r0) -> int:
+def _ring_challenge(t: _Transcript, cv: bytes, index: int, c: bytes, r0: bytes) -> int:
     return _scalar(
         _sha(
             t.ring_domain,
             t.version.to_bytes(8, "big"),
             t.statement,
-            _point_bytes(cv),
+            cv,
             index.to_bytes(8, "big"),
-            _point_bytes(c),
-            _point_bytes(r0),
+            c,
+            r0,
         )
     )
 
 
-def _borromean_challenge(t: _Transcript, cv, cs, lasts) -> int:
+def _borromean_challenge(
+    t: _Transcript, cv: bytes, cs: list[bytes], lasts: list[bytes]
+) -> int:
     return _scalar(
         _sha(
             t.domain,
             t.version.to_bytes(8, "big"),
             t.statement,
-            _point_bytes(cv),
+            cv,
             len(cs).to_bytes(8, "big"),
-            *[_point_bytes(c) for c in cs],
-            *[_point_bytes(p) for p in lasts],
+            *cs,
+            *lasts,
         )
     )
 
@@ -406,6 +453,7 @@ def _prove_rings(t: _Transcript, amount: int, blind: int, rnd):
         cs.append(c)
         cv = add(cv, c)
 
+    cv_raw, cs_raw = _point_bytes(cv), [_point_bytes(c) for c in cs]
     nonces, lasts = [], []
     s0s, s1s = [0] * bits, [0] * bits
     for i in range(bits):
@@ -413,29 +461,31 @@ def _prove_rings(t: _Transcript, amount: int, blind: int, rnd):
         fake = _scalar(_read(rnd, 32))
         nonces.append(k)
         if (amount >> i) & 1 == 0:
-            e1 = _ring_challenge(t, cv, i, cs[i], multiply(H_GENERATOR, k))
-            s1s[i] = fake
-            lasts.append(
-                _sub(multiply(H_GENERATOR, fake), multiply(_sub(cs[i], BIT_GENERATORS[i]), e1))
+            e1 = _ring_challenge(
+                t, cv_raw, i, cs_raw[i], _point_bytes(multiply(H_GENERATOR, k))
             )
+            s1s[i] = fake
+            lasts.append(_point_bytes(
+                _sub(multiply(H_GENERATOR, fake), multiply(_sub(cs[i], BIT_GENERATORS[i]), e1))
+            ))
         else:
             s0s[i] = fake
-            lasts.append(multiply(H_GENERATOR, k))
+            lasts.append(_point_bytes(multiply(H_GENERATOR, k)))
 
-    e = _borromean_challenge(t, cv, cs, lasts)
+    e = _borromean_challenge(t, cv_raw, cs_raw, lasts)
     for i in range(bits):
         if (amount >> i) & 1 == 0:
             s0s[i] = (nonces[i] + e * rs[i]) % curve_order
         else:
             r0 = _sub(multiply(H_GENERATOR, s0s[i]), multiply(cs[i], e))
-            e1 = _ring_challenge(t, cv, i, cs[i], r0)
+            e1 = _ring_challenge(t, cv_raw, i, cs_raw[i], _point_bytes(r0))
             s1s[i] = (nonces[i] + e1 * rs[i]) % curve_order
 
     proof = cbor.encode(
         {
             "v": t.version,
             "bits": bits,
-            "cs": [_point_bytes(c) for c in cs],
+            "cs": cs_raw,
             "e": _scalar_bytes(e),
             "s0": [_scalar_bytes(x) for x in s0s],
             "s1": [_scalar_bytes(x) for x in s1s],
@@ -549,6 +599,13 @@ def _canonical_scalar(raw) -> int:
     return value
 
 
+def _total(points: list):
+    total = Z1
+    for point in points:
+        total = add(total, point)
+    return total
+
+
 def _verify_rings(t: _Transcript, m: dict, cv) -> None:
     bits = _range_bits(m, {"v", "bits", "cs", "e", "s0", "s1"})
     cs_raw, s0_raw, s1_raw = _range_lists(m, ("cs", "s0", "s1"), bits)
@@ -556,18 +613,13 @@ def _verify_rings(t: _Transcript, m: dict, cv) -> None:
     e = _canonical_scalar(m["e"])
     s0s = [_canonical_scalar(raw) for raw in s0_raw]
     s1s = [_canonical_scalar(raw) for raw in s1_raw]
-    total = Z1
-    lasts = []
-    for i in range(bits):
-        r0 = _sub(multiply(H_GENERATOR, s0s[i]), multiply(cs[i], e))
-        e1 = _ring_challenge(t, cv, i, cs[i], r0)
-        lasts.append(
-            _sub(multiply(H_GENERATOR, s1s[i]), multiply(_sub(cs[i], BIT_GENERATORS[i]), e1))
-        )
-        total = add(total, cs[i])
-    if _point_bytes(total) != _point_bytes(cv):
+    cv_raw = _point_bytes(cv)
+    if _point_bytes(_total(cs)) != cv_raw:
         raise ShieldedError("range proof commitment")
-    if _borromean_challenge(t, cv, cs, lasts) != e:
+    firsts = _sub_muls(cs, s0s, [e] * bits)
+    e1s = [_ring_challenge(t, cv_raw, i, cs_raw[i], firsts[i]) for i in range(bits)]
+    lasts = _sub_muls([_sub(c, BIT_GENERATORS[i]) for i, c in enumerate(cs)], s1s, e1s)
+    if _borromean_challenge(t, cv_raw, cs_raw, lasts) != e:
         raise ShieldedError("range proof challenge")
 
 
@@ -727,19 +779,15 @@ def _verify_range_v2(m: dict, cv) -> None:
     e1s = [_wire_scalar(raw) for raw in e1_raw]
     s0s = [_wire_scalar(raw) for raw in s0_raw]
     s1s = [_wire_scalar(raw) for raw in s1_raw]
-    total = Z1
-    for i in range(bits):
-        c = cs[i]
-        a0 = _sub(multiply(H_GENERATOR, s0s[i]), multiply(c, e0s[i]))
-        a1 = _sub(
-            multiply(H_GENERATOR, s1s[i]),
-            multiply(_sub(c, BIT_GENERATORS[i]), e1s[i]),
-        )
-        if (e0s[i] + e1s[i]) % curve_order != _challenge(VERSION, cv, i, c, a0, a1):
-            raise ShieldedError("range proof challenge")
-        total = add(total, c)
-    if _point_bytes(total) != _point_bytes(cv):
+    cv_raw = _point_bytes(cv)
+    if _point_bytes(_total(cs)) != cv_raw:
         raise ShieldedError("range proof commitment")
+    a0s = _sub_muls(cs, s0s, e0s)
+    a1s = _sub_muls([_sub(c, BIT_GENERATORS[i]) for i, c in enumerate(cs)], s1s, e1s)
+    for i in range(bits):
+        want = _challenge(VERSION, cv_raw, i, cs_raw[i], a0s[i], a1s[i])
+        if (e0s[i] + e1s[i]) % curve_order != want:
+            raise ShieldedError("range proof challenge")
 
 
 def _derive_key(domain: bytes, seed: bytes) -> bytes:

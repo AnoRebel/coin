@@ -124,14 +124,17 @@ class Chain:
     def __init__(self) -> None:
         self.nonce = self.time = 0
         self.receipts: dict[str, dict] = {}
+        self.sent: dict[str, dict] = {}
         self.error: Exception | None = None
         self.lose_reply = self.hold = self.reject = False
 
     def account(self, address: str) -> dict:
         return {"address": address, "nonce": self.nonce}
 
-    def status(self) -> dict:
-        return {"chain": "arne-devnet-1", "time": self.time}
+    def transfer(self, tx_hash: str) -> dict:
+        if not self.receipts.get(tx_hash, {}).get("success"):
+            raise ApiError(404, "TRANSFER_NOT_FOUND", "unknown", "arne-devnet-1", self.time)
+        return {"hash": tx_hash, **self.sent[tx_hash]}
 
     def receipt(self, tx_hash: str) -> dict:
         if tx_hash not in self.receipts:
@@ -143,8 +146,9 @@ class Chain:
             raise self.error
         if tx.nonce != self.nonce:
             raise ApiError(400, "BAD_NONCE", "nonce")
+        self.sent[tx.hash()] = tx.payload
         if not self.hold:
-            self.receipts[tx.hash()] = {"success": not self.reject, "code": "X", "error": "x", "fee": 1000}
+            self.receipts[tx.hash()] = {"hash": tx.hash(), "success": not self.reject, "code": "X", "error": "x", "fee": 1000}
             self.nonce += 1
         if self.lose_reply:
             raise ConnectionError("reset")
@@ -185,6 +189,24 @@ def test_lost_reply_is_not_paid_twice(tmp_path) -> None:
     assert pipeline.settle(PACS008.read_bytes()).duplicate and client.nonce == 1
 
 
+@pytest.mark.parametrize("code", [
+    "BAD_NONCE", "EXPIRED", "RATE_LIMITED", "MEMPOOL_CONFLICT", "UNAUTHORIZED", "FORBIDDEN", "HTTP_ERROR",
+])
+def test_replayed_submit_is_not_paid_twice(tmp_path, code) -> None:
+    pipeline, client = _journaled(tmp_path)
+    submit = client.submit
+
+    def replay(tx: types.Tx) -> str:  # a proxy lost the reply and sent it again
+        submit(tx)
+        raise ApiError(400, code, "copy")
+
+    client.submit = replay
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+    client.submit = submit
+    assert pipeline.settle(PACS008.read_bytes()).duplicate and client.nonce == 1
+    assert pipeline.config.limits.exposure("tzs:devnet") == 150_050
+
+
 def test_open_payment_is_resent_then_closed_once_it_cannot_land(tmp_path) -> None:
     pipeline, client = _journaled(tmp_path)
     client.hold = True
@@ -192,7 +214,6 @@ def test_open_payment_is_resent_then_closed_once_it_cannot_land(tmp_path) -> Non
     pipeline.now = lambda: NOW + 100_000
     client.nonce = 1  # used, receipt unknown: still open
     assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
-    client.nonce = 0
     # The local clock is past the expiry but the node is still catching up.
     with pytest.raises(settle.SettleError):
         pipeline._resolve()
@@ -203,9 +224,14 @@ def test_open_payment_is_resent_then_closed_once_it_cannot_land(tmp_path) -> Non
 
 def test_refused_or_failed_payment_releases_exposure(tmp_path) -> None:
     pipeline, client = _journaled(tmp_path)
-    client.error = ApiError(400, "FEE_TOO_LOW", "fee")
-    with pytest.raises(ApiError):
-        pipeline.settle(PACS008.read_bytes())
+    # Not final until it expires: another node behind a proxy may have accepted it.
+    client.error = ApiError(400, "INSUFFICIENT_FUNDS", "funds")
+    for _ in range(2):
+        assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+        assert pipeline.config.limits.exposure("tzs:devnet") == 150_050
+    client.time = NOW + 100_000
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.FAILED
+    assert pipeline.config.limits.exposure("tzs:devnet") == 0
     client.error, client.reject = None, True
     assert _refusal(pipeline, PACS008.read_bytes()) == settle.FAILED
     assert pipeline.config.limits.exposure("tzs:devnet") == 0
@@ -218,7 +244,7 @@ def test_receipt_that_cost_nothing_is_not_final(tmp_path) -> None:
     assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
     client.lose_reply = False
     for tx_hash in client.receipts:
-        client.receipts[tx_hash] = {"success": False, "code": "BAD_NONCE", "error": "x", "fee": 0}
+        client.receipts[tx_hash] = {"hash": tx_hash, "success": False, "code": "BAD_NONCE", "error": "x", "fee": 0}
     assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
     assert client.nonce == 1 and pipeline.config.limits.exposure("tzs:devnet") == 150_050
 
@@ -268,6 +294,19 @@ def test_another_wallet_does_not_repay_an_entry(tmp_path) -> None:
     lambda raw: raw.replace(b'Ccy="TZS"', b'xmlns:Ccy="USD"'),
     lambda raw: raw.replace(b'Ccy="TZS"', b'Ccy="TZS" xmlns:q="xmlns" q:Ccy="USD"'),
     lambda raw: b" " + raw,
+    lambda raw: raw.replace(b"<?xml", b"<?XML"),
+    lambda raw: raw.replace(b'<GrpHdr>', b'<GrpHdr><p:x/>'),
+    lambda raw: raw.replace(b'<GrpHdr>', b'<GrpHdr p:a="1">'),
+    lambda raw: raw.replace(b'<GrpHdr>', b'<GrpHdr a="1" a="1">'),
+    lambda raw: raw.replace(b'<GrpHdr>', b'<GrpHdr xmlns:xml="urn:z">'),
+    lambda raw: raw.replace(b'<GrpHdr>', '<GrpHdr><€/>'.encode()),
+    lambda raw: raw.replace(b'<IBAN>', b'<IBAN xmlns:p="urn:x">'),
+    lambda raw: raw.replace(b'<GrpHdr>', b'<GrpHdr><?a b?>'),
+    lambda raw: raw.replace(b'<RmtInf>', b'<RmtInf></RmtInf><RmtInf>'),
+    lambda raw: raw.replace(b'version="1.0"', b'version="1.0" x="1"'),
+    lambda raw: raw.replace(b' version="1.0"', b""),
+    lambda raw: raw.replace(b"<NbOfTxs>1<", b"<NbOfTxs>01<"),
+    lambda raw: raw.replace(b"<NbOfTxs>1<", b"<NbOfTxs>+1<"),
     lambda raw: raw.replace(b'version="1.0"', b'version="1.1"'),
     lambda raw: raw.decode().replace("UTF-8", "UTF-16").encode("utf-16"),
 ])
@@ -336,15 +375,110 @@ def test_resumed_payment_holds_its_exposure_once(tmp_path) -> None:
     assert pipeline.config.limits.exposure("tzs:devnet") == 0
 
 
+def test_closing_a_counted_payment_leaves_a_note(tmp_path) -> None:
+    for reject, kind in ((True, "release"), (False, "hold")):
+        pipeline, client = _journaled(tmp_path / kind)
+        client.hold = True
+        assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+        path = next(pipeline.journal.dir.glob("*.open.json"))
+        entry = json.loads(path.read_text())
+        path.write_text(json.dumps({**entry, "counted": True}))  # as the Go connector writes it
+        client.hold, client.reject, pipeline.confirm = False, reject, 5
+        pipeline._resolve()
+        note = pipeline.journal.dir / f"{entry['result']['reservation']}.{kind}"
+        assert json.loads(note.read_text())["amount"] == 150_050
+
+
+def test_ledger_record_decides_without_a_receipt(tmp_path) -> None:
+    pipeline, client = _journaled(tmp_path)
+    client.lose_reply = True
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+    client.lose_reply, client.time = False, NOW + 100_000
+
+    def lost(tx_hash: str) -> dict:  # a node that started from a snapshot
+        raise ApiError(404, "TX_NOT_FOUND", "unknown")
+
+    client.receipt = lost
+    assert pipeline.settle(PACS008.read_bytes()).duplicate and client.nonce == 1
+
+
 def test_failure_on_a_network_without_fees_is_final(tmp_path) -> None:
     pipeline, client = _journaled(tmp_path)
     client.lose_reply = True
     assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
     for tx_hash in client.receipts:
-        client.receipts[tx_hash] = {"success": False, "code": "INSUFFICIENT_FUNDS", "fee": 0}
+        client.receipts[tx_hash] = {"hash": tx_hash, "success": False, "code": "INSUFFICIENT_FUNDS", "fee": 0}
     # It may have failed on its fee, and then it can still run.
     with pytest.raises(settle.SettleError):
         pipeline._resolve()
     client.time = NOW + 100_000
     pipeline._resolve()
     assert pipeline.config.limits.exposure("tzs:devnet") == 0
+
+
+def test_only_the_recorded_transfer_counts_as_paid(tmp_path) -> None:
+    pipeline, client = _journaled(tmp_path)
+    client.hold = True
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+
+    def odd_time(tx_hash: str) -> dict:
+        raise ApiError(404, "TRANSFER_NOT_FOUND", "unknown", "arne-devnet-1", "9999999999")
+
+    # A maintenance page, a transfer that is not this one, and a malformed time.
+    for answer in (lambda _: {}, lambda _: None, lambda h: {"hash": h, "amount": 1}, odd_time):
+        client.transfer = answer
+        assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+
+
+def test_receipt_must_name_the_payment(tmp_path) -> None:
+    pipeline, client = _journaled(tmp_path)
+    client.hold = True
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+    for page in ({"success": True}, {"success": False, "fee": 1, "hash": "other"}, None):
+        client.receipt = lambda _, page=page: page
+        assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+
+
+def test_open_payment_of_a_paid_message_is_not_sent(tmp_path) -> None:
+    """Joining two journals can put them side by side."""
+    pipeline, client = _journaled(tmp_path)
+    client.error = ApiError(403, "HTTP_ERROR", "filtered")
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+    (path,) = pipeline.journal.dir.glob("*.open.json")
+    paid = json.loads(path.read_text())
+    paid["result"]["hash"] = "a" * 64
+    path.with_name(path.name.replace(".open.", ".")).write_text(json.dumps(paid))
+    client.error = None
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING and client.nonce == 0
+    client.time = NOW + 100_000
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.FAILED  # also ends HTTP_ERROR
+    assert pipeline.settle(PACS008.read_bytes()).duplicate and client.nonce == 0
+
+
+def test_unanswered_message_ends_after_its_retries(tmp_path) -> None:
+    """Something that drops the connection for one message must not hold up the queue
+    for good, and a single dropped connection must not fail the message."""
+    pipeline, client = _journaled(tmp_path)
+    client.error = ConnectionResetError("reset")
+    for _ in range(settle.MAX_RETRIES + 1):
+        assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+        client.time = NOW + 100_000
+    assert _refusal(pipeline, PACS008.read_bytes()) == settle.FAILED
+    assert pipeline.config.limits.exposure("tzs:devnet") == 0 and client.nonce == 0
+
+
+def test_faults_before_sending_keep_the_message(tmp_path, monkeypatch) -> None:
+    """An outage or a full disk is not the message's fault, so it is not given up."""
+    pipeline, client = _journaled(tmp_path)
+
+    def broken(*_args, **_kwargs):
+        raise OSError("broken")
+
+    for target, name in ((client, "account"), (pipeline.journal, "write")):
+        with monkeypatch.context() as patch:
+            patch.setattr(target, name, broken)
+            for _ in range(200):  # more often than the rate limit allows payments
+                assert _refusal(pipeline, PACS008.read_bytes()) == settle.PENDING
+        assert pipeline.config.limits.exposure("tzs:devnet") == 0
+    pipeline.settle(PACS008.read_bytes())
+    assert client.nonce == 1

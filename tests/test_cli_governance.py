@@ -24,7 +24,7 @@ def test_governance_cli_flow(monkeypatch, capsys) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/v1/transactions":
             submitted.append(cbor.decode(request.content))
-            return httpx.Response(202, json={"hash": "accepted"})
+            return httpx.Response(202, json={"hash": types.Tx.from_cbor(submitted[-1]).hash()})
         if request.url.path == "/v1/status":
             return httpx.Response(200, json={"network": NETWORK})
         if request.url.path == f"/v1/accounts/{key.address}":

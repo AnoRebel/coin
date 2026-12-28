@@ -402,3 +402,37 @@ def test_threshold_refuses_false_claims_and_other_keys(data):
         shielded.prove_threshold(stranger, notes, "arne:mainnet", "at_least", 1, b"c", Stream("x"))
     with pytest.raises(shielded.ShieldedError):
         shielded.prove_threshold(spend, [notes[1], notes[1]], "arne:mainnet", "at_least", 1, b"c", Stream("x"))
+
+
+def test_core_curve_arithmetic_matches_python() -> None:
+    """The Rust core must agree with Python, or the two kinds of node would split."""
+    if not shielded._CORE_G1:
+        pytest.skip("crypto core not built")
+    order = shielded.curve_order
+    point = shielded.G1
+    for scalar in (0, 1, 2, order - 1, order, order + 1, 2**256 - 1, 0x1234567 << 200):
+        point = shielded.add(point, shielded.H_GENERATOR)
+        fast, slow = shielded.multiply(point, scalar), shielded._py_multiply(point, scalar)
+        assert shielded._point_bytes(fast) == shielded._point_bytes(slow)
+    # Points on the curve but outside the group, which a node must refuse.
+    outside = 0
+    for x in range(1, 40):
+        try:
+            candidate = shielded.decompress_G1((1 << 383) | x)
+        except ValueError:
+            continue
+        slow = shielded.eq(shielded._py_multiply(candidate, order), shielded.Z1)
+        assert shielded._in_subgroup(candidate) == slow
+        outside += not slow
+    assert outside
+    assert not shielded.core.g1_in_group(bytes(96))
+
+
+def test_batched_core_matches_the_plain_method(monkeypatch) -> None:
+    """Nodes with and without the core must agree about every proof."""
+    points = [shielded.G1, shielded.H_GENERATOR, *shielded.BIT_GENERATORS[5:8]]
+    order = shielded.curve_order
+    a, b = [0, 1, order - 1, 7, 12345], [3, 1, 2, 0, order - 5]  # the second is infinity
+    batched = shielded._sub_muls(points, a, b)
+    monkeypatch.setattr(shielded, "_CORE_BATCH", False)
+    assert shielded._sub_muls(points, a, b) == batched

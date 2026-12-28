@@ -1766,7 +1766,7 @@
             "name": "hash",
             "in": "path",
             "required": true,
-            "description": "Transfer transaction hash.",
+            "description": "Transaction hash of the transfer, or `hash:index` for one item of a batch.",
             "schema": {
               "type": "string"
             }
@@ -3853,6 +3853,14 @@
               },
               "message": {
                 "type": "string"
+              },
+              "chain": {
+                "type": "string",
+                "description": "With `TRANSFER_NOT_FOUND`: the chain this answer is about."
+              },
+              "block_time": {
+                "type": "integer",
+                "description": "With `TRANSFER_NOT_FOUND`: Unix time of the latest block when the answer was given. Once it is past a transaction's `expires_at`, the transfer was not made and never will be."
               }
             }
           }
@@ -5200,7 +5208,15 @@
           },
           "refund_of": {
             "type": "string",
-            "description": "Hash of the transfer this one refunds; empty otherwise."
+            "description": "The transfer this one refunds (hash, or `hash:index` for a batch item); empty otherwise."
+          },
+          "memo": {
+            "type": "string",
+            "description": "Public memo; absent if there is none or the node no longer keeps the block."
+          },
+          "memo_enc": {
+            "type": "string",
+            "description": "Base64 memo sealed to the payee's memo key; absent if there is none or the node no longer keeps the block."
           },
           "refunded": {
             "type": "integer",

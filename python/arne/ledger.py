@@ -734,10 +734,13 @@ class State:
         if tx.expires_at and now > tx.expires_at:
             raise _err(EXPIRED, f"expired at {tx.expires_at}")
         current = self.nonce(tx.signer)
-        if not current <= tx.nonce <= current + CHECK_TX_WINDOW:
+        # Only the next nonce: one further ahead may never be included, and would
+        # hold one of the few places for pending shielded transactions for free.
+        if tx.nonce != current:
             raise _err(
                 BAD_NONCE,
-                f"expected between {current} and {current + CHECK_TX_WINDOW}, got {tx.nonce}",
+                f"a shielded transaction needs the next nonce {current}, got {tx.nonce}; "
+                "wait for earlier transactions first",
             )
         fee = (
             self.params.base_fee * types.base_fee_units(tx.tx_type, tx.payload)
@@ -923,6 +926,23 @@ class State:
         self._add_balance(to, asset, amount)
         self._event(receipt, "transfer", **{"from": sender, "to": to, "asset": asset, "amount": amount})
 
+    def _check_memo(self, payload: dict) -> None:
+        """Validate the optional memo of a transfer or batch item."""
+        if "memo" in payload:
+            text = payload["memo"]
+            if not isinstance(text, str) or len(text.encode()) > self.params.max_memo_bytes:
+                raise _err(INVALID_PAYLOAD, "memo too long")
+            if "memo_enc" in payload:
+                raise _err(INVALID_PAYLOAD, "use memo or memo_enc, not both")
+        if "memo_enc" in payload:
+            sealed = payload["memo_enc"]
+            if not isinstance(sealed, (bytes, bytearray)):
+                raise _err(INVALID_PAYLOAD, "memo_enc must be bytes")
+            try:
+                memo_codec.validate(bytes(sealed))
+            except memo_codec.MemoError as exc:
+                raise _err(INVALID_PAYLOAD, f"memo_enc: {exc}") from exc
+
     def _exec_transfer(self, tx: Tx, now: int, receipt: Receipt) -> None:
         asset = _payload_str(tx.payload, "asset")
         to = _payload_str(tx.payload, "to")
@@ -930,9 +950,9 @@ class State:
         refund_of = ""
         if "refund_of" in tx.payload:
             refund_of = _payload_str(tx.payload, "refund_of")
-            if not types.valid_tx_hash(refund_of):
+            if not types.valid_transfer_ref(refund_of):
                 raise _err(INVALID_PAYLOAD,
-                           "refund_of must be a 64-character lowercase hex transaction hash")
+                           "refund_of must be a transaction hash, or hash:index for a batch item")
         intent = None
         if "intent" in tx.payload:
             if refund_of:
@@ -941,20 +961,7 @@ class State:
             if not intent_id:
                 raise _err(INVALID_PAYLOAD, "intent must be text")
             intent = self._check_intent(intent_id, to, asset, amount, now)
-        if "memo" in tx.payload:
-            text = tx.payload["memo"]
-            if not isinstance(text, str) or len(text.encode()) > self.params.max_memo_bytes:
-                raise _err(INVALID_PAYLOAD, "memo too long")
-            if "memo_enc" in tx.payload:
-                raise _err(INVALID_PAYLOAD, "use memo or memo_enc, not both")
-        if "memo_enc" in tx.payload:
-            sealed = tx.payload["memo_enc"]
-            if not isinstance(sealed, (bytes, bytearray)):
-                raise _err(INVALID_PAYLOAD, "memo_enc must be bytes")
-            try:
-                memo_codec.validate(bytes(sealed))
-            except memo_codec.MemoError as exc:
-                raise _err(INVALID_PAYLOAD, f"memo_enc: {exc}") from exc
+        self._check_memo(tx.payload)
         if amount == 0:
             raise _err(INVALID_PAYLOAD, "amount must be positive")
         self._require_asset(asset)
@@ -1128,15 +1135,16 @@ class State:
                 self._batch_result(receipt, index, INVALID_PAYLOAD)
                 continue
             try:
-                self._exec_batch_item(tx.signer, item, receipt)
+                self._exec_batch_item(tx.signer, f"{receipt.hash}:{index}", item, receipt)
             except (LedgerError, types.ValidationError, ValueError) as exc:
                 if mode == "atomic":
                     raise
                 self._batch_result(receipt, index, _code_of(exc))
                 continue
-            self._event(receipt, "batch_item", index=index, success="true")
+            self._event(receipt, "batch_item", index=index, success="true",
+                        transfer=f"{receipt.hash}:{index}")
 
-    def _exec_batch_item(self, signer: str, item: dict, receipt: Receipt) -> None:
+    def _exec_batch_item(self, signer: str, ref: str, item: dict, receipt: Receipt) -> None:
         asset = _payload_str(item, "asset")
         to = _payload_str(item, "to")
         amount = _payload_uint(item, "amount")
@@ -1144,8 +1152,11 @@ class State:
             raise _err(INVALID_PAYLOAD, "amount must be positive")
         self._require_asset(asset)
         self._require_address(to)
-        # Validate before moving so a failed item leaves no partial state.
+        self._check_memo(item)
+        # Validate before moving so a failed item leaves no partial state. A paid
+        # item is indexed, so its payee can refund it like any other transfer.
         self._move(signer, to, asset, amount, receipt)
+        self._put_transfer(ref, types.Transfer(sender=signer, to=to, asset=asset, amount=amount))
 
     def _batch_result(self, receipt: Receipt, index: int, code: str) -> None:
         self._event(receipt, "batch_item", index=index, success="false", code=code)

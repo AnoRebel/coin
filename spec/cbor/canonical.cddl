@@ -245,7 +245,7 @@ arne-nullifier-proof = {          ; Chaum-Pedersen DLEQ, circuit 2
   "s": scalar,
 }
 
-; A sealed memo: memo_enc in a transfer, and both parts of a note envelope.
+; A sealed memo: memo_enc in a transfer or batch item, and both parts of a note envelope.
 ; Version 2 is HPKE (X25519 + ML-KEM-768); ct is the 1120-byte encapsulated key,
 ; then the ciphertext and tag. Version 1 used X25519 alone.
 arne-sealed-memo = {

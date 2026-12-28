@@ -23,6 +23,12 @@ int arne_bls_aggregate(const unsigned char *sigs, size_t count,
 int arne_bls_aggregate_verify(const unsigned char *pks, size_t count,
                               const unsigned char *msg, size_t msg_len,
                               const unsigned char *sig);
+int arne_g1_in_group(const unsigned char *point);
+int arne_g1_mul(const unsigned char *point, const unsigned char *scalar,
+                unsigned char *out);
+int arne_g1_sub_muls(const unsigned char *base, const unsigned char *points,
+                     const unsigned char *a, const unsigned char *b,
+                     size_t count, unsigned char *out);
 int arne_ml_dsa65_keypair(const unsigned char *seed, unsigned char *public_out);
 int arne_ml_dsa65_sign(const unsigned char *seed, const unsigned char *msg,
                        size_t msg_len, const unsigned char *ctx,
