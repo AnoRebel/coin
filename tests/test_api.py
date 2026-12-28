@@ -226,7 +226,12 @@ def test_transfer_query(client: TestClient, setup) -> None:
     key = keys["funder"]
     missing = client.get("/v1/transfers/" + "0" * 64)
     assert missing.status_code == 404
-    assert missing.json()["error"]["code"] == "TRANSFER_NOT_FOUND"
+    # The connector gives a payment up on this answer, so it says how recent it is.
+    status = node.status()
+    assert missing.json()["error"] == {
+        "code": "TRANSFER_NOT_FOUND", "message": "transfer not found",
+        "chain": status["chain"], "block_time": status["time"],
+    } and status["time"] > 0
     now = int(time.time())
     tx = types.Tx(
         version=1, network=NETWORK, chain=types.chain_id(NETWORK), tx_type=types.TX_TRANSFER,

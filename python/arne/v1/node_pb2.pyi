@@ -365,12 +365,16 @@ class CreateChannelGroupRequest(_message.Message):
 class Error(_message.Message):
     __slots__ = ("error",)
     class Error(_message.Message):
-        __slots__ = ("code", "message")
+        __slots__ = ("code", "message", "block_time", "chain")
         CODE_FIELD_NUMBER: _ClassVar[int]
         MESSAGE_FIELD_NUMBER: _ClassVar[int]
+        BLOCK_TIME_FIELD_NUMBER: _ClassVar[int]
+        CHAIN_FIELD_NUMBER: _ClassVar[int]
         code: str
         message: str
-        def __init__(self, code: _Optional[str] = ..., message: _Optional[str] = ...) -> None: ...
+        block_time: int
+        chain: str
+        def __init__(self, code: _Optional[str] = ..., message: _Optional[str] = ..., block_time: _Optional[int] = ..., chain: _Optional[str] = ...) -> None: ...
     ERROR_FIELD_NUMBER: _ClassVar[int]
     error: Error.Error
     def __init__(self, error: _Optional[_Union[Error.Error, _Mapping]] = ...) -> None: ...
@@ -1228,7 +1232,7 @@ class ThresholdVerifyResult(_message.Message):
     def __init__(self, asset: _Optional[str] = ..., bound: _Optional[int] = ..., context: _Optional[str] = ..., direction: _Optional[str] = ..., reason: _Optional[str] = ..., valid: _Optional[bool] = ...) -> None: ...
 
 class Transfer(_message.Message):
-    __slots__ = ("amount", "asset", "hash", "refund_of", "refundable", "refunded", "to")
+    __slots__ = ("amount", "asset", "hash", "refund_of", "refundable", "refunded", "to", "memo", "memo_enc")
     AMOUNT_FIELD_NUMBER: _ClassVar[int]
     ASSET_FIELD_NUMBER: _ClassVar[int]
     FROM_FIELD_NUMBER: _ClassVar[int]
@@ -1237,6 +1241,8 @@ class Transfer(_message.Message):
     REFUNDABLE_FIELD_NUMBER: _ClassVar[int]
     REFUNDED_FIELD_NUMBER: _ClassVar[int]
     TO_FIELD_NUMBER: _ClassVar[int]
+    MEMO_FIELD_NUMBER: _ClassVar[int]
+    MEMO_ENC_FIELD_NUMBER: _ClassVar[int]
     amount: int
     asset: str
     hash: str
@@ -1244,7 +1250,9 @@ class Transfer(_message.Message):
     refundable: int
     refunded: int
     to: str
-    def __init__(self, amount: _Optional[int] = ..., asset: _Optional[str] = ..., hash: _Optional[str] = ..., refund_of: _Optional[str] = ..., refundable: _Optional[int] = ..., refunded: _Optional[int] = ..., to: _Optional[str] = ..., **kwargs) -> None: ...
+    memo: str
+    memo_enc: str
+    def __init__(self, amount: _Optional[int] = ..., asset: _Optional[str] = ..., hash: _Optional[str] = ..., refund_of: _Optional[str] = ..., refundable: _Optional[int] = ..., refunded: _Optional[int] = ..., to: _Optional[str] = ..., memo: _Optional[str] = ..., memo_enc: _Optional[str] = ..., **kwargs) -> None: ...
 
 class TxWrapper(_message.Message):
     __slots__ = ("tx",)

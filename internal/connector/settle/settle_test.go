@@ -42,8 +42,18 @@ func (f *fakeNode) Receipt(_ context.Context, hash string) (arne.Receipt, error)
 	return arne.Receipt{}, &arne.Error{Status: 404, Code: "NOT_FOUND"}
 }
 
-func (f *fakeNode) Status(context.Context) (arne.Status, error) {
-	return arne.Status{Chain: "arne-devnet-1", Time: f.time}, nil
+func (f *fakeNode) Transfer(_ context.Context, hash string) (arne.TransferDetail, error) {
+	if r, ok := f.receipts[hash]; ok && r.Success {
+		for _, tx := range f.submitted {
+			if h, err := tx.Hash(); err == nil && h == hash {
+				to, _ := tx.Payload["to"].(string)
+				asset, _ := tx.Payload["asset"].(string)
+				amount, _ := tx.Payload["amount"].(uint64)
+				return arne.TransferDetail{Hash: hash, Transfer: arne.Transfer{To: to, Asset: asset, Amount: amount}}, nil
+			}
+		}
+	}
+	return arne.TransferDetail{}, &arne.Error{Status: 404, Code: "TRANSFER_NOT_FOUND", Chain: "arne-devnet-1", BlockTime: f.time}
 }
 
 func pacs008(t *testing.T) []byte {
@@ -198,7 +208,7 @@ func TestSettleReleasesOnlyWhenRefused(t *testing.T) {
 	if held.Exposure("tzs:devnet") == 0 {
 		t.Fatal("exposure released for a payment that may have moved")
 	}
-	node := &fakeNode{err: &arne.Error{Status: 400, Code: "BAD_NONCE"}}
+	node := &fakeNode{err: &arne.Error{Status: 400, Code: "FEE_TOO_LOW"}}
 	p, book := pipeline(t, node)
 	if _, err := p.Settle(context.Background(), pacs008(t)); err == nil {
 		t.Fatal("submit failure reported as success")
@@ -231,8 +241,8 @@ func TestSettleRefusesWhenSaveFails(t *testing.T) {
 	node := &fakeNode{}
 	p, book := pipeline(t, node)
 	p.Save = func(*limits.Book) error { return errors.New("disk full") }
-	if _, err := p.Settle(context.Background(), pacs008(t)); err == nil {
-		t.Fatal("paid without a durable reservation")
+	if _, err := p.Settle(context.Background(), pacs008(t)); !errors.Is(err, ErrPending) {
+		t.Fatalf("paid without a durable reservation, or gave the message up: %v", err)
 	}
 	if len(node.submitted) != 0 || book.Exposure("tzs:devnet") != 0 {
 		t.Fatalf("submitted %d, exposure %d", len(node.submitted), book.Exposure("tzs:devnet"))

@@ -6,12 +6,50 @@ informational; these three identifiers decide whether components interoperate.
 
 | Component | Current |
 | --- | --- |
-| Release | `0.3.0` |
+| Release | `0.4.0` |
 | Protocol | `arne/1` |
 | Transaction envelope | `1` |
 | Storage schema | `2` |
 | REST API | `v1` |
 | gRPC API | `arne.v1` (`spec/proto/arne/v1/node.proto`) |
+
+## Changes in 0.4.0
+
+The first two are rules that every validator must share, so `0.4.0` nodes cannot run on
+one network with `0.3.0` nodes: upgrade all validators together.
+
+- A batch item may carry `memo` or `memo_enc`, with the same limits as a transfer. An
+  item with an invalid memo fails.
+- A paid batch item is recorded as a transfer under `<hash>:<index>`, its event
+  carries that reference as `transfer`, and `refund_of` accepts it. Batches from
+  before the upgrade are not recorded this way.
+- An account can have one shielded transaction pending, which must use its next nonce,
+  and a node keeps at most 64 of them in all. Send the next one after the last is
+  confirmed.
+- `GET /v1/transfers/{hash}` accepts `hash:index` and returns the memo. If there is no
+  such transfer, the error carries `chain` and `block_time`. The connector needs them to
+  give up an expired payment, so connect it to a node that is at least as new.
+- Checking a shielded output takes a Go node about two thirds of the processor time it
+  took, now spread over several cores, and a Python node with the Rust core about a
+  quarter. A signer whose shielded transactions are refused again and again waits longer each time.
+- `connector run` and `connector settle` share a journal by default. A connector that
+  already has `<inbox>/limits.payments` keeps using it. If you used both commands before,
+  `run` stops until you name one with `--journal` or join them as `docs/connectors.md`
+  describes.
+- A bank payment that the node refuses stays open until it expires, about 10 minutes,
+  before its file moves to `failed/`. Files behind it wait. A payment that gets no
+  answer is signed again twice before its file moves there. Files stay in the inbox
+  while the node cannot be reached; `0.3.0` moved them to `failed/`.
+- The connector signs payments that expire after 10 minutes instead of an hour, and
+  gives one up only when the ledger has no record of it. After an answer such as
+  `BAD_NONCE` it keeps the payment open and looks it up, because a proxy may have sent
+  the request twice. Earlier versions could pay such a message again if you resubmitted
+  it. Go and Python now accept
+  exactly the same bank files in our comparison tests: both refuse processing
+  instructions, undeclared prefixes, names that are not ASCII, and a transaction count
+  written as `01` or `+1`, and both read the first of several remittance lines.
+- `arned version` and `arne version` name the source commit in every build, followed by
+  `-dirty` if it had changes that were not committed.
 
 ## Changes in 0.3.0
 
@@ -92,12 +130,14 @@ networks are supported.
 <!-- matrix:begin -->
 | Release | Protocol | Transaction | Storage schema | REST | gRPC | Interoperates with |
 | --- | --- | --- | --- | --- | --- | --- |
+| `0.4.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.3.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.2.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.1.2` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.1.1` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.1.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 
+- **0.4.0**: Breaking consensus rules: upgrade all validators together. Batch items can carry a memo and are recorded and refunded one by one, and an account can have one shielded transaction pending, with its next nonce. The full list is under "Changes in 0.4.0" above. It also closes ways in which the bank connector could pay a message twice, so upgrade connectors of 0.3.0 and earlier. No storage migration is needed. Before upgrading: take a backup and empty the connector inbox. Connect the connector to an upgraded node. If you used both `connector run` and `connector settle`, choose one payment journal or join the two as docs/connectors.md describes.
 - **0.3.0**: Security release with breaking consensus rules: upgrade all validators together, and upgrade Python nodes that hold shielded funds first, because Python nodes up to 0.2.0 can accept a second spend of a shielded note. Afterwards compare state roots between nodes. The full list of changed rules is under "Changes in 0.3.0" above. No storage migration is needed, and existing accounts, memos, notes, and 32-byte keys keep working. New: hybrid post-quantum memo encryption, opt-in hybrid accounts (off until governance or the genesis enables them), a fee per shielded output, and a connector payment journal. Before upgrading: run `arned genesis review`, take a backup, empty the connector inbox, list every member's node ID in `--p2p-allowlist` on consortium networks, and give callers of the simulate endpoint a `write` key.
 - **0.2.0**: Breaking consensus arithmetic: governance tallies, voter caps, upgrade adoption, staking, rewards, slashing, fee splits, genesis supply checks, and mint caps are exact for all 64-bit amounts; Go nodes that wrapped previously can disagree on proposals above 9.2e15 total power, so validators must upgrade together. No storage schema, transaction format, or protocol identifier changed. Pre-upgrade checks: run `arned genesis review`; list past decided proposals whose total power exceeded 9.2e15 and coordinate an export and restart if any outcome changes; give `/rpc` submitters a `write` key (and workspace `payment.write` where configured); configure an EVM bridge limit for every asset; finish keyed retries before upgrading (idempotency scopes now use the full credential identity); and take a backup. Also breaking: `/rpc` `arne_sendRawTransaction` now requires the same authorization and is audited; over-cap genesis files are refused; Python rejects unaccepted origins and keyless admin routes outside devnet; a Python node with a mismatched store halts and must be restored from backup; the EVM bridge refuses assets with no configured limit. Upgrade all validators together and confirm state roots match afterwards.
 - **0.1.2**: First release with Python packages on PyPI, including platform wheels that bundle the Rust crypto core. Same protocol identifiers as 0.1.0 and 0.1.1.

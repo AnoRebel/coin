@@ -59,5 +59,9 @@ signature = core.ml_dsa_sign(seed, b"m", b"")
 assert core.ml_dsa_verify(core.ml_dsa_public_key(seed), b"m", b"", signature)
 print("wheel: crypto core loads; BLS and ML-DSA sign and verify")
 PY
-"$work/venv/bin/arne" version --json >/dev/null
+commit=${ARNE_COMMIT:-$(git describe --always --abbrev=40 --dirty --exclude='*')}
+"$work/venv/bin/arne" version --json | grep -q "\"commit\": \"$commit\"" || {
+  echo "the wheel does not name commit $commit" >&2
+  exit 1
+}
 echo "wheel: $(basename "$wheel")"

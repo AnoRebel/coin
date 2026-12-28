@@ -14,6 +14,7 @@ import (
 	"github.com/anorebel/coin/internal/node"
 	"github.com/anorebel/coin/internal/protocol"
 	"github.com/anorebel/coin/internal/storage"
+	"github.com/anorebel/coin/sdk/go/arne"
 )
 
 const testNetwork = "arne:devnet"
@@ -297,6 +298,12 @@ func TestTransferQuery(t *testing.T) {
 	e.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/v1/transfers/"+strings.Repeat("0", 64), nil))
 	if missing.Code != http.StatusNotFound {
 		t.Fatalf("missing: %d %s", missing.Code, missing.Body)
+	}
+	// The connector gives a payment up on this answer, so it says how recent it is.
+	var refusal struct{ Error arne.Error }
+	if err := json.Unmarshal(missing.Body.Bytes(), &refusal); err != nil || refusal.Error.Code != "TRANSFER_NOT_FOUND" ||
+		refusal.Error.Chain != "arne-devnet-1" || refusal.Error.BlockTime != n.Status().Time || refusal.Error.BlockTime == 0 {
+		t.Fatalf("missing: %+v %v", refusal.Error, err)
 	}
 	now := uint64(time.Now().Unix())
 	tx := protocol.Tx{

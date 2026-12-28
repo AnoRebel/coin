@@ -58,8 +58,9 @@ GOVERNANCE_STATUSES = {
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, code: str, message: str) -> None:
+    def __init__(self, status: int, code: str, message: str, **details: Any) -> None:
         super().__init__(message)
+        self.details = details
         self.status = status
         self.code = code
         self.message = message
@@ -125,9 +126,9 @@ def _canonical_body(body: bytes) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
-def error_response(status: int, code: str, message: str) -> JSONResponse:
+def error_response(status: int, code: str, message: str, **details: Any) -> JSONResponse:
     return JSONResponse(
-        {"error": {"code": code, "message": message}}, status_code=status
+        {"error": {"code": code, "message": message, **details}}, status_code=status
     )
 
 
@@ -677,7 +678,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
 
     @app.exception_handler(ApiError)
     async def api_error_handler(_: Request, exc: ApiError) -> JSONResponse:
-        return error_response(exc.status, exc.code, exc.message)
+        return error_response(exc.status, exc.code, exc.message, **exc.details)
 
     @app.exception_handler(ledger.LedgerError)
     async def ledger_error_handler(_: Request, exc: ledger.LedgerError) -> JSONResponse:
@@ -788,20 +789,28 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
     @app.get("/v1/transfers/{tx_hash}")
     def get_transfer(tx_hash: str, request: Request) -> dict[str, Any]:
         actor = require_ws(request, ws.PAYMENT_READ, tx_hash)
-        transfer, refunded = node.view(
+        as_of, transfer, refunded = node.view(
             lambda state: (
+                state.block_time(),
                 state.transfer(tx_hash),
                 state.refunded(tx_hash) if state.transfer(tx_hash) is not None else 0,
             )
         )
         if transfer is None:
-            raise ApiError(404, "TRANSFER_NOT_FOUND", "transfer not found")
+            # Once the chain is past a transaction's expiry, this answer is final.
+            raise ApiError(
+                404, "TRANSFER_NOT_FOUND", "transfer not found",
+                chain=node.cfg.chain, block_time=as_of,
+            )
         require_audit_scope(request, actor, transfer.asset)
+        memo, sealed = node.transfer_memo(tx_hash)
         return {
             "hash": tx_hash, "from": transfer.sender, "to": transfer.to,
             "asset": transfer.asset, "amount": transfer.amount,
             "refund_of": transfer.refund_of, "refunded": refunded,
             "refundable": transfer.amount - refunded,
+            **({"memo": memo} if memo else {}),
+            **({"memo_enc": base64.b64encode(sealed).decode()} if sealed else {}),
         }
 
     @app.get("/v1/subscriptions/{sub_id}")

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -25,9 +26,11 @@ import (
 var (
 	// ErrDuplicate means the message IDs were already paid with other content.
 	ErrDuplicate = errors.New("settle: message IDs were already used for a different payment")
-	// ErrPending means a payment was sent and its outcome is not known yet.
+	// ErrPending means the payment is not decided: it was sent and its outcome is not
+	// known yet, or something other than the message, such as an unreachable node or a
+	// full disk, kept it from being sent.
 	// Settle the same message again to continue; it is never paid twice.
-	ErrPending = errors.New("settle: payment outcome is not known yet")
+	ErrPending = errors.New("settle: payment is still open")
 	// ErrFailed means the ledger refused the payment, so nothing moved.
 	ErrFailed = errors.New("settle: payment failed")
 )
@@ -63,7 +66,15 @@ type entry struct {
 	Tx       string `json:"tx"`
 	Nonce    uint64 `json:"nonce"`
 	Expires  uint64 `json:"expires"`
-	Result   Result `json:"result"`
+	// Counted marks a payment opened by a connector that saves its exposure.
+	Counted bool `json:"counted,omitempty"`
+	// Refused is the error a node or proxy answered the payment with. It is not final by itself: with
+	// several nodes behind a proxy, one that is behind can refuse for lack of funds
+	// what another accepted.
+	Refused string `json:"refused,omitempty"`
+	// Retries counts the earlier payments of this message that ended without being made.
+	Retries int    `json:"retries,omitempty"`
+	Result  Result `json:"result"`
 }
 
 // OpenJournal uses dir, creating it if needed.
@@ -100,7 +111,7 @@ func readEntry(path string) (entry, error) {
 }
 
 // write stores e at path durably. With create set it fails if path exists.
-func (j *Journal) write(path string, e entry, create bool) error {
+func (j *Journal) write(path string, e any, create bool) error {
 	raw, err := json.Marshal(e)
 	if err != nil {
 		return err
@@ -147,6 +158,22 @@ func (j *Journal) finish(e entry) error {
 	return j.drop(e)
 }
 
+// files lists the journal's files with a suffix. It does not use Glob, which
+// would read special characters in the directory name as a pattern.
+func (j *Journal) files(suffix string) ([]string, error) {
+	entries, err := os.ReadDir(j.dir)
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), suffix) {
+			paths = append(paths, filepath.Join(j.dir, e.Name()))
+		}
+	}
+	return paths, nil
+}
+
 func (j *Journal) drop(e entry) error {
 	if err := os.Remove(j.open(e.Key)); err != nil {
 		return err
@@ -154,37 +181,109 @@ func (j *Journal) drop(e entry) error {
 	return j.sync()
 }
 
+// A connector that saves no exposure can close a payment opened by one that does.
+// It then leaves a note: <reservation>.release for a payment that failed, or
+// <reservation>.hold for one that was made, in case a crash kept the other
+// connector from saving it. The Python connector writes the same notes.
+func (p *Pipeline) note(e entry, kind string) error {
+	if !e.Counted || p.Save != nil {
+		return nil
+	}
+	return p.Journal.write(filepath.Join(p.Journal.dir, e.Result.Reservation+kind), p.reservation(e), false)
+}
+
+func (p *Pipeline) reservation(e entry) limits.Reservation {
+	return limits.Reservation{
+		ID: e.Result.Reservation, Asset: e.Result.Asset, Counterparty: e.Result.To,
+		Amount: e.Result.Amount, At: p.now().Unix(),
+	}
+}
+
+// applyNotes brings the saved exposure in line with what other connectors did.
+func (p *Pipeline) applyNotes() error {
+	if p.Save == nil {
+		return nil
+	}
+	var done []string
+	for _, kind := range []string{".hold", ".release"} {
+		paths, err := p.Journal.files(kind)
+		if err != nil {
+			return fmt.Errorf("%w: journal: %v", ErrPending, err)
+		}
+		for _, path := range paths {
+			var r limits.Reservation
+			raw, err := os.ReadFile(path)
+			if err == nil {
+				err = json.Unmarshal(raw, &r)
+			}
+			if err != nil || r.ID+kind != filepath.Base(path) {
+				return fmt.Errorf("%w: unreadable journal file %s: %v", ErrPending, path, err)
+			}
+			if kind == ".hold" {
+				p.Limits.Hold(r)
+			} else {
+				_, _ = p.Limits.Release(r.ID) // already released is fine
+			}
+			done = append(done, path)
+		}
+	}
+	if len(done) == 0 {
+		return nil
+	}
+	// Saved before the notes go, so a crash applies them again.
+	if err := p.Save(p.Limits); err != nil {
+		return fmt.Errorf("%w: save limits: %v", ErrPending, err)
+	}
+	for _, path := range done {
+		if err := os.Remove(path); err != nil {
+			return fmt.Errorf("%w: journal: %v", ErrPending, err)
+		}
+	}
+	return nil
+}
+
 // resolve settles what earlier calls left open. One payment is in flight at a
 // time, so the next one always has a free nonce.
+// It returns how many payments of the message key have ended without being made.
 // shortcut: one payment per block; chain the nonces if throughput matters.
-func (p *Pipeline) resolve(ctx context.Context) error {
-	paths, err := filepath.Glob(filepath.Join(p.Journal.dir, "*.open.json"))
+func (p *Pipeline) resolve(ctx context.Context, key string) (retries int, err error) {
+	if err := p.applyNotes(); err != nil {
+		return 0, err
+	}
+	paths, err := p.Journal.files(".open.json")
 	if err != nil {
-		return err
+		return 0, fmt.Errorf("%w: journal: %v", ErrPending, err)
 	}
 	for _, path := range paths {
 		e, err := readEntry(path)
 		if err != nil {
 			// Its payment may have been made, so nothing else is paid until an
 			// operator has looked.
-			return fmt.Errorf("%w: unreadable journal file %s: %v", ErrPending, path, err)
+			return 0, fmt.Errorf("%w: unreadable journal file %s: %v", ErrPending, path, err)
 		}
 		// Its exposure is missing after a crash, or when another connector that
 		// shares this journal opened it.
-		if p.Limits.Hold(limits.Reservation{
-			ID: e.Result.Reservation, Asset: e.Result.Asset, Counterparty: e.Result.To,
-			Amount: e.Result.Amount, At: p.now().Unix(),
-		}) && p.Save != nil {
+		// Saved even if it was already held: an earlier save may have failed.
+		p.Limits.Hold(p.reservation(e))
+		if p.Save != nil {
 			if err := p.Save(p.Limits); err != nil {
-				return fmt.Errorf("%w: save limits: %v", ErrPending, err)
+				return 0, fmt.Errorf("%w: save limits: %v", ErrPending, err)
 			}
 		}
-		// A failed payment is closed; settling its message again starts afresh.
-		if err := p.confirm(ctx, e, true); err != nil && !errors.Is(err, ErrFailed) {
-			return err
+		// Not sent again if its message is already paid, as after joining two journals.
+		_, err = os.Stat(p.Journal.done(e.Key))
+		resend := errors.Is(err, os.ErrNotExist)
+		// A failed payment is closed, and its message starts afresh, unless this is
+		// the message and a node had refused it: that would only repeat.
+		err = p.confirm(ctx, e, resend)
+		if err != nil && (!errors.Is(err, ErrFailed) || e.Key == key && e.Refused != "") {
+			return 0, err
+		}
+		if err != nil && e.Key == key {
+			retries = e.Retries + 1
 		}
 	}
-	return nil
+	return retries, nil
 }
 
 // confirm waits for the receipt of a journaled payment, first sending the same
@@ -196,21 +295,29 @@ func (p *Pipeline) confirm(ctx context.Context, e entry, resend bool) error {
 	}
 	deadline := time.Now().Add(p.Confirm)
 	for {
-		// Read before the receipt. Once the chain is past the expiry nothing can
-		// change the outcome, so the receipt that follows is the last one.
-		over := p.expired(ctx, tx)
 		receipt, err := p.Node.Receipt(ctx, e.Result.Hash)
+		if err == nil && receipt.Hash != e.Result.Hash {
+			// Something other than a node answered, such as a maintenance page.
+			err = errors.New("the reply is not this payment's receipt")
+		}
 		var apiErr *arne.Error
 		switch {
 		case err == nil && receipt.Success:
-			return p.Journal.finish(e)
-		case err == nil && (receipt.Fee > 0 || over && executed(string(receipt.Code))):
+			return p.finish(e)
+		case err == nil && receipt.Fee > 0:
 			return p.fail(e, fmt.Errorf("%w: %s: %s", ErrFailed, receipt.Code, receipt.Error))
 		// A failure that cost nothing did not use the nonce, so the transaction
 		// can still be included and is as undecided as one with no receipt.
 		case err == nil, errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound:
 			err = nil
-			if p.dead(ctx, tx) {
+			switch paid, never := p.onLedger(ctx, tx, e.Result); {
+			case paid:
+				return p.finish(e)
+			case never && receipt.Code != "":
+				return p.fail(e, fmt.Errorf("%w: %s: %s", ErrFailed, receipt.Code, receipt.Error))
+			case never && e.Refused != "":
+				return p.fail(e, fmt.Errorf("%w: refused and expired: %s", ErrFailed, e.Refused))
+			case never:
 				return p.fail(e, fmt.Errorf("%w: expired before it was included", ErrFailed))
 			}
 			if resend {
@@ -232,31 +339,20 @@ func (p *Pipeline) confirm(ctx context.Context, e entry, resend bool) error {
 	}
 }
 
-// executed reports that a failure came after the nonce check, so it is not a
-// repeat of a transaction that ran. It may still have failed on its fee, without
-// using the nonce, so it is final only once the transaction has expired.
-func executed(code string) bool {
-	switch code {
-	case "INVALID_SCHEMA", "WRONG_NETWORK", "EXPIRED", "BAD_SIGNATURE", "BAD_NONCE":
-		return false
+// onLedger looks a payment up in the ledger's own record of transfers. Every
+// validator agrees on that record, and unlike receipts it is complete on a node
+// that started from a snapshot. never means the payment was not made and cannot be
+// any more: the same answer that lacks it is from a block past its expiry. The
+// missing record and the block time must come together, because a load balancer can
+// send two requests to nodes at different heights.
+func (p *Pipeline) onLedger(ctx context.Context, tx arne.Tx, want Result) (paid, never bool) {
+	got, err := p.Node.Transfer(ctx, want.Hash)
+	var missing *arne.Error
+	if errors.As(err, &missing) && missing.Status == http.StatusNotFound && missing.Code == "TRANSFER_NOT_FOUND" {
+		return false, missing.Chain == tx.Chain && tx.ExpiresAt != 0 && missing.BlockTime > tx.ExpiresAt
 	}
-	return true
-}
-
-// dead reports that a transaction can never be included. The chain itself must
-// be past the expiry, not just the local clock, with the nonce still unused: a
-// node that is catching up shows an old nonce, but also an old block time.
-func (p *Pipeline) dead(ctx context.Context, tx arne.Tx) bool {
-	if !p.expired(ctx, tx) {
-		return false
-	}
-	account, err := p.Node.Account(ctx, tx.Signer)
-	return err == nil && account.Nonce <= tx.Nonce
-}
-
-func (p *Pipeline) expired(ctx context.Context, tx arne.Tx) bool {
-	status, err := p.Node.Status(ctx)
-	return err == nil && status.Chain == tx.Chain && tx.ExpiresAt != 0 && status.Time > tx.ExpiresAt
+	// Something other than a node may have answered, such as a maintenance page.
+	return err == nil && got.Hash == want.Hash && got.To == want.To && got.Asset == want.Asset && got.Amount == want.Amount, false
 }
 
 // transaction decodes the stored transaction and checks it is the recorded one.
@@ -279,22 +375,43 @@ func (e entry) transaction() (arne.Tx, error) {
 	return tx, nil
 }
 
+// finish closes a payment that was made.
+func (p *Pipeline) finish(e entry) error {
+	if err := p.note(e, ".hold"); err != nil {
+		return fmt.Errorf("%w: journal: %v", ErrPending, err)
+	}
+	return p.Journal.finish(e)
+}
+
+// maxRetries is how often a message is signed again when sending it gets no answer.
+const maxRetries = 2
+
+// refused keeps a payment open after its submission failed. It notes the answer if
+// there was one, or that the last retry got none. Without the note, a message that
+// always fails the same way would be signed afresh after every expiry, and hold up the
+// ones behind it for good. A connector that is being stopped notes nothing.
+func (p *Pipeline) refused(ctx context.Context, e entry, cause error) error {
+	answer := (*arne.Error)(nil)
+	if errors.As(cause, &answer) || e.Retries >= maxRetries && ctx.Err() == nil {
+		e.Refused = cause.Error()
+		if err := p.Journal.write(p.Journal.open(e.Key), e, false); err != nil {
+			return fmt.Errorf("%w: tx %s: %v (journal: %v)", ErrPending, e.Result.Hash, cause, err)
+		}
+	}
+	return fmt.Errorf("%w: tx %s: %v", ErrPending, e.Result.Hash, cause)
+}
+
 // fail closes a payment that did not move money and frees its exposure.
 func (p *Pipeline) fail(e entry, cause error) error {
+	if err := p.note(e, ".release"); err != nil {
+		return fmt.Errorf("%w: %v (journal: %v)", ErrPending, cause, err)
+	}
 	// Exposure first: a crash in between leaves the entry, which holds it again.
 	cause = p.release(e.Result.Reservation, cause)
 	if err := p.Journal.drop(e); err != nil {
 		return fmt.Errorf("%w: %v (journal: %v)", ErrPending, cause, err)
 	}
 	return cause
-}
-
-// refused reports that the node definitely did not take a transaction. A lost
-// reply, a server error, or an error from a proxy in between does not say, so
-// the payment stays open.
-func refused(err error) bool {
-	var apiErr *arne.Error
-	return errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 && apiErr.Code != "HTTP_ERROR"
 }
 
 func (p *Pipeline) now() time.Time {
@@ -325,5 +442,19 @@ func (p *Pipeline) paid(key string, raw []byte) (Result, bool, error) {
 	return e.Result, true, nil
 }
 
-// JournalDir is where a connector keeps its journal by default.
-func JournalDir(statePath string) string { return strings.TrimSuffix(statePath, ".json") + ".payments" }
+// JournalDir is where connectors with one configuration keep their journal by
+// default, so a message sent through any of them is paid once.
+func JournalDir(configPath string) string {
+	return strings.TrimSuffix(configPath, ".json") + ".payments"
+}
+
+// Own reserves the journal for one connector that saves its exposure, until the
+// returned file is closed. Two would take each other's notes. Connectors that save
+// none can still use it.
+func (j *Journal) Own() (io.Closer, error) {
+	file, err := vfs.Default.Lock(filepath.Join(j.dir, "owner"))
+	if err != nil {
+		return nil, fmt.Errorf("settle: another connector run uses the journal %s: %w", j.dir, err)
+	}
+	return file, nil
+}

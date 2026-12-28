@@ -18,6 +18,7 @@ import (
 
 	"github.com/anorebel/coin/internal/paymenturi"
 	"github.com/anorebel/coin/internal/protocol"
+	"github.com/anorebel/coin/sdk/go/arne"
 )
 
 func fetchIntent(network, id string) (protocol.Intent, error) {
@@ -96,29 +97,78 @@ func (r *paymentRequest) resolveIntent() error {
 }
 
 func submitTx(raw []byte, wait bool) error {
-	resp, err := http.Post(apiURL("/v1/transactions"), "application/cbor", bytes.NewReader(raw))
+	hash, err := sendTx(raw)
 	if err != nil {
 		return err
+	}
+	fmt.Println(hash)
+	if wait {
+		return waitForReceipt(hash)
+	}
+	return nil
+}
+
+// sendTx submits a signed transaction. Unless the node certainly refused it, the
+// error names its hash: sending the same payment again could pay twice.
+func sendTx(raw []byte) (string, error) {
+	m, err := protocol.DecodeMap(raw)
+	if err != nil {
+		return "", err
+	}
+	tx, err := protocol.TxFromCBOR(m)
+	if err != nil {
+		return "", err
+	}
+	want, err := tx.Hash()
+	if err != nil {
+		return "", err
+	}
+	hash, err := postTx(raw)
+	if err == nil && hash != want {
+		err = errors.New("the reply does not name this transaction")
+	}
+	if err == nil || arne.Refused(err) {
+		return hash, err
+	}
+	return "", unclear(err, tx)
+}
+
+// unclear explains an error after which a transaction may still go through.
+func unclear(err error, tx protocol.Tx) error {
+	hash, bad := tx.Hash()
+	if bad != nil {
+		return err
+	}
+	return fmt.Errorf("%w\nThe transaction may still go through. Before trying again, look it up with GET /v1/transactions/%s, until %s",
+		err, hash, time.Unix(int64(tx.ExpiresAt), 0).Format("15:04"))
+}
+
+func postTx(raw []byte) (hash string, err error) {
+	resp, err := http.Post(apiURL("/v1/transactions"), "application/cbor", bytes.NewReader(raw))
+	if err != nil {
+		return "", err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if resp.StatusCode >= 300 {
-		return fmt.Errorf("submit failed: %s", strings.TrimSpace(string(body)))
+		var failed struct {
+			Error arne.Error `json:"error"`
+		}
+		_ = json.Unmarshal(body, &failed) // a proxy's page leaves the code empty
+		failed.Error.Status = resp.StatusCode
+		if failed.Error.Code == "" {
+			failed.Error.Code, failed.Error.Message = "HTTP_ERROR", strings.TrimSpace(string(body))
+		}
+		return "", fmt.Errorf("submit failed: %d %w", resp.StatusCode, &failed.Error)
 	}
 	var out struct {
 		Hash string `json:"hash"`
 	}
-	if err := json.Unmarshal(body, &out); err != nil {
-		return err
-	}
-	fmt.Println(out.Hash)
-	if wait {
-		return waitForReceipt(out.Hash)
-	}
-	return nil
+	err = json.Unmarshal(body, &out)
+	return out.Hash, err
 }
 
 func writeIntentQR(path, uri string) error {

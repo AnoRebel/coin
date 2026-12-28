@@ -44,7 +44,8 @@ func TestSubscriptionCLIFlow(t *testing.T) {
 			}
 			submitted = append(submitted, tx)
 			w.WriteHeader(http.StatusAccepted)
-			_ = json.NewEncoder(w).Encode(map[string]string{"hash": "accepted"})
+			hash, _ := tx.Hash()
+			_ = json.NewEncoder(w).Encode(map[string]string{"hash": hash})
 			return
 		}
 		switch {

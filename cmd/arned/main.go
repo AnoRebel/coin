@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"syscall"
@@ -44,7 +45,7 @@ import (
 
 // version and commit are set at build time for release artifacts.
 var (
-	version = "0.3.0"
+	version = "0.4.0"
 	commit  = "unknown"
 )
 
@@ -63,7 +64,7 @@ func root() *cobra.Command {
 		SilenceErrors: true,
 	}
 	c.AddCommand(versionCmd(), devnetCmd(), multiDevnetCmd(), startCmd(), testnetCmd(), signerCmd(), genesisCmd(), walletCmd(), balanceCmd(), historyCmd(), payCmd(),
-		previewCmd(), faucetCmd(), statusCmd(), assetCmd(), proofCmd(), memoCmd(), uriCmd(),
+		batchCmd(), previewCmd(), faucetCmd(), statusCmd(), assetCmd(), proofCmd(), memoCmd(), uriCmd(),
 		webhookCmd(), intentCmd(), subscriptionCmd(), escrowCmd(), channelCmd(), connectorCmd(), migrateCmd(), snapshotCmd(), backupCmd(), restoreCmd(), governanceCmd(), stakeCmd(), shieldedCmd())
 	c.PersistentFlags().BoolVar(&useHybrid, "hybrid", false, "use the wallet's hybrid (Ed25519 + ML-DSA-65) account, on networks that enable them")
 	return c
@@ -83,6 +84,33 @@ func walletKey(mnemonic string, index uint32, network string) (*protocol.KeyPair
 
 const hybridNotice = "note: this is a hybrid account. Funds sent to it can only be spent once the network enables hybrid accounts; check signature_suites in `arned status --json`."
 
+// buildCommit names the source commit. Release builds set it; otherwise Go
+// records it in a build from a checkout. `go install` from a tag records only
+// the module version, and the commit is then the one that tag names.
+func buildCommit() string {
+	if commit != "unknown" {
+		return commit
+	}
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return commit
+	}
+	built := map[string]string{}
+	for _, setting := range info.Settings {
+		built[setting.Key] = setting.Value
+	}
+	if revision := built["vcs.revision"]; revision != "" {
+		if built["vcs.modified"] == "true" {
+			revision += "-dirty" // the source had changes that were not committed
+		}
+		return revision
+	}
+	if v := info.Main.Version; v != "" && v != "(devel)" {
+		return "tag " + v
+	}
+	return commit
+}
+
 func versionCmd() *cobra.Command {
 	var jsonOut bool
 	cmd := &cobra.Command{
@@ -91,14 +119,14 @@ func versionCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if jsonOut {
 				return printJSON(map[string]any{
-					"version": version, "commit": commit,
+					"version": version, "commit": buildCommit(),
 					"protocol":       protocol.ProtocolVersion,
 					"tx_version":     protocol.CurrentTxVersion,
 					"schema_version": storage.SchemaVersion,
 				})
 			}
 			fmt.Printf("arned %s (%s)\nprotocol %s\ntx version %d\nschema version %d\n",
-				version, commit, protocol.ProtocolVersion,
+				version, buildCommit(), protocol.ProtocolVersion,
 				protocol.CurrentTxVersion, storage.SchemaVersion)
 			return nil
 		},
@@ -696,23 +724,33 @@ func (r *paymentRequest) applyURI(raw string, networkSet bool) error {
 // transferPayload builds the transfer payload, sealing the memo when a key is given.
 func transferPayload(asset, to string, units uint64, memo, memoTo string) (map[string]any, error) {
 	payload := map[string]any{"asset": asset, "to": to, "amount": units}
-	switch {
-	case memo != "" && memoTo != "":
-		recipient, err := hex.DecodeString(memoTo)
-		if err != nil {
-			return nil, fmt.Errorf("--memo-to must be hex: %w", err)
-		}
-		warnLegacyKey("--memo-to", recipient)
-		sealed, err := arnememo.RandomSeal(recipient, []byte(memo))
-		if err != nil {
-			return nil, err
-		}
-		payload["memo_enc"] = sealed
-	case memo != "":
+	if memo != "" && memoTo == "" {
 		fmt.Fprintln(os.Stderr, "warning: --memo is public on chain; use --memo-to to encrypt it")
-		payload["memo"] = memo
 	}
-	return payload, nil
+	return payload, addMemo(payload, memo, memoTo, "--memo-to")
+}
+
+// addMemo adds a memo, sealed if the recipient's key is given. source names the
+// key in messages.
+func addMemo(payload map[string]any, memo, memoTo, source string) error {
+	if memo == "" {
+		return nil
+	}
+	if memoTo == "" {
+		payload["memo"] = memo
+		return nil
+	}
+	recipient, err := hex.DecodeString(memoTo)
+	if err != nil {
+		return fmt.Errorf("%s must be hex: %w", source, err)
+	}
+	warnLegacyKey(source, recipient)
+	sealed, err := arnememo.RandomSeal(recipient, []byte(memo))
+	if err != nil {
+		return err
+	}
+	payload["memo_enc"] = sealed
+	return nil
 }
 
 func payCmd() *cobra.Command {
@@ -799,7 +837,7 @@ func payCmd() *cobra.Command {
 	cmd.Flags().StringVar(&memoTo, "memo-to", "", "recipient memo public key (hex); encrypts --memo")
 	cmd.Flags().StringVar(&rawURI, "uri", "", "arce:/arne: payment URI; shows a preview first")
 	cmd.Flags().StringVar(&intent, "intent", "", "payment intent ID; recipient, asset, and amount must match")
-	cmd.Flags().StringVar(&refundOf, "refund-of", "", "original transaction hash to refund; fills recipient, asset, and remaining amount")
+	cmd.Flags().StringVar(&refundOf, "refund-of", "", "payment to refund (transaction hash, or hash:index for a batch item); fills recipient, asset, and remaining amount")
 	cmd.Flags().BoolVar(&yes, "yes", false, "confirm the URI preview without prompting")
 	cmd.Flags().BoolVar(&wait, "wait", false, "wait for the receipt")
 	_ = cmd.MarkFlagRequired("mnemonic")
@@ -904,7 +942,7 @@ func previewCmd() *cobra.Command {
 	cmd.Flags().StringVar(&memoTo, "memo-to", "", "recipient memo public key (hex); encrypts --memo")
 	cmd.Flags().StringVar(&rawURI, "uri", "", "arce:/arne: payment URI")
 	cmd.Flags().StringVar(&req.intent, "intent", "", "payment intent ID; recipient, asset, and amount must match")
-	cmd.Flags().StringVar(&req.refundOf, "refund-of", "", "original transaction hash to refund; fills recipient, asset, and remaining amount")
+	cmd.Flags().StringVar(&req.refundOf, "refund-of", "", "payment to refund (transaction hash, or hash:index for a batch item); fills recipient, asset, and remaining amount")
 	cmd.Flags().StringArrayVar(&known, "known", nil, "trusted contact address for lookalike checks (repeatable)")
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "JSON output")
 	_ = cmd.MarkFlagRequired("mnemonic")
@@ -1022,7 +1060,7 @@ func warnLegacyKey(flag string, key []byte) {
 }
 
 func memoCmd() *cobra.Command {
-	var network, mnemonic, recipient, text, sealed string
+	var network, mnemonic, recipient, text, sealed, transfer string
 	var index uint32
 	var jsonOut bool
 	cmd := &cobra.Command{
@@ -1078,8 +1116,31 @@ func memoCmd() *cobra.Command {
 
 	open := &cobra.Command{
 		Use:   "open",
-		Short: "Decrypt a sealed memo",
+		Short: "Decrypt a sealed memo, given directly or by the payment that carries it",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if (sealed == "") == (transfer == "") {
+				return errors.New("use either --sealed or --transfer")
+			}
+			if transfer != "" {
+				if !protocol.ValidTransferRef(transfer) {
+					return errors.New("--transfer must be a transaction hash, or hash:index for a batch item")
+				}
+				var t struct {
+					Memo    string `json:"memo"`
+					MemoEnc string `json:"memo_enc"`
+				}
+				if err := getJSON("/v1/transfers/"+transfer, &t); err != nil {
+					return err
+				}
+				if t.MemoEnc == "" {
+					if t.Memo == "" {
+						return errors.New("this payment has no memo, or the node no longer keeps its block")
+					}
+					fmt.Println(t.Memo)
+					return nil
+				}
+				sealed = t.MemoEnc
+			}
 			raw, err := decodeHexOrBase64(sealed)
 			if err != nil {
 				return err
@@ -1100,8 +1161,8 @@ func memoCmd() *cobra.Command {
 	open.Flags().StringVar(&mnemonic, "mnemonic", "", "wallet mnemonic")
 	open.Flags().Uint32Var(&index, "index", 0, "account index")
 	open.Flags().StringVar(&sealed, "sealed", "", "sealed memo hex or base64")
+	open.Flags().StringVar(&transfer, "transfer", "", "payment to read the memo from: a transaction hash, or hash:index for a batch item")
 	_ = open.MarkFlagRequired("mnemonic")
-	_ = open.MarkFlagRequired("sealed")
 
 	cmd.AddCommand(pub, seal, open)
 	return cmd
@@ -1118,20 +1179,30 @@ func decodeHexOrBase64(s string) ([]byte, error) {
 }
 
 func waitForReceipt(hash string) error {
+	r, err := awaitReceipt(hash)
+	if err != nil {
+		return err
+	}
+	if !r.Success && r.Fee == 0 {
+		return fmt.Errorf("not included yet: %s %s\nThe transaction may still go through until it expires. Look it up again before you retry", r.Code, r.Error)
+	}
+	if !r.Success {
+		return fmt.Errorf("transaction failed: %s %s", r.Code, r.Error)
+	}
+	fmt.Printf("confirmed in block %d, fee %d %s\n", r.Height, r.Fee, r.FeeAsset)
+	return nil
+}
+
+func awaitReceipt(hash string) (ledger.Receipt, error) {
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		var r ledger.Receipt
-		err := getJSON("/v1/transactions/"+hash, &r)
-		if err == nil {
-			if r.Success {
-				fmt.Printf("confirmed in block %d, fee %d %s\n", r.Height, r.Fee, r.FeeAsset)
-				return nil
-			}
-			return fmt.Errorf("transaction failed: %s %s", r.Code, r.Error)
+		if err := getJSON("/v1/transactions/"+hash, &r); err == nil {
+			return r, nil
 		}
 		time.Sleep(700 * time.Millisecond)
 	}
-	return errors.New("timed out waiting for receipt")
+	return ledger.Receipt{}, errors.New("timed out waiting for receipt")
 }
 
 // --- faucet ---
@@ -1322,16 +1393,11 @@ func assetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			resp, err := http.Post(apiURL("/v1/transactions"), "application/cbor", bytes.NewReader(raw))
+			hash, err := sendTx(raw)
 			if err != nil {
 				return err
 			}
-			defer resp.Body.Close()
-			body, _ := io.ReadAll(resp.Body)
-			if resp.StatusCode >= 300 {
-				return fmt.Errorf("register failed: %s", strings.TrimSpace(string(body)))
-			}
-			fmt.Println(strings.TrimSpace(string(body)))
+			fmt.Printf("{\"hash\":%q}\n", hash)
 			return nil
 		},
 	}

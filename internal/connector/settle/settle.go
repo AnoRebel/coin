@@ -39,8 +39,12 @@ type Node interface {
 	Account(ctx context.Context, address string) (arne.Account, error)
 	SubmitTx(ctx context.Context, tx arne.Tx) (string, error)
 	Receipt(ctx context.Context, hash string) (arne.Receipt, error)
-	Status(ctx context.Context) (arne.Status, error)
+	Transfer(ctx context.Context, hash string) (arne.TransferDetail, error)
 }
+
+// defaultTTL is how long a payment may wait for a block. It also bounds how long
+// a payment with an unknown outcome can hold up the next one.
+const defaultTTL = 10 * time.Minute
 
 // Resolver maps an ISO 20022 account identifier to the ledger address that
 // receives the payment.
@@ -81,7 +85,8 @@ type Pipeline struct {
 	Accounts Resolver
 	// Now defaults to time.Now.
 	Now func() time.Time
-	// MaxFee and TTL override the wallet defaults when non-zero.
+	// MaxFee overrides the wallet default when non-zero. TTL is how long a payment
+	// may wait for a block; zero means ten minutes.
 	MaxFee uint64
 	TTL    time.Duration
 	// Save, when set, stores the limit book after every reservation change.
@@ -100,8 +105,8 @@ type Pipeline struct {
 }
 
 // Settle parses one pacs.008 document and pays its creditor on the ledger.
-// A payment the node refuses holds no exposure. One whose outcome is unknown
-// keeps it, because the money may have moved.
+// A payment the node refuses stays open, and holds its exposure, until it has
+// expired: behind a proxy, another node may have accepted it.
 func (p *Pipeline) Settle(ctx context.Context, raw []byte) (Result, error) {
 	tracer := p.Tracer
 	if tracer == nil {
@@ -144,13 +149,14 @@ func (p *Pipeline) settle(ctx context.Context, raw []byte) (Result, error) {
 		return Result{}, err
 	}
 	key := paymentKey(p.Wallet.Network, transfer)
+	retries := 0
 	if p.Journal != nil {
 		unlock, err := p.Journal.lock()
 		if err != nil {
 			return Result{}, err
 		}
 		defer unlock()
-		if err := p.resolve(ctx); err != nil {
+		if retries, err = p.resolve(ctx, key); err != nil {
 			return Result{}, err
 		}
 		if result, ok, err := p.paid(key, raw); ok || err != nil {
@@ -158,6 +164,11 @@ func (p *Pipeline) settle(ctx context.Context, raw []byte) (Result, error) {
 		}
 	}
 	now := p.now
+	// Before the limits, so that attempts during an outage do not use up the rate.
+	account, err := p.Node.Account(ctx, p.Wallet.Address)
+	if err != nil {
+		return Result{}, unsent("account", err)
+	}
 	// Exposure is reserved before signing, so a burst of messages cannot
 	// overshoot a limit while transactions are in flight.
 	reservation, err := p.Limits.Submit(mapping.Canonical, to, amount, now().Unix())
@@ -168,18 +179,14 @@ func (p *Pipeline) settle(ctx context.Context, raw []byte) (Result, error) {
 	if p.MaxFee > 0 {
 		wallet.MaxFee = p.MaxFee
 	}
-	if p.TTL > 0 {
-		wallet.TTL = p.TTL
+	if wallet.TTL = p.TTL; wallet.TTL <= 0 {
+		wallet.TTL = defaultTTL
 	}
 	payload := map[string]any{
 		"asset": mapping.Canonical, "to": to, "amount": amount,
 	}
 	if ref := strings.TrimSpace(transfer.EndToEndID); ref != "" {
 		payload["memo"] = ref
-	}
-	account, err := p.Node.Account(ctx, wallet.Address)
-	if err != nil {
-		return Result{}, p.release(reservation.ID, err)
 	}
 	tx, err := wallet.BuildNonce(arne.TxTransfer, payload, account.Nonce, now())
 	if err != nil {
@@ -198,18 +205,20 @@ func (p *Pipeline) settle(ctx context.Context, raw []byte) (Result, error) {
 	}
 	e := entry{
 		Key: key, Document: documentHash(raw), Tx: hex.EncodeToString(encoded),
-		Nonce: tx.Nonce, Expires: tx.ExpiresAt, Result: result,
+		Nonce: tx.Nonce, Expires: tx.ExpiresAt, Counted: p.Save != nil, Retries: retries, Result: result,
 	}
 	if p.Journal != nil {
 		if err := p.Journal.write(p.Journal.open(key), e, true); err != nil {
-			return Result{}, p.release(reservation.ID, fmt.Errorf("settle: journal: %w", err))
+			p.Limits.Unsent(reservation.ID)
+			return Result{}, p.release(reservation.ID, unsent("journal", err))
 		}
 	}
 	// After the journal: a crash in between leaves an entry, and resolve holds
 	// its exposure again. The other order would leave exposure nobody owns.
 	if p.Save != nil {
 		if err := p.Save(p.Limits); err != nil {
-			err = fmt.Errorf("settle: save limits: %w", err)
+			err = unsent("save limits", err)
+			p.Limits.Unsent(reservation.ID)
 			if p.Journal != nil {
 				return Result{}, p.fail(e, err)
 			}
@@ -217,10 +226,10 @@ func (p *Pipeline) settle(ctx context.Context, raw []byte) (Result, error) {
 		}
 	}
 	if _, err := p.Node.SubmitTx(ctx, tx); err != nil {
-		if refused(err) {
-			if p.Journal != nil {
-				return Result{}, p.fail(e, err)
-			}
+		if p.Journal != nil {
+			return Result{}, p.refused(ctx, e, err)
+		}
+		if arne.Refused(err) {
 			return Result{}, p.release(reservation.ID, err)
 		}
 		return Result{}, fmt.Errorf("%w: tx %s: %v", ErrPending, result.Hash, err)
@@ -231,6 +240,12 @@ func (p *Pipeline) settle(ctx context.Context, raw []byte) (Result, error) {
 		}
 	}
 	return result, nil
+}
+
+// unsent is the error for a fault that is not the message's, met before anything was
+// sent. The message stays in the queue, where a refused one would leave it.
+func unsent(what string, cause error) error {
+	return fmt.Errorf("%w: nothing was sent: %s: %w", ErrPending, what, cause)
 }
 
 // Config is the on-disk settlement configuration: which external currencies

@@ -144,6 +144,16 @@ class Book:
         self.rates[key] = window + [now]
         return reservation
 
+    def unsent(self, reservation_id: str) -> None:
+        """Give back the rate slot of a reservation whose payment was never sent, so that
+        attempts during a fault do not use up the limit. Its exposure is still held."""
+        reservation = self.held.get(reservation_id)
+        if reservation is None:
+            return
+        window = self.rates.get(_key(reservation.asset, reservation.counterparty), [])
+        if reservation.at in window:
+            window.remove(reservation.at)
+
     def hold(self, reservation: Reservation) -> bool:
         """Restore a reservation of a payment that is still open, whatever the caps
         say: its money may already have moved. Reports whether the book changed."""

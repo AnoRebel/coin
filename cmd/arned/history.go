@@ -79,6 +79,20 @@ func historyCmd() *cobra.Command {
 	return cmd
 }
 
+// describeBatch sums up a batch for its sender. Its payees see their own payment.
+func describeBatch(e historyEntry, address string) (string, bool) {
+	paid, total := 0, 0
+	for _, ev := range e.Events {
+		if ev.Type == "batch_item" {
+			total++
+			if ev.Attrs["success"] == "true" {
+				paid++
+			}
+		}
+	}
+	return fmt.Sprintf("paid %d of %d payments in a batch", paid, total), total > 0 && e.Signer == address
+}
+
 // describeEntry is one line of history in words, from the account's side.
 func describeEntry(e historyEntry, address string) string {
 	if !e.Success {
@@ -93,6 +107,9 @@ func describeEntry(e historyEntry, address string) string {
 			return formatAmount(v, a.Decimals) + " " + a.Symbol
 		}
 		return attrs["amount"] + " " + attrs["asset"]
+	}
+	if paid, ok := describeBatch(e, address); ok {
+		return paid
 	}
 	for _, ev := range e.Events {
 		a := ev.Attrs

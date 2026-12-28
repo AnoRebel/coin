@@ -23,11 +23,35 @@ DEFAULT_TTL = 3600
 class ApiError(Exception):
     """A node rejection with the stable error code and HTTP status."""
 
-    def __init__(self, status: int, code: str, message: str) -> None:
+    def __init__(
+        self, status: int, code: str, message: str, chain: str = "", block_time: int = 0,
+    ) -> None:
         super().__init__(f"{code}: {message}")
+        # These come with TRANSFER_NOT_FOUND: which chain the answer is about, and the
+        # time of its latest block when it was given.
+        self.chain = chain
+        self.block_time = block_time
         self.status = status
         self.code = code
         self.message = message
+
+
+_REFUSED = frozenset((
+    "INVALID_SCHEMA", "INVALID_PAYLOAD", "WRONG_NETWORK", "BAD_SIGNATURE", "FEE_TOO_LOW",
+    "UNKNOWN_ASSET", "INSUFFICIENT_FUNDS",
+))
+
+
+def refused(err: BaseException) -> bool:
+    """Whether the node that answered did not accept a submitted transaction, for a
+    reason in the transaction itself or its account.
+
+    With one node, it is then safe to sign a new one. Behind a proxy that repeats
+    requests, another node may have accepted it, so look it up until it expires.
+    Anything else may hide an accepted transaction even with one node: a proxy that
+    loses a reply can send the request again, and the second answer is BAD_NONCE,
+    EXPIRED, RATE_LIMITED, or UNAUTHORIZED if a token expired in between."""
+    return isinstance(err, ApiError) and 400 <= err.status < 500 and err.code in _REFUSED
 
 
 def is_code(err: BaseException, code: str) -> bool:
@@ -42,7 +66,9 @@ def _api_error(response: httpx.Response) -> ApiError:
         body = {}
     code = str(body.get("code") or "HTTP_ERROR")
     message = str(body.get("message") or response.text.strip())
-    return ApiError(response.status_code, code, message)
+    return ApiError(
+        response.status_code, code, message, body.get("chain") or "", body.get("block_time") or 0,
+    )
 
 
 class Client:
@@ -447,12 +473,26 @@ class SubscriptionCancel:
 
 @dataclass
 class BatchItem:
+    """One transfer inside a batch.
+
+    ``memo`` is public; ``memo_enc`` takes sealed bytes from ``arne.memo``. Set at
+    most one. A paid item is the transfer ``<transaction hash>:<index>``, which a
+    refund names in ``refund_of``.
+    """
+
     to: str
     asset: str
     amount: int
+    memo: str = ""
+    memo_enc: bytes = b""
 
     def to_payload(self) -> dict[str, Any]:
-        return {"to": self.to, "asset": self.asset, "amount": self.amount}
+        payload: dict[str, Any] = {"to": self.to, "asset": self.asset, "amount": self.amount}
+        if self.memo:
+            payload["memo"] = self.memo
+        if self.memo_enc:
+            payload["memo_enc"] = self.memo_enc
+        return payload
 
 
 @dataclass

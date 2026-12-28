@@ -452,6 +452,15 @@ var txHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // ValidTxHash reports whether h is a canonical lowercase SHA-256 hash.
 func ValidTxHash(h string) bool { return txHash.MatchString(h) }
 
+var transferRef = regexp.MustCompile(`^[0-9a-f]{64}(:(0|[1-9][0-9]{0,8}))?$`)
+
+// ValidTransferRef reports whether ref names a transfer: a transaction hash, or
+// "<hash>:<index>" for one item of a batch.
+func ValidTransferRef(ref string) bool { return transferRef.MatchString(ref) }
+
+// BatchItemRef names the transfer made by one batch item.
+func BatchItemRef(hash string, index int) string { return fmt.Sprintf("%s:%d", hash, index) }
+
 // Transfer is the consensus index entry for a finalized transfer. Refunds read
 // it to prove who paid whom, in which asset, and for how much.
 type Transfer struct {

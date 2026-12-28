@@ -996,6 +996,33 @@ func ledgerVectors() map[string]any {
 			"old_sig": ed25519.Sign(oldKey, rotationMsg), "new_sig": ed25519.Sign(newKey, rotationMsg),
 		}, native),
 	)
+	// Batch items carry memos and can be refunded one by one. The payee refunds
+	// part of item 0; the reference to the failed item 1 finds no transfer.
+	for name, kp := range keys {
+		account, _ := st.Account(kp.Address)
+		nonces[name] = account.Nonce
+	}
+	// Hybrid sealing always draws fresh randomness, so the pinned memo is used.
+	sealed, err := hex.DecodeString(hybridMemo)
+	if err != nil {
+		panic(err)
+	}
+	payday := mk("alice", protocol.TxBatch, map[string]any{"mode": "best_effort", "items": []any{
+		map[string]any{"asset": native, "to": keys["bob"].Address, "amount": uint64(700_000), "memo_enc": sealed},
+		map[string]any{"asset": native, "to": keys["bob"].Address, "amount": uint64(1), "memo": strings.Repeat("x", 257)},
+		map[string]any{"asset": native, "to": keys["carol"].Address, "amount": uint64(300_000), "memo": "PO-7"},
+	}}, native)
+	paydayHash, err := payday.Hash()
+	if err != nil {
+		panic(err)
+	}
+	refund := func(item string) protocol.Tx {
+		return mk("bob", protocol.TxTransfer, map[string]any{
+			"asset": native, "to": keys["alice"].Address, "amount": uint64(200_000), "refund_of": paydayHash + item,
+		}, native)
+	}
+	run(23, 1_700_002_300, nil, payday)
+	run(24, 1_700_002_400, nil, refund(":0"), refund(":1"), refund(":00"), refund(""))
 	return map[string]any{
 		"network": network, "chain": chain, "mnemonic": mnemonic,
 		"genesis": map[string]any{

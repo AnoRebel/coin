@@ -5,6 +5,8 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"maps"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -54,7 +56,7 @@ type groupHeaderXML struct {
 }
 
 type remittanceXML struct {
-	Unstructured string `xml:"Ustrd"`
+	Unstructured []string `xml:"Ustrd"` // only the first line is read
 }
 
 type pacsDocument struct {
@@ -114,6 +116,7 @@ var once = map[string]bool{
 	"PmtId": true, "EndToEndId": true, "IntrBkSttlmAmt": true, "Amt": true, "InstdAmt": true,
 	"Dbtr": true, "DbtrAcct": true, "DbtrAgt": true, "Cdtr": true, "CdtrAcct": true,
 	"CdtrAgt": true, "Id": true, "IBAN": true, "FinInstnId": true, "BICFI": true,
+	"Nm": true, "PstlAdr": true, "Ctry": true, "RmtInf": true,
 }
 
 // leaves hold text only. A child element inside one would split its text, and
@@ -124,12 +127,112 @@ var leaves = map[string]bool{
 	"Ctry": true, "Ustrd": true,
 }
 
+// xmlDeclaration is the only form accepted. Parsers disagree on malformed ones.
+var xmlDeclaration = regexp.MustCompile(`^<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*("1\.0"|'1\.0')` +
+	`([ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*("[Uu][Tt][Ff]-8"|'[Uu][Tt][Ff]-8'))?` +
+	`([ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*("(yes|no)"|'(yes|no)'))?[ \t\r\n]*\?>`)
+
+var (
+	xmlName        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]*$`)
+	attributeValue = regexp.MustCompile(`"[^"]*"|'[^']*'`)
+	xmlSpace       = regexp.MustCompile(`^[!-z|~]*$`) // printable ASCII, no braces
+	// Go reads a reference to half a surrogate pair as U+FFFD; it is not a character.
+	surrogate = regexp.MustCompile(`&#(x0*[dD][89a-fA-F][0-9a-fA-F]{2}|0*(5529[6-9]|55[3-9][0-9]{2}|56[0-9]{3}|57[0-2][0-9]{2}|573[0-3][0-9]|5734[0-3]));`)
+	// Go allows these in comments; XML does not allow them anywhere.
+	notXML          = regexp.MustCompile(`[\x00-\x08\x0b\x0c\x0e-\x1f\x{fffe}\x{ffff}]`)
+	joinedAttribute = regexp.MustCompile(`""[^ \t\r\n/>]`)
+)
+
+// checkNames refuses namespace mistakes that Go's decoder lets pass and other
+// parsers do not: prefixes that are not declared, reserved ones declared again, and
+// repeated attributes. Names must be ASCII, as all of ISO 20022's are.
+func checkNames(raw []byte) error {
+	dec := xml.NewDecoder(bytes.NewReader(raw))
+	// The declared prefixes of each open element, with their namespaces.
+	scopes := []map[string]string{{"": "", "xml": "http://www.w3.org/XML/1998/namespace"}}
+	for {
+		start := dec.InputOffset()
+		token, err := dec.RawToken()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		if text := raw[start:dec.InputOffset()]; surrogate.Match(text) {
+			switch token.(type) {
+			case xml.StartElement, xml.CharData:
+				if !bytes.HasPrefix(text, []byte("<![CDATA[")) {
+					return fmt.Errorf("%w: a reference to no character", ErrInvalid)
+				}
+			}
+		}
+		if _, end := token.(xml.EndElement); end && len(scopes) > 1 {
+			scopes = scopes[:len(scopes)-1]
+		}
+		element, ok := token.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		if joinedAttribute.Match(attributeValue.ReplaceAll(raw[start:dec.InputOffset()], []byte(`""`))) {
+			return fmt.Errorf("%w: no space between attributes", ErrInvalid)
+		}
+		scope := maps.Clone(scopes[len(scopes)-1])
+		scopes = append(scopes, scope)
+		seen := map[xml.Name]bool{}
+		var names []xml.Name // attributes that are not declarations
+		for _, a := range element.Attr {
+			prefix := a.Name.Local
+			switch {
+			case a.Name == xml.Name{Local: "xmlns"}:
+				prefix = ""
+			case a.Name.Space != "xmlns":
+				names = append(names, a.Name)
+				continue
+			}
+			if seen[a.Name] || prefix == "xml" || prefix == "xmlns" || !xmlSpace.MatchString(a.Value) ||
+				prefix != "" && (a.Value == "" || !xmlName.MatchString(prefix)) ||
+				strings.HasPrefix(a.Value, "http://www.w3.org/XML/") ||
+				strings.HasPrefix(a.Value, "http://www.w3.org/2000/xmlns") {
+				return fmt.Errorf("%w: invalid namespace declaration", ErrInvalid)
+			}
+			seen[a.Name] = true
+			scope[prefix] = a.Value
+		}
+		for i, name := range append([]xml.Name{element.Name}, names...) {
+			space, bound := scope[name.Space]
+			if !bound || !xmlName.MatchString(name.Local) || name.Space != "" && !xmlName.MatchString(name.Space) {
+				return fmt.Errorf("%w: unexpected name %s", ErrInvalid, name.Local)
+			}
+			if i == 0 {
+				continue
+			}
+			if name.Space == "" {
+				space = "" // the default namespace does not apply to attributes
+			}
+			full := xml.Name{Space: space, Local: name.Local}
+			if seen[full] {
+				return fmt.Errorf("%w: repeated attribute %s", ErrInvalid, name.Local)
+			}
+			seen[full] = true
+		}
+	}
+}
+
 // checkElements requires the message's own namespace family, any version of it,
 // and refuses repeated payment elements and values with nested elements.
 func checkElements(raw []byte, namespace string) error {
 	family := namespace[:strings.LastIndexByte(namespace, '.')+1]
-	if !utf8.Valid(raw) || bytes.HasPrefix(raw, []byte("\ufeff")) || bytes.Contains(raw, []byte("<!DOCTYPE")) {
+	if !utf8.Valid(raw) || notXML.Match(raw) || bytes.HasPrefix(raw, []byte("\ufeff")) || bytes.Contains(raw, []byte("<!DOCTYPE")) {
 		return fmt.Errorf("%w: only UTF-8 without a byte order mark or DTD is accepted", ErrInvalid)
+	}
+	// No processing instruction but the declaration at the start: parsers differ
+	// on which ones are well formed.
+	if bytes.Contains(raw[len(xmlDeclaration.Find(raw)):], []byte("<?")) {
+		return fmt.Errorf("%w: malformed XML declaration or processing instruction", ErrInvalid)
+	}
+	if err := checkNames(raw); err != nil {
+		return err
 	}
 	dec := xml.NewDecoder(bytes.NewReader(raw))
 	space, text := "", ""
@@ -179,10 +282,6 @@ func checkElements(raw []byte, namespace string) error {
 			if leaves[t.Name.Local] {
 				leaf = len(seen)
 			}
-		case xml.ProcInst:
-			if t.Target == "xml" && start != 0 {
-				return fmt.Errorf("%w: XML declaration is not at the start", ErrInvalid)
-			}
 		case xml.Directive:
 			return fmt.Errorf("%w: a DTD is not accepted", ErrInvalid)
 		case xml.CharData:
@@ -196,6 +295,10 @@ func checkElements(raw []byte, namespace string) error {
 				leaf = 0
 				if strings.TrimSpace(text) != text {
 					return fmt.Errorf("%w: spaces around the value of %s", ErrInvalid, t.Name.Local)
+				}
+				// The decoder would also read 01 or +1 as one.
+				if t.Name.Local == "NbOfTxs" && (text == "" || text[0] < '1' || text[0] > '9') {
+					return fmt.Errorf("%w: malformed transaction count", ErrInvalid)
 				}
 			}
 			seen = seen[:len(seen)-1]
@@ -497,14 +600,14 @@ func remittance(value string) *remittanceXML {
 	if value == "" {
 		return nil
 	}
-	return &remittanceXML{Unstructured: value}
+	return &remittanceXML{Unstructured: []string{value}}
 }
 
 func remittanceText(r *remittanceXML) string {
-	if r == nil {
+	if r == nil || len(r.Unstructured) == 0 {
 		return ""
 	}
-	return r.Unstructured
+	return r.Unstructured[0]
 }
 
 // entryDetails builds NtryDtls only for the optional parts that are present.

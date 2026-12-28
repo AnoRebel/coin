@@ -58,6 +58,10 @@ type TransferDetail struct {
 	Transfer
 	Refunded   uint64 `json:"refunded"`
 	Refundable uint64 `json:"refundable"`
+	// Memo is public text; MemoEnc is sealed to the payee. Both are empty if there
+	// was none, or if the node no longer keeps the block.
+	Memo    string `json:"memo"`
+	MemoEnc []byte `json:"memo_enc"`
 }
 
 // Block mirrors one item from GET /v1/blocks or GET /v1/blocks/{height}.
@@ -184,9 +188,33 @@ type Error struct {
 	Status  int
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Chain and BlockTime come with TRANSFER_NOT_FOUND: which chain the answer is
+	// about, and the time of its latest block when it was given.
+	Chain     string `json:"chain,omitempty"`
+	BlockTime uint64 `json:"block_time,omitempty"`
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("%s: %s", e.Code, e.Message) }
+
+// Refused reports that the node that answered did not accept a submitted
+// transaction, for a reason in the transaction itself or its account. With one node,
+// it is then safe to sign a new one. Behind a proxy that repeats requests, another node
+// may have accepted it, so look it up until it expires. Anything else may hide an accepted transaction: a proxy that loses a reply
+// can send the request again, and the second answer is BAD_NONCE, EXPIRED,
+// RATE_LIMITED, or UNAUTHORIZED if a token expired in between. Look such a
+// transaction up by its hash until it expires.
+func Refused(err error) bool {
+	var e *Error
+	if !errors.As(err, &e) || e.Status < 400 || e.Status > 499 {
+		return false
+	}
+	switch e.Code {
+	case "INVALID_SCHEMA", "INVALID_PAYLOAD", "WRONG_NETWORK", "BAD_SIGNATURE", "FEE_TOO_LOW",
+		"UNKNOWN_ASSET", "INSUFFICIENT_FUNDS":
+		return true
+	}
+	return false
+}
 
 func (c *Client) do(ctx context.Context, method, path string, body []byte, contentType string, out any) error {
 	req, err := http.NewRequestWithContext(ctx, method, c.BaseURL+path, bytes.NewReader(body))

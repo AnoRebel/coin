@@ -208,7 +208,10 @@ class App:
             try:
                 self.node.check_raw(raw, recheck)
             except Exception as exc:  # noqa: BLE001 - ABCI turns any error into a code
-                return {"code": 1, "codespace": "arne", "log": str(exc)}
+                return {
+                    "code": 1, "codespace": "arne", "log": str(exc),
+                    "info": getattr(exc, "code", ""),
+                }
             return {"code": 0, "codespace": "arne", "log": ""}
 
     def prepare_proposal(self, raws: list[bytes], max_tx_bytes: int) -> dict[str, Any]:

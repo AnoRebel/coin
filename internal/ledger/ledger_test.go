@@ -690,6 +690,46 @@ func TestBestEffortBatch(t *testing.T) {
 	}
 }
 
+func TestBatchItemMemoAndRefund(t *testing.T) {
+	f := newFixture(t)
+	native := protocol.NativeAsset(testNet)
+	tx := f.tx(t, f.alice, protocol.TxBatch, map[string]any{
+		"mode": "best_effort",
+		"items": []any{
+			map[string]any{"asset": native, "to": f.bob.Address, "amount": uint64(500), "memo": "salary"},
+			map[string]any{"asset": native, "to": f.bob.Address, "amount": uint64(500), "memo": "a", "memo_enc": []byte{1}},
+			map[string]any{"asset": native, "to": f.bob.Address, "amount": uint64(500), "memo_enc": []byte{1}},
+		},
+	}, 0)
+	before := f.state.Balance(f.bob.Address, native)
+	r := f.apply(t, tx)
+	if got := f.state.Balance(f.bob.Address, native) - before; !r.Success || got != 500 {
+		t.Fatalf("%+v, bob received %d", r, got)
+	}
+	ref := protocol.BatchItemRef(r.Hash, 0)
+	refund := func(of string, amount uint64) Receipt {
+		return f.apply(t, f.tx(t, f.bob, protocol.TxTransfer, map[string]any{
+			"asset": native, "to": f.alice.Address, "amount": amount, "refund_of": of,
+		}, f.state.Nonce(f.bob.Address)))
+	}
+	for _, step := range []struct {
+		of     string
+		amount uint64
+		code   Code
+	}{
+		{ref, 200, ""}, {ref, 301, CodeRefundExceeded}, {ref, 300, ""},
+		{protocol.BatchItemRef(r.Hash, 1), 1, CodeRefundNotFound},
+		{r.Hash, 1, CodeRefundNotFound}, {r.Hash + ":00", 1, CodeInvalidPayload},
+	} {
+		if got := refund(step.of, step.amount); got.Code != step.code {
+			t.Fatalf("refund %d of %s: %+v, want %q", step.amount, step.of, got, step.code)
+		}
+	}
+	if err := f.state.CheckAll(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestBatchRejectsUnknownMode(t *testing.T) {
 	f := newFixture(t)
 	r := f.apply(t, f.tx(t, f.alice, protocol.TxBatch, map[string]any{

@@ -322,7 +322,7 @@ made to look absent.
 | GET | `/v1/escrows/{id}` | Escrow object, or `404 ESCROW_NOT_FOUND` |
 | GET | `/v1/intents/{id}` | Payment intent, or `404 INTENT_NOT_FOUND` |
 | GET | `/v1/subscriptions/{id}` | Recurring authorization, or `404 SUBSCRIPTION_NOT_FOUND` |
-| GET | `/v1/transfers/{hash}` | Indexed payment transfer, or `404 TRANSFER_NOT_FOUND` |
+| GET | `/v1/transfers/{hash}` | Indexed payment transfer, or `404 TRANSFER_NOT_FOUND` with the `chain` and the `block_time` of the node's latest block. Once that is past a transaction's `expires_at`, the transfer never happened and never will |
 | GET | `/v1/allowances/{owner}/{spender}/{asset}` | `{"owner","spender","asset","remaining","expires_at"}` |
 
 ```json
@@ -740,12 +740,12 @@ transaction; unknown payload keys are currently ignored.
 
 | Type | Payload |
 | --- | --- |
-| `transfer` | `asset`, `to`, `amount`, optional `intent` ID, optional `refund_of` transaction hash, optional `memo` (text ≤256 bytes) or `memo_enc` (sealed bytes; mutually exclusive) |
+| `transfer` | `asset`, `to`, `amount`, optional `intent` ID, optional `refund_of` (transaction hash, or `hash:index` for a batch item), optional `memo` (text ≤256 bytes) or `memo_enc` (sealed bytes; mutually exclusive) |
 | `create_intent` | `reference` (1–64 ASCII letters, digits, `_`, `-`), `asset`, positive `amount`, optional future `expires_at`, optional `memo` (≤256 UTF-8 bytes; no NUL, CR, LF) |
 | `create_subscription` | `payee`, `asset`, positive `amount_per_period`, positive `period` (seconds), positive `total_cap`, optional future `expires_at` — signed by the payer |
 | `charge_subscription` | `id`, positive `amount` — signed by the payee |
 | `cancel_subscription` | `id` — signed by the payer |
-| `batch` | `items`: 1–100 × `{asset, to, amount}`, optional `mode`: `atomic` (default) or `best_effort` |
+| `batch` | `items`: 1–100 × `{asset, to, amount}` with an optional `memo` or `memo_enc` each, as in `transfer`; optional `mode`: `atomic` (default) or `best_effort` |
 | `register_asset` | `asset`: full asset map without supply |
 | `create_escrow` | `asset`, `beneficiary`, `arbiter` (may be empty), `amount`, `timeout` |
 | `release_escrow` | `id` — payer or arbiter anytime, beneficiary after `timeout` |
@@ -768,7 +768,9 @@ before any fee is charged. For a native fee it caps the fee directly.
 required. An `atomic` batch rolls back entirely if any item fails. In a
 `best_effort` batch each item is validated and applied independently; failures
 are skipped and reported as `batch_item` events with `success: "false"` and a
-`code`, while successful items commit.
+`code`, while successful items commit. The event of a paid item carries
+`transfer`, its reference `hash:index`: the batch's transaction hash and the
+item's position counted from 0, without leading zeros.
 
 ### Payment intents
 
@@ -799,7 +801,8 @@ unnecessary fractional zeros. Add `--qr <new-file.png>` for a local PNG QR code.
 ### Refunds
 
 A refund is a `transfer` whose payload adds `refund_of`: the 64-character
-lowercase hex hash of an earlier direct transfer. It must be signed by that
+lowercase hex hash of an earlier direct transfer, or `hash:index` for one item of
+a batch. It must be signed by that
 transfer's recipient, return the same asset to the original payer, and not
 exceed the amount still refundable.
 
@@ -809,16 +812,20 @@ exceed the amount still refundable.
 {
   "hash": "…64 hex…", "from": "arce-devnet1…", "to": "arce-devnet1…",
   "asset": "arce:devnet", "amount": 500000000,
-  "refund_of": "", "refunded": 200000000, "refundable": 300000000
+  "refund_of": "", "refunded": 200000000, "refundable": 300000000,
+  "memo_enc": "…base64…"
 }
 ```
+
+`memo` or `memo_enc` is present if the payment carried one and the node still keeps
+its block.
 
 `refunded` is cumulative for that original hash; `refundable` is `amount -
 refunded`. A refund transaction itself is indexed with `refund_of` set, so a
 refund of a refund is rejected. Combining `intent` and `refund_of` is
 `INVALID_PAYLOAD`. Successful refunds emit a `refund` event with `refund_of`,
-`from`, `to`, `asset`, `amount`, and `remaining`. Only direct `transfer` and
-`transfer_from` records are indexed; batch items and escrow releases are not.
+`from`, `to`, `asset`, `amount`, and `remaining`. Direct `transfer` and
+`transfer_from` records and paid batch items are indexed; escrow releases are not.
 
 ### Subscriptions
 

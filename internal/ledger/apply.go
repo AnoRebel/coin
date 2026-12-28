@@ -396,8 +396,8 @@ func (s *State) execTransfer(tx protocol.Tx, now uint64, r *Receipt) error {
 	refundOf := ""
 	if raw, ok := tx.Payload["refund_of"]; ok {
 		hash, ok := raw.(string)
-		if !ok || !protocol.ValidTxHash(hash) {
-			return txErr(CodeInvalidPayload, "refund_of must be a 64-character lowercase hex transaction hash")
+		if !ok || !protocol.ValidTransferRef(hash) {
+			return txErr(CodeInvalidPayload, "refund_of must be a transaction hash, or hash:index for a batch item")
 		}
 		refundOf = hash
 	}
@@ -416,23 +416,8 @@ func (s *State) execTransfer(tx protocol.Tx, now uint64, r *Receipt) error {
 		}
 		intent = &in
 	}
-	if plain, ok := tx.Payload["memo"]; ok {
-		text, ok := plain.(string)
-		if !ok || len(text) > s.Params.MaxMemoBytes {
-			return txErr(CodeInvalidPayload, "memo too long")
-		}
-		if _, both := tx.Payload["memo_enc"]; both {
-			return txErr(CodeInvalidPayload, "use memo or memo_enc, not both")
-		}
-	}
-	if raw, ok := tx.Payload["memo_enc"]; ok {
-		sealed, ok := raw.([]byte)
-		if !ok {
-			return txErr(CodeInvalidPayload, "memo_enc must be bytes")
-		}
-		if err := arnememo.Validate(sealed); err != nil {
-			return txErr(CodeInvalidPayload, "memo_enc: %v", err)
-		}
+	if err := s.checkMemo(tx.Payload); err != nil {
+		return err
 	}
 	if amount == 0 {
 		return txErr(CodeInvalidPayload, "amount must be positive")
@@ -709,6 +694,29 @@ func (s *State) execCancelSubscription(tx protocol.Tx, now uint64, r *Receipt) e
 	return nil
 }
 
+// checkMemo validates the optional memo of a transfer or batch item.
+func (s *State) checkMemo(payload map[string]any) error {
+	if plain, ok := payload["memo"]; ok {
+		text, ok := plain.(string)
+		if !ok || len(text) > s.Params.MaxMemoBytes {
+			return txErr(CodeInvalidPayload, "memo too long")
+		}
+		if _, both := payload["memo_enc"]; both {
+			return txErr(CodeInvalidPayload, "use memo or memo_enc, not both")
+		}
+	}
+	if raw, ok := payload["memo_enc"]; ok {
+		sealed, ok := raw.([]byte)
+		if !ok {
+			return txErr(CodeInvalidPayload, "memo_enc must be bytes")
+		}
+		if err := arnememo.Validate(sealed); err != nil {
+			return txErr(CodeInvalidPayload, "memo_enc: %v", err)
+		}
+	}
+	return nil
+}
+
 // checkRefund validates a refund against the original transfer index and
 // returns the amount still refundable after this refund.
 func (s *State) checkRefund(tx protocol.Tx, refundOf, to, asset string, amount uint64) (uint64, error) {
@@ -781,7 +789,8 @@ func (s *State) execBatch(tx protocol.Tx, r *Receipt) error {
 			s.batchResult(r, i, err)
 			continue
 		}
-		err := s.execBatchItem(tx.Signer, item, r)
+		ref := protocol.BatchItemRef(r.Hash, i)
+		err := s.execBatchItem(tx.Signer, ref, item, r)
 		if err != nil {
 			if mode == "atomic" {
 				return err
@@ -790,15 +799,16 @@ func (s *State) execBatch(tx protocol.Tx, r *Receipt) error {
 			continue
 		}
 		r.Events = append(r.Events, Event{Type: "batch_item", Attrs: map[string]string{
-			"index": fmt.Sprint(i), "success": "true",
+			"index": fmt.Sprint(i), "success": "true", "transfer": ref,
 		}})
 	}
 	return nil
 }
 
 // execBatchItem validates one item before moving value, so a failed item leaves
-// no partial state for a best-effort batch to continue from.
-func (s *State) execBatchItem(signer string, item map[string]any, r *Receipt) error {
+// no partial state for a best-effort batch to continue from. A paid item is
+// indexed under ref, so its payee can refund it like any other transfer.
+func (s *State) execBatchItem(signer, ref string, item map[string]any, r *Receipt) error {
 	asset, err := payloadString(item, "asset")
 	if err != nil {
 		return err
@@ -820,7 +830,13 @@ func (s *State) execBatchItem(signer string, item map[string]any, r *Receipt) er
 	if err := s.requireAddress(to); err != nil {
 		return err
 	}
-	return s.move(signer, to, asset, amount, r)
+	if err := s.checkMemo(item); err != nil {
+		return err
+	}
+	if err := s.move(signer, to, asset, amount, r); err != nil {
+		return err
+	}
+	return s.putTransfer(ref, protocol.Transfer{From: signer, To: to, Asset: asset, Amount: amount})
 }
 
 func (s *State) batchResult(r *Receipt, index int, err error) {

@@ -453,11 +453,18 @@ func runCmd() *cobra.Command {
 			}
 			pipeline.Save = func(book *limits.Book) error { return saveLimits(book, statePath) }
 			if journal == "" {
-				journal = settle.JournalDir(statePath)
+				if journal, err = runJournal(configPath, statePath); err != nil {
+					return err
+				}
 			}
 			if pipeline.Journal, err = settle.OpenJournal(journal); err != nil {
+				return fmt.Errorf("%w; choose a writable directory with --journal", err)
+			}
+			owner, err := pipeline.Journal.Own()
+			if err != nil {
 				return err
 			}
+			defer owner.Close()
 			pipeline.Confirm = 30 * time.Second
 
 			settled := prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -537,7 +544,7 @@ func runCmd() *cobra.Command {
 	cmd.Flags().StringVar(&metricsAddr, "metrics-listen", "127.0.0.1:9464", "Prometheus listen address (empty disables)")
 	cmd.Flags().DurationVar(&interval, "interval", 2*time.Second, "how often to look for new files")
 	cmd.Flags().StringVar(&statePath, "state", "", "exposure reservations file (default <inbox>/limits.json)")
-	cmd.Flags().StringVar(&journal, "journal", "", "directory that records payments so none is made twice (default <inbox>/limits.payments)")
+	cmd.Flags().StringVar(&journal, "journal", "", "directory that records payments so none is made twice (default <config>.payments, or <inbox>/limits.payments if an earlier version made it)")
 	cmd.Flags().StringVar(&otlpEndpoint, "otlp-endpoint", "", "OTLP/HTTP endpoint for exported spans (empty keeps spans in-process)")
 	for _, flag := range []string{"inbox", "config"} {
 		_ = cmd.MarkFlagRequired(flag)
@@ -606,4 +613,19 @@ func watchInbox(ctx context.Context, dir string, interval time.Duration, pass fu
 		case <-time.After(interval):
 		}
 	}
+}
+
+// runJournal is the default journal of `connector run`: the one `connector settle`
+// uses with the same configuration. Versions up to 0.3.0 kept it next to the state
+// file, and leaving that one behind would pay its messages again.
+func runJournal(configPath, statePath string) (string, error) {
+	shared, old := settle.JournalDir(configPath), settle.JournalDir(statePath)
+	if _, err := os.Stat(old); errors.Is(err, os.ErrNotExist) || old == shared {
+		return shared, nil
+	}
+	if _, err := os.Stat(shared); errors.Is(err, os.ErrNotExist) {
+		return old, nil // also if old cannot be read, so that opening it says so
+	}
+	return "", fmt.Errorf("connector: payments are recorded in both %s and %s; name one with --journal, "+
+		"or join them as described under \"Never paying twice\" in docs/connectors.md", shared, old)
 }

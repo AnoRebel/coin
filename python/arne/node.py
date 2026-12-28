@@ -509,6 +509,24 @@ class Node:
         with self._lock:
             return self.receipts.get(tx_hash)
 
+    def transfer_memo(self, ref: str) -> tuple[str, bytes]:
+        """The memo a transfer or batch item carried: plain text or sealed bytes.
+        Both are empty if it had none or its block was pruned."""
+        tx_hash, batch, item = ref.partition(":")
+        with self._lock:
+            receipt = self.receipts.get(tx_hash)
+            block = self.blocks.get(receipt.height) if receipt else None
+        if block is None or tx_hash not in block.tx_hashes:
+            return "", b""
+        try:
+            index = block.tx_hashes.index(tx_hash)
+            payload = types.Tx.from_cbor(cbor.decode_map(block.txs[index])).payload
+            if batch:
+                payload = payload["items"][int(item)]
+        except (LookupError, TypeError, ValueError):
+            return "", b""
+        return payload.get("memo", ""), payload.get("memo_enc", b"")
+
     def _index_block(self, block: ledger.Block) -> None:
         """Add a block to the per-account history. An account is involved when
         it signed the transaction (failed ones emit no events but pay a fee) or
@@ -770,7 +788,9 @@ class Node:
         with self._lock:
             if self.halted:
                 raise ledger.InvariantError(f"node is halted: {self.halted}")
-            now = int(time.time()) if now is None else now
+            # Never back, even if the clock is: clients rely on a transaction being dead
+            # once a block is past its expiry.
+            now = max(int(time.time()) if now is None else now, self.state.block_time())
             selected = self._select_txs(now)
             try:
                 block, receipts = ledger.apply_block(

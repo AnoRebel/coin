@@ -52,6 +52,9 @@ arned devnet --ephemeral --mnemonic "$MNEMONIC"
 `--ephemeral` forgets all balances and history on restart, so run the faucet
 command again.
 
+To watch a whole business process instead, run the [payday
+simulation](#see-it-run-the-payday-simulation).
+
 The [Try it](demo.md) page has the full sandbox setup, the browser wallet, and
 the explorer. The Python node serves the same ledger and API with `uv run arne`.
 
@@ -68,14 +71,46 @@ paid, why, and who approved it, without exposing bank details in public memos.
   manages roles.
 - Send each payment with an encrypted memo for the purchase order or invoice
   reference. The amount and recipient remain public; the memo text does not.
-- Submit the monthly run as one best-effort batch (up to 100 transfers) through
-  the API or an SDK; there is no CLI command for batches. Batch items carry only
-  a recipient, asset, and amount, so keep the map from item index to employee in
-  the payroll system and match it against each `batch_item` event.
-- Use single payments where a payee needs a memo or you may need a linked
-  refund: `--refund-of` does not work on batch items.
+- Submit the monthly run as one best-effort batch of up to 100 payments, from a
+  CSV file with `arned batch` or through an SDK. Each row can carry its own memo,
+  encrypted to that payee.
+- Every paid row gets its own reference, `<transaction hash>:<row>`. Store it with
+  the payslip: it finds the payment again, and a payee can send money back against
+  it with `--refund-of`.
 - Listen for finalized transactions through SSE or signed webhooks and update
   the payroll system from receipt events, not by polling balances.
+
+### See it run: the payday simulation
+
+`examples/payday` is a small payroll system that runs this scenario from deposit
+to payslip. The company and its staff are made up. The node, the signatures, the
+encrypted payslips, and the webhooks are real: the program starts a throwaway
+`arned devnet` and then uses only the public API and SDK, as your own system
+would. From the repository root:
+
+```sh
+make install                  # once, installs arned
+go run ./examples/payday      # then open http://127.0.0.1:8090
+```
+
+You play each person in turn:
+
+1. The bank issues digital dollars against the company's deposit.
+2. The accountant prepares the run but cannot pay it.
+3. The director approves, and one signed transaction pays everyone.
+4. The deposit was a little short, so one supplier is not paid. Only that row is
+   tried again.
+5. Each payee opens a payslip that nobody else can read.
+6. One person was paid overtime twice and sends the extra back. The refund finds
+   its payslip by itself.
+
+Beside each step the page shows the matching `arned` command and the data that
+went over the network, and you can compare what an outsider sees. Add `--auto` to
+play the whole story in the terminal. The program keeps its records in memory; a
+real system would store payments, sent transactions, and handled webhooks in a
+database before acting on them.
+
+### Do it from a terminal
 
 Pay one invoice with an encrypted memo, on the plain sandbox node:
 
@@ -84,6 +119,25 @@ PAYEE_MEMO_KEY=$(arned memo pub --mnemonic "$PAYEE_MNEMONIC")   # the payee shar
 arned pay --mnemonic "$MNEMONIC" --to "$PAYEE" \
   --asset arce:devnet --amount 12.5 \
   --memo "PO-2026-014" --memo-to "$PAYEE_MEMO_KEY" --wait
+```
+
+Pay a whole run from a file. Only `to` and `amount` are required, and `name` never
+leaves your computer:
+
+```sh
+cat > october.csv <<EOF
+name,to,amount,memo,memo_to
+Amina,$PAYEE,12.5,October salary,$PAYEE_MEMO_KEY
+Kilimo Print,$SUPPLIER,8,Invoice KP-118,$SUPPLIER_MEMO_KEY
+EOF
+arned batch --mnemonic "$MNEMONIC" --file october.csv --asset arce:devnet --dry-run
+arned batch --mnemonic "$MNEMONIC" --file october.csv --asset arce:devnet --best-effort --wait
+```
+
+The payee reads the memo with the reference printed beside their row:
+
+```sh
+arned memo open --mnemonic "$PAYEE_MNEMONIC" --transfer "<hash>:0"
 ```
 
 To add roles, create a workspace file. The keys below are placeholders: use long
@@ -123,8 +177,8 @@ clock; they do not select payments by date. Grants are lost on restart unless
 the node runs with `--audit-grants <file>`. The workspace audit log is a plain
 append-only file, not a hash-chained one, so protect it like any other log.
 
-The [batch payments](user-guide.md#10-batch-payments) section shows the two
-batch modes and the event shape. Workspace API keys protect only the routes
+The [batch payments](user-guide.md#10-batch-payments) section shows the file
+format, the two batch modes, and the event shape. Workspace API keys protect only the routes
 described in the [workspace roles](integration-guide.md#9-workspace-roles)
 section; keep the owner key out of integrations.
 
@@ -319,8 +373,8 @@ arned connector settle --file spec/vectors/iso20022/pacs008.xml \
 `--max-fee` is in base units and stops the connector from overpaying fees. Run
 the command again and it returns the first payment with `"duplicate": true`
 instead of paying twice, because it records payments in
-`deploy/connector/config.payments`. To run it as a service instead (stop using
-`settle` first, since the two keep separate records):
+`deploy/connector/config.payments`. To run it as a service instead, which uses the
+same record, so this message is not paid again:
 
 ```sh
 mkdir -p inbox

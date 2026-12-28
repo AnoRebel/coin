@@ -25,8 +25,8 @@ func TestGovernanceCLIFlow(t *testing.T) {
 		if r.Method == http.MethodPost {
 			body, _ := io.ReadAll(r.Body)
 			m, err := protocol.DecodeMap(body)
+			var tx protocol.Tx
 			if err == nil {
-				var tx protocol.Tx
 				tx, err = protocol.TxFromCBOR(m)
 				if err == nil {
 					err = tx.Verify()
@@ -39,7 +39,8 @@ func TestGovernanceCLIFlow(t *testing.T) {
 				return
 			}
 			w.WriteHeader(http.StatusAccepted)
-			_ = json.NewEncoder(w).Encode(map[string]string{"hash": "accepted"})
+			hash, _ := tx.Hash()
+			_ = json.NewEncoder(w).Encode(map[string]string{"hash": hash})
 			return
 		}
 		switch {

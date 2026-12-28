@@ -845,9 +845,10 @@ async function runPayroll(event) {
           formatAmount(parsed.asset, row.amount),
           el("span", ok ? "paid" : "failed" + (event && event.attrs.code ? ": " + event.attrs.code : ""),
             { class: "badge " + (ok ? "ok" : "bad") }),
+          el("span", receipt.success && event && event.attrs.transfer ? event.attrs.transfer : "", { class: "mono" }),
         ];
       });
-      out.append(tableOf(["#", "Address", "Amount", "Result"], rows, [2]));
+      out.append(tableOf(["#", "Address", "Amount", "Result", "Payment reference"], rows, [2]));
       say("payroll-status", (receipt.success ? "batch committed" : "batch rejected: " + (receipt.code || "failed")) + " in " + hash.slice(0, 16) + "…",
         receipt.success ? "ok" : "bad");
     }

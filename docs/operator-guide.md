@@ -615,7 +615,8 @@ display name is attached to channel messages, and roles and audit stay empty.
   open or paid and by whom.
 - payroll: paste `address amount` rows (space, tab, or comma separated) for a
   live preview, then sign one `batch` transaction, atomic or best effort. The
-  receipt's per-row result is shown for each address.
+  receipt's per-row result is shown for each address, with the payment reference to
+  use for a refund.
 - members: roles per key (`owner`, `admin`, `member`, `auditor`). Only an owner
   manages owners, and the last owner cannot be demoted or removed.
 - audit: every privileged attempt, allowed or refused, in node order.

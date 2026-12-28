@@ -19,6 +19,10 @@ pub const ED25519_SIGNATURE_LEN: usize = 64;
 pub const BLS_SECRET_LEN: usize = 32;
 pub const BLS_PUBLIC_LEN: usize = 48;
 pub const BLS_SIGNATURE_LEN: usize = 96;
+pub const G1_LEN: usize = 96;
+pub const G1_COMPRESSED_LEN: usize = 48;
+/// Bounds one `arne_g1_sub_muls` call.
+pub const MAX_G1_BATCH: usize = 1024;
 pub const ML_DSA_SEED_LEN: usize = 32;
 pub const ML_DSA_PUBLIC_LEN: usize = 1952;
 pub const ML_DSA_SIGNATURE_LEN: usize = 3309;
@@ -157,7 +161,115 @@ pub fn bls_aggregate_verify(
     ) == blst::BLST_ERROR::BLST_SUCCESS)
 }
 
+fn g1_affine(point: &[u8]) -> Result<blst::blst_p1_affine> {
+    // The high bits of the first byte select compressed and infinite encodings.
+    if point.len() != G1_LEN || point[0] & 0xe0 != 0 {
+        return Err(Error::InvalidInput("point encoding"));
+    }
+    let mut affine = blst::blst_p1_affine::default();
+    // This checks the curve equation, but not the group.
+    match unsafe { blst::blst_p1_deserialize(&mut affine, point.as_ptr()) } {
+        blst::BLST_ERROR::BLST_SUCCESS => Ok(affine),
+        _ => Err(Error::InvalidInput("point")),
+    }
+}
+
+/// Whether an uncompressed G1 point (x || y) is on the curve and in the
+/// prime-order group.
+pub fn g1_in_group(point: &[u8]) -> bool {
+    g1_affine(point).is_ok_and(|p| unsafe { blst::blst_p1_affine_in_g1(&p) })
+}
+
+/// Multiplies an uncompressed G1 point (x || y) by a big-endian scalar. The point
+/// must be in the prime-order group: blst's method is wrong for others, so they
+/// are refused. A scalar that gives infinity is refused too, because infinity has
+/// no x and y.
+pub fn g1_mul(point: &[u8], scalar: &[u8; 32]) -> Result<[u8; G1_LEN]> {
+    let affine = g1_affine(point)?;
+    if !unsafe { blst::blst_p1_affine_in_g1(&affine) } {
+        return Err(Error::InvalidInput("point is not in the group"));
+    }
+    let mut little = *scalar;
+    little.reverse();
+    let mut out = [0u8; G1_LEN];
+    unsafe {
+        let mut p = blst::blst_p1::default();
+        blst::blst_p1_from_affine(&mut p, &affine);
+        let mut product = blst::blst_p1::default();
+        blst::blst_p1_mult(&mut product, &p, little.as_ptr(), 256);
+        if blst::blst_p1_is_inf(&product) {
+            return Err(Error::InvalidInput("scalar"));
+        }
+        blst::blst_p1_serialize(out.as_mut_ptr(), &product);
+    }
+    Ok(out)
+}
+
 /// Derives the ML-DSA-65 public key from the 32-byte FIPS 204 seed.
+/// Computes `a[i] * base - b[i] * points[i]` for each i, compressed. Points are
+/// uncompressed and must be in the prime-order group; scalars are big-endian.
+/// Checking a range proof is mostly this. Its timing may depend on the inputs, so
+/// it is only for public ones.
+pub fn g1_sub_muls(base: &[u8], points: &[u8], a: &[u8], b: &[u8]) -> Result<Vec<u8>> {
+    let load = |raw: &[u8]| -> Result<blst::blst_p1> {
+        let affine = g1_affine(raw)?;
+        if !unsafe { blst::blst_p1_affine_in_g1(&affine) } {
+            return Err(Error::InvalidInput("point is not in the group"));
+        }
+        let mut p = blst::blst_p1::default();
+        unsafe { blst::blst_p1_from_affine(&mut p, &affine) };
+        Ok(p)
+    };
+    let mul = |p: &blst::blst_p1, scalar: &[u8]| {
+        let mut little = scalar.to_vec();
+        little.reverse();
+        let mut product = blst::blst_p1::default();
+        unsafe { blst::blst_p1_mult(&mut product, p, little.as_ptr(), 256) };
+        product
+    };
+    let count = points.len() / G1_LEN;
+    if points.len() != count * G1_LEN || a.len() != count * 32 || b.len() != count * 32 {
+        return Err(Error::InvalidInput("list lengths"));
+    }
+    // table[w][d - 1] is d * 16^w * base, which makes each multiple 64 additions.
+    let mut power = load(base)?;
+    let mut table = [[blst::blst_p1::default(); 15]; 64];
+    for row in &mut table {
+        row[0] = power;
+        for d in 1..15 {
+            let previous = row[d - 1];
+            unsafe { blst::blst_p1_add_or_double(&mut row[d], &previous, &power) };
+        }
+        let step = power;
+        unsafe { blst::blst_p1_add_or_double(&mut power, &row[14], &step) };
+    }
+    let mul_base = |scalar: &[u8]| {
+        let mut product = blst::blst_p1::default();
+        for (i, byte) in scalar.iter().rev().enumerate() {
+            for (w, d) in [(2 * i, byte & 15), (2 * i + 1, byte >> 4)] {
+                if d != 0 {
+                    let sum = product;
+                    let entry = &table[w][usize::from(d) - 1];
+                    unsafe { blst::blst_p1_add_or_double(&mut product, &sum, entry) };
+                }
+            }
+        }
+        product
+    };
+    let mut out = vec![0u8; count * G1_COMPRESSED_LEN];
+    for (i, encoded) in out.chunks_exact_mut(G1_COMPRESSED_LEN).enumerate() {
+        let left = mul_base(&a[i * 32..][..32]);
+        let mut right = mul(&load(&points[i * G1_LEN..][..G1_LEN])?, &b[i * 32..][..32]);
+        let mut sum = blst::blst_p1::default();
+        unsafe {
+            blst::blst_p1_cneg(&mut right, true);
+            blst::blst_p1_add_or_double(&mut sum, &left, &right);
+            blst::blst_p1_compress(encoded.as_mut_ptr(), &sum);
+        }
+    }
+    Ok(out)
+}
+
 pub fn ml_dsa_public_key(seed: &[u8; ML_DSA_SEED_LEN]) -> [u8; ML_DSA_PUBLIC_LEN] {
     ExpandedSigningKey::<MlDsa65>::from_seed(&Seed::from(*seed))
         .verifying_key()
@@ -400,6 +512,53 @@ pub unsafe extern "C" fn arne_bls_aggregate_verify(
         keys.push(chunk);
     }
     i32::from(bls_aggregate_verify(&keys, message, signature).unwrap_or(false))
+}
+
+/// Returns 1 if the 96-byte uncompressed point is in the prime-order group.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn arne_g1_in_group(point: *const u8) -> i32 {
+    let Ok(point) = (unsafe { input(point, G1_LEN) }) else {
+        return 0;
+    };
+    i32::from(g1_in_group(point))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn arne_g1_mul(point: *const u8, scalar: *const u8, out: *mut u8) -> i32 {
+    status((|| {
+        let point = unsafe { input(point, G1_LEN)? };
+        let scalar = unsafe { input(scalar, 32)? };
+        let scalar: &[u8; 32] = scalar
+            .try_into()
+            .map_err(|_| Error::InvalidInput("scalar"))?;
+        let out = unsafe { output(out, G1_LEN)? };
+        out.copy_from_slice(&g1_mul(point, scalar)?);
+        Ok(())
+    })())
+}
+
+/// Writes `count` compressed points `a[i] * base - b[i] * points[i]` to `out`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn arne_g1_sub_muls(
+    base: *const u8,
+    points: *const u8,
+    a: *const u8,
+    b: *const u8,
+    count: usize,
+    out: *mut u8,
+) -> i32 {
+    status((|| {
+        if count > MAX_G1_BATCH {
+            return Err(Error::InvalidInput("list length"));
+        }
+        let base = unsafe { input(base, G1_LEN)? };
+        let points = unsafe { input(points, count * G1_LEN)? };
+        let a = unsafe { input(a, count * 32)? };
+        let b = unsafe { input(b, count * 32)? };
+        let out = unsafe { output(out, count * G1_COMPRESSED_LEN)? };
+        out.copy_from_slice(&g1_sub_muls(base, points, a, b)?);
+        Ok(())
+    })())
 }
 
 #[unsafe(no_mangle)]

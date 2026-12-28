@@ -173,6 +173,16 @@ arned memo seal --recipient <recipient memo key> --text "invoice 42"
 arned memo open --mnemonic "<recipient mnemonic>" --sealed <hex or base64>
 ```
 
+Open the memo of a payment you received, by its transaction hash, or
+`<hash>:<row>` for one payment of a batch:
+
+```sh
+arned memo open --mnemonic "<recipient mnemonic>" --transfer <hash>
+```
+
+The node reads the memo from the block, so ask one that still keeps it: a node with
+`--keep-blocks` drops old blocks and their memos.
+
 The memo is sealed with a hybrid of X25519 and ML-KEM-768, so someone who copies
 the chain today cannot open it later unless both are broken. Only the
 recipient's wallet seed derives the matching key. The chain stores the
@@ -302,9 +312,10 @@ slightly less.
 
 Refunds are ordinary transfers for fees, nonces, and receipts. Each successful
 refund emits a `refund` event carrying `refund_of`, `from`, `to`, `asset`,
-`amount`, and the `remaining` refundable amount. Batch items and escrow
-releases are not indexed for `refund_of`; refund those only through the batch
-or escrow flow that produced them.
+`amount`, and the `remaining` refundable amount. For one payment of a batch, use
+its own reference, `--refund-of <hash>:<row>`; the batch's hash alone names no
+payment. Batches from before 0.4.0 and escrow releases cannot be named by
+`refund_of`.
 
 ### Subscriptions
 
@@ -509,18 +520,45 @@ map](developer-guide.md#repository-map) names both). A proof with
 
 ## 10. Batch payments
 
-A single transaction can contain up to 100 transfers, submitted as one signed
-`batch` through the API.
+Pay up to 100 people in one signed transaction, from a CSV file:
 
-- `mode: "atomic"` (default): any failing item rolls back the whole batch, so
-  nothing moves.
-- `mode: "best_effort"`: each item is validated and applied on its own. Failed
-  items do not block the rest, and the receipt carries one `batch_item` event per
-  item with `index`, `success`, and, on failure, `code`.
+```sh
+cat > payments.csv <<EOF
+name,to,amount,memo
+Amina,arce-devnet1...,12.5,PO-7
+Juma,arce-devnet1...,8,
+EOF
+arned batch --mnemonic "<sender>" --file payments.csv --asset arce:devnet --dry-run
+arned batch --mnemonic "<sender>" --file payments.csv --asset arce:devnet --wait
+```
 
-Best-effort batches are the payroll primitive: build the recipient list, submit
-once, then reconcile the `batch_item` events against the run. The fee is charged
-once for the transaction. Scheduled/recurring runs are still planned.
+The first line names the columns, in any order:
+
+| Column | Meaning |
+| --- | --- |
+| `to`, `amount` | Required |
+| `asset` | Asset of this row; `--asset` covers rows without one |
+| `name` | Shown only to you, never sent |
+| `memo` | Up to 256 bytes, public unless `memo_to` is set |
+| `memo_to` | The payee's memo key; encrypts the memo to them |
+
+`--dry-run` checks the file and shows the total without paying. By default the run
+is all or nothing: if one payment fails, nobody is paid. With `--best-effort` the
+payments that can be made are made, and the others are listed with the reason. In
+both cases the command fails if anyone was left unpaid.
+
+Running the same file again pays everyone again. After a partly paid run, put only
+the failed rows in a new file. If the command stops before it shows a result, the run
+may still be paid: it prints the transaction hash to look up, and until when. Check
+that before you pay again.
+
+The fee is charged once for the transaction. Each paid row gets the reference
+`<hash>:<row>`, counted from 0, for [refunds](#refunds) and for `memo open
+--transfer`.
+
+Through the API, `mode` is `"atomic"` (default) or `"best_effort"`, and the receipt
+carries one `batch_item` event per item with `index`, `success`, and either
+`transfer` (the reference) or `code`. Scheduled runs are still planned.
 
 ## 11. Workspace roles and audit
 

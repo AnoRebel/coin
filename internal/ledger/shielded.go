@@ -267,8 +267,10 @@ func (s *State) PrecheckShielded(tx protocol.Tx, now uint64) error {
 		return txErr(CodeExpired, "expired at %d", tx.ExpiresAt)
 	}
 	cur := s.Nonce(tx.Signer)
-	if tx.Nonce < cur || tx.Nonce-cur > CheckTxWindow {
-		return txErr(CodeBadNonce, "expected between %d and %d, got %d", cur, cur+CheckTxWindow, tx.Nonce)
+	// Only the next nonce: one further ahead may never be included, and would
+	// hold one of the few places for pending shielded transactions for free.
+	if tx.Nonce != cur {
+		return txErr(CodeBadNonce, "a shielded transaction needs the next nonce %d, got %d; wait for earlier transactions first", cur, tx.Nonce)
 	}
 	fee, ok := protocol.Fee(s.Params.BaseFee, tx.PriorityFee, tx.Type, tx.Payload)
 	if !ok || tx.MaxFee < fee {

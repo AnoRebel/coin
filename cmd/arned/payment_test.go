@@ -164,7 +164,8 @@ func TestPayRefundAutoFills(t *testing.T) {
 			}
 			submitted <- tx
 			w.WriteHeader(http.StatusAccepted)
-			_ = json.NewEncoder(w).Encode(map[string]string{"hash": "accepted"})
+			accepted, _ := tx.Hash()
+			_ = json.NewEncoder(w).Encode(map[string]string{"hash": accepted})
 			return
 		}
 		switch {
@@ -232,7 +233,8 @@ func TestPayURISubmitsIntent(t *testing.T) {
 			}
 			submitted <- tx
 			w.WriteHeader(http.StatusAccepted)
-			_ = json.NewEncoder(w).Encode(map[string]string{"hash": "accepted"})
+			accepted, _ := tx.Hash()
+			_ = json.NewEncoder(w).Encode(map[string]string{"hash": accepted})
 		}
 	}))
 	defer srv.Close()

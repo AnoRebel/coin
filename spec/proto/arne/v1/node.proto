@@ -536,6 +536,10 @@ message Error {
   message Error {
     optional string code = 1;
     optional string message = 2;
+    // With `TRANSFER_NOT_FOUND`: Unix time of the latest block when the answer was given. Once it is past a transaction's `expires_at`, the transfer was not made and never will be.
+    optional int64 block_time = 3;
+    // With `TRANSFER_NOT_FOUND`: the chain this answer is about.
+    optional string chain = 4;
   }
   Error error = 1;
 }
@@ -738,7 +742,7 @@ message GetTransactionStatusRequest {
 
 // Request for GetTransfer.
 message GetTransferRequest {
-  // Transfer transaction hash.
+  // Transaction hash of the transfer, or `hash:index` for one item of a batch.
   string hash = 1;
 }
 
@@ -1192,12 +1196,16 @@ message Transfer {
   optional string asset = 2;
   optional string from = 3;
   optional string hash = 4;
-  // Hash of the transfer this one refunds; empty otherwise.
+  // The transfer this one refunds (hash, or `hash:index` for a batch item); empty otherwise.
   optional string refund_of = 5;
   optional uint64 refundable = 6;
   // Total refunded so far.
   optional uint64 refunded = 7;
   optional string to = 8;
+  // Public memo; absent if there is none or the node no longer keeps the block.
+  optional string memo = 9;
+  // Base64 memo sealed to the payee's memo key; absent if there is none or the node no longer keeps the block.
+  optional string memo_enc = 10;
 }
 
 message TxWrapper {

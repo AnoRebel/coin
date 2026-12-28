@@ -238,8 +238,11 @@ func account(field, value string) error {
 }
 
 func timestamp(field, value string) error {
-	if _, err := time.Parse(time.RFC3339, value); err != nil {
+	if at, err := time.Parse(time.RFC3339, value); err != nil || at.Year() == 0 || !timePattern.MatchString(value) {
 		return fmt.Errorf("%w: %s must be RFC 3339", ErrInvalid, field)
 	}
 	return nil
 }
+
+// time.Parse also takes an hour of one digit and a comma before the fraction.
+var timePattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]+)?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`)

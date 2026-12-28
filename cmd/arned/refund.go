@@ -20,8 +20,8 @@ type transferInfo struct {
 
 func fetchTransfer(network, hash string) (transferInfo, error) {
 	var t transferInfo
-	if !protocol.ValidTxHash(hash) {
-		return t, errors.New("--refund-of must be a 64-character lowercase hex transaction hash")
+	if !protocol.ValidTransferRef(hash) {
+		return t, errors.New("--refund-of must be a transaction hash, or hash:index for a batch item")
 	}
 	var status struct {
 		Network string `json:"network"`

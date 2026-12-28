@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import base64
+import contextlib
+import csv
 import json
 import os
 import re
@@ -28,6 +30,7 @@ from . import (
     mls,
     paymenturi,
     preview,
+    sdk,
     types,
 )
 from . import channel as messaging
@@ -281,9 +284,15 @@ def cmd_wallet_address(args: argparse.Namespace) -> int:
 # --- queries ---
 
 
+def _build_commit() -> str:
+    """The commit this package was built from; the build writes it down."""
+    label = Path(__file__).with_name("_commit.txt")
+    return label.read_text(encoding="utf-8").strip() if label.is_file() else "unknown"
+
+
 def cmd_version(args: argparse.Namespace) -> int:
     info = {
-        "version": __version__, "commit": "unknown",
+        "version": __version__, "commit": _build_commit(),
         "protocol": PROTOCOL_VERSION, "tx_version": types.CURRENT_TX_VERSION,
         "schema_version": SCHEMA_VERSION,
     }
@@ -334,21 +343,51 @@ def _wait_for_receipt(url: str, tx_hash: str, timeout: float = 30.0) -> int:
                 f"fee {receipt['fee']} {receipt['fee_asset']}"
             )
             return 0
+        if not receipt.get("fee"):
+            print(f"not included yet: {receipt.get('code')}: {receipt.get('error')}\n"
+                  "The transaction may still go through until it expires. "
+                  "Look it up again before you retry")
+            return 1
         print(f"transaction failed: {receipt.get('code')}: {receipt.get('error')}")
         return 1
     print("timed out waiting for receipt", file=sys.stderr)
     return 1
 
 
+def _unclear(tx: types.Tx) -> str:
+    """What to do after an error that may hide an accepted transaction."""
+    until = time.strftime("%H:%M", time.localtime(tx.expires_at))
+    return ("The transaction may still go through. Before trying again, look it up with "
+            f"GET /v1/transactions/{tx.hash()}, until {until}")
+
+
+def _send(url: str, tx: types.Tx) -> str:
+    """Submit a signed transaction. Unless the node certainly refused it, the error
+    names its hash: sending the same payment again could pay twice."""
+    try:
+        with _client(url) as client:
+            response = client.post(
+                "/v1/transactions", content=cbor.encode(tx.to_cbor()),
+                headers={"Content-Type": "application/cbor"},
+            )
+    except httpx.HTTPError as exc:
+        raise SystemExit(f"{exc}\n{_unclear(tx)}") from exc
+    if response.status_code >= 300:
+        message = _fail(response)
+        if not sdk.refused(sdk._api_error(response)):
+            message += "\n" + _unclear(tx)
+        raise SystemExit(message)
+    try:
+        body = response.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict) or body.get("hash") != tx.hash():
+        raise SystemExit(f"the reply does not name this transaction\n{_unclear(tx)}")
+    return tx.hash()
+
+
 def _submit(url: str, tx: types.Tx, wait: bool) -> int:
-    with _client(url) as client:
-        response = client.post(
-            "/v1/transactions", content=cbor.encode(tx.to_cbor()),
-            headers={"Content-Type": "application/cbor"},
-        )
-        if response.status_code >= 300:
-            raise SystemExit(_fail(response))
-        tx_hash = response.json()["hash"]
+    tx_hash = _send(url, tx)
     print(tx_hash)
     return _wait_for_receipt(url, tx_hash) if wait else 0
 
@@ -445,8 +484,8 @@ def _resolve_intent(args: argparse.Namespace, uri: paymenturi.Payment | None) ->
 
 
 def _fetch_transfer(url: str, network: str, tx_hash: str) -> dict[str, Any]:
-    if not types.valid_tx_hash(tx_hash):
-        raise ValueError("--refund-of must be a 64-character lowercase hex transaction hash")
+    if not types.valid_transfer_ref(tx_hash):
+        raise ValueError("--refund-of must be a transaction hash, or hash:index for a batch item")
     actual = _get(url, "/v1/status")["network"]
     if actual != network:
         raise ValueError(f"API network {actual} conflicts with {network}")
@@ -717,6 +756,151 @@ def cmd_pay(args: argparse.Namespace) -> int:
     return _submit(args.url, _signed_tx(args, types.TX_TRANSFER, payload, expires), args.wait)
 
 
+_BATCH_COLUMNS = ("name", "to", "amount", "asset", "memo", "memo_to")
+
+
+def _read_batch(path: str, default_asset: str) -> list[dict[str, Any]]:
+    """Read a payment file. The header names the columns; an unknown one is refused
+    rather than silently dropped."""
+    with open(path, newline="", encoding="utf-8-sig") as handle:
+        reader = csv.reader(handle, skipinitialspace=True, strict=True)
+        try:
+            header = [name.strip().lower() for name in next(reader, [])]
+            for name in header:
+                if name not in _BATCH_COLUMNS:
+                    raise ValueError(f"payment file: unknown column {name!r}; "
+                                     f"use {', '.join(_BATCH_COLUMNS)}")
+            if len(set(header)) != len(header):
+                raise ValueError("payment file: a column appears twice")
+            rows = []
+            for record in reader:
+                if not record:
+                    continue
+                if len(record) != len(header):
+                    raise ValueError(f"payment file: line {reader.line_num} has the wrong number of fields")
+                row = dict.fromkeys(_BATCH_COLUMNS, "")
+                row.update(zip(header, (field.strip() for field in record), strict=True))
+                row["asset"] = row["asset"] or default_asset
+                row["line"] = reader.line_num
+                if not (row["to"] and row["amount"] and row["asset"]):
+                    raise ValueError(f"payment file: line {reader.line_num} needs to, amount, "
+                                     "and an asset (column or --asset)")
+                if row["memo_to"] and not row["memo"]:
+                    raise ValueError(f"payment file: line {reader.line_num} has memo_to but no memo")
+                if len(row["memo"].encode()) > 256:
+                    raise ValueError(f"payment file: the memo on line {reader.line_num} "
+                                     "is longer than 256 bytes")
+                rows.append(row)
+        except csv.Error as exc:
+            raise ValueError(f"payment file: {exc}") from exc
+    if not rows:
+        raise ValueError("payment file: no payments")
+    if len(rows) > 100:
+        raise ValueError(f"payment file: {len(rows)} payments; one batch holds 100, so split the file")
+    return rows
+
+
+def _await_receipt(url: str, tx_hash: str, timeout: float = 30.0) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with contextlib.suppress(httpx.HTTPError), _client(url) as client:
+            response = client.get(f"/v1/transactions/{tx_hash}")
+            if response.status_code == 200:
+                return response.json()
+        time.sleep(0.7)
+    raise ValueError("timed out waiting for receipt")
+
+
+def cmd_batch(args: argparse.Namespace) -> int:
+    rows = _read_batch(args.file, args.asset)
+    assets: dict[str, dict] = {}
+    totals: dict[str, int] = {}
+    items = []
+    for row in rows:
+        try:
+            validate_address(row["to"], args.network)
+        except ValueError as exc:
+            raise ValueError(f"line {row['line']}: {row['to']!r} is not an address "
+                             f"on {args.network}") from exc
+        if row["asset"] not in assets:
+            assets[row["asset"]] = _get(args.url, f"/v1/assets/{row['asset']}")
+        asset = assets[row["asset"]]
+        try:
+            units = parse_amount(row["amount"], asset["decimals"])
+            item: dict[str, Any] = {"asset": row["asset"], "to": row["to"], "amount": units}
+            if row["memo_to"]:
+                key = _memo_recipient(f"memo_to on line {row['line']}", row["memo_to"])
+                item["memo_enc"] = memo_codec.seal(key, row["memo"].encode())
+            elif row["memo"]:
+                item["memo"] = row["memo"]
+        except ValueError as exc:
+            raise ValueError(f"line {row['line']}: {exc}") from exc
+        totals[row["asset"]] = totals.get(row["asset"], 0) + units
+        items.append(item)
+    public = sum("memo" in item for item in items)
+    if public:
+        print(f"warning: public memos on chain: {public}; add the recipient's memo key as "
+              "memo_to to encrypt them", file=sys.stderr)
+    if not args.json:
+        for asset_id, total in totals.items():
+            count = sum(row["asset"] == asset_id for row in rows)
+            print(f"{count} payments, {format_amount(total, assets[asset_id]['decimals'])} "
+                  f"{assets[asset_id]['symbol']} in total")
+    mode = "best_effort" if args.best_effort else "atomic"
+    out = [{key: row[key] for key in ("name", "to", "amount", "asset") if row[key]} for row in rows]
+
+    def show(tx_hash: str) -> None:
+        if args.json:
+            print(json.dumps({"hash": tx_hash, "mode": mode, "payments": out}, indent=2))
+            return
+        for row in out:
+            state = ""
+            if "paid" in row:
+                state = f"paid    {row['transfer']}" if row["paid"] else f"FAILED  {row.get('code', '')}"
+            print(f"  {row.get('name') or row['to']:<20} {row['amount']:>14} "
+                  f"{assets[row['asset']]['symbol']:<6} {state}")
+
+    if args.dry_run:
+        show("")
+        return 0
+    tx = _signed_tx(args, types.TX_BATCH, {"items": items, "mode": mode})
+    tx_hash = _send(args.url, tx)
+    if not args.wait:
+        if args.json:
+            show(tx_hash)
+        else:
+            print(tx_hash)
+        return 0
+    if not args.json:
+        print(tx_hash)
+    try:
+        receipt = _await_receipt(args.url, tx_hash)
+    except ValueError as exc:
+        raise ValueError(f"{exc}\n{_unclear(tx)}") from exc
+    if not receipt["success"] and not receipt.get("fee"):
+        raise ValueError(f"not paid yet: {receipt.get('code')} {receipt.get('error')}\n{_unclear(tx)}")
+    for row in out:
+        row["paid"] = False
+    for event in receipt.get("events") or []:
+        attrs = event["attrs"]
+        if event["type"] != "batch_item":
+            continue
+        row = out[int(attrs["index"])]
+        if attrs.get("code"):
+            row["code"] = attrs["code"]
+        if receipt["success"] and attrs["success"] == "true":
+            row["paid"], row["transfer"] = True, attrs["transfer"]
+    show(tx_hash)
+    if not receipt["success"]:
+        print(f"nothing was paid: {receipt.get('code')} {receipt.get('error')}", file=sys.stderr)
+        return 1
+    unpaid = sum(not row["paid"] for row in out)
+    if unpaid:
+        print(f"{unpaid} of {len(out)} payments failed; fix those rows and pay them from a new file",
+              file=sys.stderr)
+    return 1 if unpaid else 0
+
+
 def _asset_optional(url: str, asset_id: str) -> dict | None:
     with _client(url) as client:
         response = client.get(f"/v1/assets/{asset_id}")
@@ -801,10 +985,21 @@ def cmd_memo_seal(args: argparse.Namespace) -> int:
 
 
 def cmd_memo_open(args: argparse.Namespace) -> int:
+    sealed = args.sealed
+    if args.transfer:
+        if not types.valid_transfer_ref(args.transfer):
+            raise ValueError("--transfer must be a transaction hash, or hash:index for a batch item")
+        transfer = _get(args.url, f"/v1/transfers/{args.transfer}")
+        sealed = transfer.get("memo_enc")
+        if not sealed:
+            if not transfer.get("memo"):
+                raise ValueError("this payment has no memo, or the node no longer keeps its block")
+            print(transfer["memo"])
+            return 0
     try:
-        raw = bytes.fromhex(args.sealed)
+        raw = bytes.fromhex(sealed)
     except ValueError:
-        raw = base64.b64decode(args.sealed, validate=True)
+        raw = base64.b64decode(sealed, validate=True)
     kp = _wallet_key(args)
     print(memo_codec.open_memo(kp.private, raw).decode())
     return 0
@@ -893,7 +1088,6 @@ def cmd_connector_negotiate(args: argparse.Namespace) -> int:
 
 
 def cmd_connector_settle(args: argparse.Namespace) -> int:
-    from . import sdk
     from . import settle as settle_codec
 
     with open(args.config, encoding="utf-8") as handle:
@@ -1212,10 +1406,21 @@ def build_parser() -> argparse.ArgumentParser:
     pay.add_argument("--memo-to", default="", help="recipient memo public key (hex)")
     pay.add_argument("--uri", default="", help="arce:/arne: payment URI")
     pay.add_argument("--intent", default="", help="payment intent ID")
-    pay.add_argument("--refund-of", default="", help="original transaction hash to refund")
+    pay.add_argument("--refund-of", default="", help="payment to refund: a transaction hash, or hash:index for a batch item")
     pay.add_argument("--yes", action="store_true", help="confirm the URI preview")
     write_flags(pay)
     pay.set_defaults(func=cmd_pay, network=None)
+
+    batch = sub.add_parser("batch", help="pay many recipients from a CSV file in one transaction")
+    batch.add_argument("--file", required=True, help="CSV file with a header row: to, amount, "
+                       "and optionally asset, name, memo, memo_to")
+    batch.add_argument("--asset", default="", help="asset for rows without one")
+    batch.add_argument("--best-effort", action="store_true",
+                       help="pay the rows that can be paid instead of all or nothing")
+    batch.add_argument("--dry-run", action="store_true", help="check the file without paying")
+    batch.add_argument("--json", action="store_true")
+    write_flags(batch)
+    batch.set_defaults(func=cmd_batch)
 
     preview_cmd = sub.add_parser("preview", help="show a transfer before signing")
     preview_cmd.add_argument("--to", default="")
@@ -1225,7 +1430,7 @@ def build_parser() -> argparse.ArgumentParser:
     preview_cmd.add_argument("--memo-to", default="", help="recipient memo public key (hex)")
     preview_cmd.add_argument("--uri", default="", help="arce:/arne: payment URI")
     preview_cmd.add_argument("--intent", default="", help="payment intent ID")
-    preview_cmd.add_argument("--refund-of", default="", help="original transaction hash to refund")
+    preview_cmd.add_argument("--refund-of", default="", help="payment to refund: a transaction hash, or hash:index for a batch item")
     preview_cmd.add_argument("--known", action="append", default=[], help="trusted contact")
     preview_cmd.add_argument("--json", action="store_true")
     write_flags(preview_cmd)
@@ -1386,7 +1591,11 @@ def build_parser() -> argparse.ArgumentParser:
                            help="use the wallet's hybrid (Ed25519 + ML-DSA-65) account")
     memo_open.add_argument("--index", type=int, default=0)
     memo_open.add_argument("--network", default="arne:devnet")
-    memo_open.add_argument("--sealed", required=True, help="hex or base64")
+    memo_source = memo_open.add_mutually_exclusive_group(required=True)
+    memo_source.add_argument("--sealed", default="", help="hex or base64")
+    memo_source.add_argument("--transfer", default="", help="payment to read the memo from: a "
+                             "transaction hash, or hash:index for a batch item")
+    memo_open.add_argument("--url", default=DEFAULT_URL)
     memo_open.set_defaults(func=cmd_memo_open)
 
     uri = sub.add_parser("uri", help="parse and build payment URIs")

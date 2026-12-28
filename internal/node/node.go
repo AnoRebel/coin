@@ -5,7 +5,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -290,6 +293,13 @@ func (n *Node) Status() Status {
 	}
 }
 
+// BlockTime returns the time of the latest block.
+func (n *Node) BlockTime() uint64 {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.state.BlockTime()
+}
+
 // Root returns the raw state root, for consensus engines that need the app hash.
 func (n *Node) Root() []byte {
 	n.mu.RLock()
@@ -464,20 +474,27 @@ func (n *Node) CheckRaw(raw []byte, recheck bool) (tx protocol.Tx, err error) {
 	}
 	if protocol.IsShielded(tx.Type) {
 		if recheck {
-			return tx, n.PrecheckShielded(tx)
+			if err := n.PrecheckShielded(tx); err != nil {
+				return tx, err
+			}
+			n.proofs.Kept(tx.Signer)
+			return tx, nil
 		}
 		if signed(tx) {
 			if err := n.PrecheckShielded(tx); err != nil {
 				return tx, err
 			}
-			done, err := n.proofs.Enter(tx.Signer)
+			hash, err := tx.Hash()
+			if err != nil {
+				return tx, err
+			}
+			done, err := n.proofs.Enter(tx.Signer, hash)
 			if err != nil {
 				return tx, err
 			}
 			ledger.WarmProofs(tx)
 			err = n.checkTx(tx)
-			// A block may have included it meanwhile; that is not the signer's fault.
-			done(err != nil && n.PrecheckShielded(tx) == nil)
+			done(ProofOutcome(err, n.PrecheckShielded(tx)))
 			return tx, err
 		}
 	}
@@ -635,6 +652,7 @@ func (n *Node) CommitBlock() error {
 		return err
 	}
 	n.state.ClearChanges()
+	n.proofs.Committed()
 	n.prune()
 	n.blocks[b.Height] = *b
 	for i, h := range b.TxHashes {
@@ -671,6 +689,9 @@ func (n *Node) ProduceBlock(now uint64) (ledger.Block, error) {
 	if n.halted != "" {
 		return ledger.Block{}, errors.New("node is halted: " + n.halted)
 	}
+	// Never back, even if the clock is: clients rely on a transaction being dead once
+	// a block is past its expiry.
+	now = max(now, n.state.BlockTime())
 	selected := n.selectTxs()
 	prevMempool := n.mempool
 	// A failed tx keeps only its fee and nonce; ApplyTx rolls back the rest.
@@ -932,6 +953,39 @@ func (n *Node) Transfer(hash string) (protocol.Transfer, bool, error) {
 	n.mu.RLock()
 	defer n.mu.RUnlock()
 	return n.state.Transfer(hash)
+}
+
+// TransferMemo returns the memo a transfer or batch item carried: plain text or
+// sealed bytes. Both are empty if it had none or its block was pruned.
+func (n *Node) TransferMemo(ref string) (memo string, sealed []byte) {
+	hash, item, batch := strings.Cut(ref, ":")
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	block := n.blocks[n.receipts[hash].Height]
+	i := slices.Index(block.TxHashes, hash)
+	if i < 0 || i >= len(block.Txs) {
+		return "", nil
+	}
+	m, err := protocol.DecodeMap(block.Txs[i])
+	if err != nil {
+		return "", nil
+	}
+	tx, err := protocol.TxFromCBOR(m)
+	if err != nil {
+		return "", nil
+	}
+	payload := tx.Payload
+	if batch {
+		items, _ := payload["items"].([]any)
+		index, err := strconv.Atoi(item)
+		if err != nil || index < 0 || index >= len(items) {
+			return "", nil
+		}
+		payload, _ = items[index].(map[string]any)
+	}
+	memo, _ = payload["memo"].(string)
+	sealed, _ = payload["memo_enc"].([]byte)
+	return memo, sealed
 }
 
 // Refunded returns the total refunded against a transfer.

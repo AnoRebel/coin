@@ -47,6 +47,9 @@ spec:
             - /inbox
             - --config
             - /config/connector.json
+            # On the inbox volume, which outlives the pod.
+            - --journal
+            - /inbox/limits.payments
             - --network
             - {{ .Values.connector.network | quote }}
             - --index

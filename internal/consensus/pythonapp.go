@@ -161,7 +161,7 @@ func (a *PythonApp) Info(context.Context, *abci.InfoRequest) (*abci.InfoResponse
 		return nil, fmt.Errorf("python abci: app hash: %w", err)
 	}
 	return &abci.InfoResponse{
-		Data: "arne/1", Version: "0.3.0", AppVersion: 1,
+		Data: "arne/1", Version: "0.4.0", AppVersion: 1,
 		LastBlockHeight: response.Height, LastBlockAppHash: hash,
 	}, nil
 }
@@ -187,11 +187,14 @@ func (a *PythonApp) InitChain(_ context.Context, req *abci.InitChainRequest) (*a
 	return &abci.InitChainResponse{AppHash: hash}, nil
 }
 
+// errPipe marks a check that the Python app did not answer.
+var errPipe = errors.New("python abci: no answer")
+
 // enterProofs turns away shielded transactions here, outside the pipe: Python
 // needs seconds for a proof and answers nothing else meanwhile. Anything
 // malformed is left for the app to name.
-func (a *PythonApp) enterProofs(raw []byte) (done func(refused bool), err error) {
-	done = func(bool) {}
+func (a *PythonApp) enterProofs(raw []byte) (done func(error), err error) {
+	done = func(error) {}
 	m, err := protocol.DecodeMap(raw)
 	if err != nil {
 		return done, nil
@@ -204,22 +207,32 @@ func (a *PythonApp) enterProofs(raw []byte) (done func(refused bool), err error)
 	precheck := func() error {
 		cheap, err := a.call(map[string]any{"method": "check_tx", "tx": hex.EncodeToString(raw), "recheck": true})
 		if err == nil && cheap.Code != 0 {
-			err = errors.New(cheap.Log)
+			err = &ledger.Error{Code: ledger.Code(cheap.Info), Message: cheap.Log}
 		}
 		return err
 	}
 	if err := precheck(); err != nil {
 		return nil, err
 	}
-	leave, err := a.proofs.Enter(tx.Signer)
+	hash, err := tx.Hash()
+	if err != nil {
+		return done, nil
+	}
+	leave, err := a.proofs.Enter(tx.Signer, hash)
 	if err != nil {
 		return nil, err
 	}
-	// A block may have included it meanwhile; that is not the signer's fault.
-	done = func(refused bool) { leave(refused && precheck() == nil) }
+	done = func(err error) {
+		if errors.Is(err, errPipe) {
+			leave(node.ProofDropped)
+			return
+		}
+		leave(node.ProofOutcome(err, precheck()))
+	}
 	if !ledger.WarmProofs(tx) {
-		done(true)
-		return nil, errors.New("invalid range proof")
+		err := errors.New("invalid range proof")
+		done(err)
+		return nil, err
 	}
 	return done, nil
 }
@@ -227,7 +240,7 @@ func (a *PythonApp) enterProofs(raw []byte) (done func(refused bool), err error)
 // CheckTx admits a transaction to the mempool.
 func (a *PythonApp) CheckTx(_ context.Context, req *abci.CheckTxRequest) (*abci.CheckTxResponse, error) {
 	recheck := req.Type == abci.CHECK_TX_TYPE_RECHECK
-	done := func(bool) {}
+	done := func(error) {}
 	if !recheck {
 		var err error
 		if done, err = a.enterProofs(req.Tx); err != nil {
@@ -237,9 +250,21 @@ func (a *PythonApp) CheckTx(_ context.Context, req *abci.CheckTxRequest) (*abci.
 	response, err := a.call(map[string]any{
 		"method": "check_tx", "tx": hex.EncodeToString(req.Tx), "recheck": recheck,
 	})
-	done(err == nil && response.Code != 0)
 	if err != nil {
+		done(errPipe)
 		return nil, err
+	}
+	if response.Code != 0 {
+		done(errors.New(response.Log))
+	} else {
+		done(nil)
+	}
+	if recheck && response.Code == 0 {
+		if m, err := protocol.DecodeMap(req.Tx); err == nil {
+			if tx, err := protocol.TxFromCBOR(m); err == nil && protocol.IsShielded(tx.Type) {
+				a.proofs.Kept(tx.Signer)
+			}
+		}
 	}
 	return &abci.CheckTxResponse{
 		Code: response.Code, Codespace: response.Codespace,
@@ -331,6 +356,7 @@ func (a *PythonApp) Commit(context.Context, *abci.CommitRequest) (*abci.CommitRe
 	if _, err := a.call(map[string]any{"method": "commit"}); err != nil {
 		return nil, err
 	}
+	a.proofs.Committed()
 	return &abci.CommitResponse{}, nil
 }
 

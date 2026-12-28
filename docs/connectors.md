@@ -172,15 +172,17 @@ changes a payment; trailing zeros are fine.
 which matches how most banks deliver `pacs.008` files (SFTP or a shared drop).
 A paid file moves to `done/` and a refused one to `failed/`. A payment whose
 outcome is not known yet stays in the inbox, and the connector waits for it
-before it pays anything else. If a file cannot be moved, the connector stops.
+before it pays anything else. Files also stay in the inbox while the node cannot be
+reached or the connector cannot write to its disk. If a file cannot be moved, the connector stops.
 
 ### Never paying twice
 
 Before a payment is submitted, the connector writes it to a journal directory:
-`<inbox>/limits.payments` for `connector run` (next to the `--state` file) and
-`<config>.payments` for `connector settle` (`--journal` overrides it). The entry
-holds the signed transaction and is keyed by the network, the debtor's bank,
-`MsgId`, and `EndToEndId`.
+`<config>.payments`, for both `connector run` and `connector settle` (`--journal`
+overrides it). If `connector run` finds a journal of version 0.3.0 or earlier next to
+its state file, `<inbox>/limits.payments`, it keeps using that one. If both exist, it
+stops and asks you to choose or join them (see below). The entry holds the signed
+transaction and is keyed by the network, the debtor's bank, `MsgId`, and `EndToEndId`.
 
 - The same message settled again returns the first payment, marked
   `"duplicate": true`, and sends nothing.
@@ -188,41 +190,67 @@ holds the signed transaction and is keyed by the network, the debtor's bank,
 - After a crash, a timeout, or a lost reply, the connector looks up the receipt
   and, if there is none, sends the same signed transaction again. The ledger
   accepts a nonce once, so it cannot pay twice.
-- A payment is given up only when the node's latest block is past its expiry and
-  its nonce is still unused. Its exposure is then released. Ask one node you
-  trust: behind a load balancer, the block time, nonce, and receipt could come from
-  different nodes.
+- A signed payment is valid for 10 minutes. It is given up only when a node answers
+  that the ledger has no record of the transfer and that its latest block is past the
+  expiry. Both facts come in one answer, so a load balancer in front of several nodes
+  is safe. Its exposure is then released. A node of version 0.3.0 or earlier does not
+  give its block time, so the payment stays open until you connect to a newer one.
+  Do not keep a journal for a network that was reset under the same network ID: its
+  old payments would look as if they were never made.
+- If the node refuses a payment, for example with `INSUFFICIENT_FUNDS`, or anything else
+  goes wrong, the payment stays open until it expires. That is because a proxy can send a
+  request twice, and a node that is behind can refuse what another one accepted.
+- Meanwhile the payment and the files behind it wait, and the error is printed on every
+  pass. A payment that was refused and then expired goes to `failed/`; fix the cause,
+  move the file back to the inbox, and it is paid afresh. If the error is `EXPIRED`,
+  check the clock of the connector's computer; if it is `UNAUTHORIZED`, check the API
+  key.
+- If sending a payment gets no answer at all, the message is signed again after the
+  expiry. If the third payment gets no answer either, its file goes to `failed/` once
+  that payment has expired, so one message cannot hold up the queue for good.
 - A failed receipt closes a payment if a fee was charged. A failure without a fee
-  may not have used the nonce, so the payment stays open until the node's latest
-  block is past its expiry.
+  may not have used the nonce, so the payment stays open until it has expired.
 - A payment that is still open counts toward the exposure limits, also after a
   crash or when another connector that shares the journal opened it.
 - One process at a time can use a journal; another one is told it is in use.
 - An unreadable journal file stops all payments until you have looked at it.
 
-`connector run` and `connector settle` keep separate journals and exposure
-records by default, so send a message through only one of them: a message sent
-through each is paid twice. A message counts as the same on one network whichever
-account signs it, so changing the signing account is safe.
+`connector run` and `connector settle` share a journal when they use the same
+`--config` file, so a message sent through both is paid once. With different files,
+or if `run` kept the journal of an earlier version, give both the same `--journal`:
+separate journals pay such a message twice. A message counts as the same on one
+network whichever account signs it, so changing the signing account is safe.
+
+To join two journals:
+
+1. Start the connector on each with `--journal` until neither holds a file that ends in
+   `.open.json`, `.hold`, or `.release`. Do not join them before that: an unfinished
+   payment could be made twice.
+2. Stop every connector and back up both directories.
+3. Move the `.json` files of one into the other with `mv -n`, which overwrites nothing.
+   A file that stays behind belongs to a message that both had paid; look into it.
+4. Remove the old directory, so that `connector run` finds only one.
+
+In a container, put the journal on a volume that outlives it. The Compose file and the
+Helm chart keep it with the inbox.
 
 If a payment stays open, the error names its transaction and its
 `<key>.open.json` file. Look the transaction up first with
 `GET /v1/transactions/<hash>` or `arned history`. Delete
 the file only when you know the payment did not and will not happen.
 
-If you point both at one journal with `--journal`, finish a payment with the
-command that started it. `connector settle` does not update the saved exposure of
-`connector run`: a payment that `run` opened and `settle` closed as failed stays
-counted until you release it with `connector release`, and one that `run` had not
-yet counted when it crashed is never counted if `settle` completes it.
-
-If the connector crashes just after the node refused a payment, the payment stays
-open and blocks the ones after it until it is accepted or expires. If another
-transaction used its nonce, it stays open until you remove its file as described
-below.
+If `connector settle` closes a payment
+that `connector run` started, it leaves a small `.hold` or `.release` file in the
+journal, and `run` corrects its saved exposure from it before its next payment.
+Leave those files alone. If you release a reservation yourself with `connector
+release`, do it after `run` has made its next pass, or a `.hold` file adds it back.
+Only one `connector run` can use a journal, because two would take each other's notes.
+A second one stops with an error, so give each its own `--config` or `--journal`.
 
 Put one document in each file. A file with a second document, or with text
-outside the document, is refused.
+outside the document, is refused. So is a processing instruction other than the XML
+declaration, a name that is not ASCII, and a prefix that is not declared. If there are
+several remittance lines (`Ustrd`), only the first is read.
 
 Validators reject a block that includes an executed transaction again. If more
 than two thirds of the voting power is dishonest, such a repeat can still appear

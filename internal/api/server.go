@@ -1267,22 +1267,35 @@ func (s *Server) getSubscription(c *echo.Context) error {
 
 func (s *Server) getTransfer(c *echo.Context) error {
 	hash := c.Param("hash")
+	asOf := s.node.BlockTime() // before the lookup, so the answer is at least this new
 	t, ok, err := s.node.Transfer(hash)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return apiErr(http.StatusNotFound, "TRANSFER_NOT_FOUND", "transfer not found")
+		// Once the chain is past a transaction's expiry, this answer is final.
+		return c.JSON(http.StatusNotFound, map[string]any{"error": map[string]any{
+			"code": "TRANSFER_NOT_FOUND", "message": "transfer not found",
+			"chain": s.node.Status().Chain, "block_time": asOf,
+		}})
 	}
 	if err := s.auditScope(c, t.Asset); err != nil {
 		return err
 	}
 	refunded := s.node.Refunded(hash)
-	return c.JSON(http.StatusOK, map[string]any{
+	out := map[string]any{
 		"hash": hash, "from": t.From, "to": t.To, "asset": t.Asset,
 		"amount": t.Amount, "refund_of": t.RefundOf, "refunded": refunded,
 		"refundable": t.Amount - refunded,
-	})
+	}
+	memo, sealed := s.node.TransferMemo(hash)
+	if memo != "" {
+		out["memo"] = memo
+	}
+	if len(sealed) > 0 {
+		out["memo_enc"] = base64.StdEncoding.EncodeToString(sealed)
+	}
+	return c.JSON(http.StatusOK, out)
 }
 
 func (s *Server) getAllowance(c *echo.Context) error {

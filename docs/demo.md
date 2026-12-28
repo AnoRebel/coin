@@ -4,7 +4,9 @@ Everything on this page runs against a node you control, from a terminal. The
 panel below reads a running node directly in the browser, so you can watch
 blocks, assets, and governance parameters change as you work through the
 recipes. For end-to-end business scenarios built from these pieces, see
-[real-world use cases](use-cases.md).
+[real-world use cases](use-cases.md), or run the [payday
+simulation](use-cases.md#see-it-run-the-payday-simulation), a small payroll system
+you can click through.
 
 <ClientOnly>
   <demo-network />
@@ -157,9 +159,15 @@ arned subscription cancel --mnemonic "$MNEMONIC" --id <subscription-id> --wait
 
 ## 7. Allowances and batch payments
 
-An allowance lets another key spend up to a limit until an expiry, and a batch
-submits many transfers as one transaction. Both are signed payloads with no CLI
-command yet, so they run from the SDK:
+A batch pays many people in one transaction, from a CSV file with a header:
+
+```sh
+printf 'name,to,amount,memo\nBob,%s,12.5,rent\nBob again,%s,8,lunch\n' "$BOB" "$BOB" > payments.csv
+arned batch --mnemonic "$MNEMONIC" --file payments.csv --asset arce:devnet --wait
+```
+
+An allowance lets another key spend up to a limit until an expiry. It has no CLI
+command yet, so it runs from the SDK:
 
 ```go
 approve := arne.Allowance{Spender: bob, Asset: "arce:devnet", Amount: 500_000_000,

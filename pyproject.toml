@@ -1,6 +1,6 @@
 [project]
 name = "arne"
-version = "0.3.0"
+version = "0.4.0"
 description = "AnoRebelNetwork (ARNE) reference Python full node"
 readme = "python/README.md"
 license = "Apache-2.0"
@@ -74,6 +74,9 @@ packages = ["python/arne"]
 
 # Bundles the Rust crypto core into platform wheels; see python/hatch_build.py.
 [tool.hatch.build.targets.wheel.hooks.custom]
+path = "python/hatch_build.py"
+
+[tool.hatch.build.targets.sdist.hooks.custom]
 path = "python/hatch_build.py"
 
 # The sdist carries what a wheel needs, including the crypto core sources so

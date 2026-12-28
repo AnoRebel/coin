@@ -190,11 +190,15 @@ type SubscriptionCancel struct {
 
 func (s SubscriptionCancel) Payload() map[string]any { return map[string]any{"id": s.ID} }
 
-// BatchItem is one transfer inside a batch.
+// BatchItem is one transfer inside a batch. Memo is public; MemoEnc takes sealed
+// bytes from the memo package. Set at most one. A paid item is the transfer
+// "<transaction hash>:<index>", which a refund names in RefundOf.
 type BatchItem struct {
-	To     string
-	Asset  string
-	Amount uint64
+	To      string
+	Asset   string
+	Amount  uint64
+	Memo    string
+	MemoEnc []byte
 }
 
 // Batch sends several transfers in one transaction. Atomic batches fail as a
@@ -207,7 +211,14 @@ type Batch struct {
 func (b Batch) Payload() map[string]any {
 	items := make([]any, len(b.Items))
 	for i, item := range b.Items {
-		items[i] = map[string]any{"to": item.To, "asset": item.Asset, "amount": item.Amount}
+		m := map[string]any{"to": item.To, "asset": item.Asset, "amount": item.Amount}
+		if item.Memo != "" {
+			m["memo"] = item.Memo
+		}
+		if len(item.MemoEnc) > 0 {
+			m["memo_enc"] = item.MemoEnc
+		}
+		items[i] = m
 	}
 	mode := "atomic"
 	if b.BestEffort {

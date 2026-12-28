@@ -234,3 +234,35 @@ func TestConnectorEnqueue(t *testing.T) {
 		}
 	}
 }
+
+// Both connector commands use one journal by default, except where an earlier
+// version already keeps payments next to the state file.
+func TestRunJournal(t *testing.T) {
+	dir := t.TempDir()
+	config, state := filepath.Join(dir, "config.json"), filepath.Join(dir, "limits.json")
+	if got, err := runJournal(config, state); err != nil || got != settle.JournalDir(config) {
+		t.Fatalf("new connector: %s %v", got, err)
+	}
+	journal, err := settle.OpenJournal(settle.JournalDir(state))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := runJournal(config, state); err != nil || got != settle.JournalDir(state) {
+		t.Fatalf("existing connector: %s %v", got, err)
+	}
+	if _, err := settle.OpenJournal(settle.JournalDir(config)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := runJournal(config, state); err == nil {
+		t.Fatalf("two journals: chose %s", got)
+	}
+	owner, err := journal.Own()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	if second, err := journal.Own(); err == nil {
+		second.Close()
+		t.Fatal("two connectors own one journal")
+	}
+}

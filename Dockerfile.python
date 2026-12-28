@@ -12,7 +12,8 @@ COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /uvx /bin/
 WORKDIR /src
 COPY pyproject.toml uv.lock README.md ./
 COPY python ./python
-RUN uv sync --no-dev --no-editable --locked
+ARG COMMIT=unknown
+RUN ARNE_COMMIT="$COMMIT" uv sync --no-dev --no-editable --locked
 
 FROM python:3.14-slim
 ARG VERSION=dev

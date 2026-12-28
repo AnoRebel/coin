@@ -52,6 +52,11 @@ A runnable version is `examples/python/client.py` (pay, escrow, release):
 uv run python examples/python/client.py pay --to arce-devnet1... --amount 12.5
 ```
 
+For a complete integration, read `examples/payday`: a payroll system in Go that
+prepares and approves a run, pays it as a batch with encrypted memos, checks
+webhook signatures, tries only the failed rows again, and matches refunds. Run it
+with `go run ./examples/payday` ([walkthrough](use-cases.md#see-it-run-the-payday-simulation)).
+
 Go integrations can import `internal/protocol` inside this module, or reimplement
 the canonical CBOR and signing payload from `docs/developer-guide.md`.
 
@@ -148,8 +153,8 @@ Refunds are ordinary transfers for fees and nonces. The refund signer pays the
 fee from its own balance, so a wallet holding only the received amount cannot
 return the final units until it is funded with a fee balance. Repeated
 submissions need a new nonce; an `Idempotency-Key` only replays the exact
-signed bytes. A batch item or escrow release is not in the transfer index, so
-it cannot be named by `refund_of`.
+signed bytes. Name one item of a batch as `hash:index`, the value of `transfer` in
+its `batch_item` event. An escrow release cannot be named by `refund_of`.
 
 ### Bill a subscription
 

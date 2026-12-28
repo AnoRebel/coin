@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -175,6 +176,19 @@ func (b *Book) Hold(r Reservation) bool {
 	b.exposure[r.Asset] += r.Amount
 	b.counter[counterKey(r.Asset, r.Counterparty)] += r.Amount
 	return true
+}
+
+// Unsent gives back the rate slot of a reservation whose payment was never sent, so
+// that attempts during a fault do not use up the limit. Its exposure is still held.
+func (b *Book) Unsent(id string) {
+	r, ok := b.held[id]
+	if !ok {
+		return
+	}
+	key := counterKey(r.Asset, r.Counterparty)
+	if i := slices.Index(b.rates[key], r.At); i >= 0 {
+		b.rates[key] = slices.Delete(b.rates[key], i, i+1)
+	}
 }
 
 // Release gives the exposure back. Releasing twice is a state error.

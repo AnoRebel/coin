@@ -42,7 +42,8 @@ The client exposes reads for `Status`, `Account`, `Assets`, `Asset`, `Supply`,
 `Proof`, `Escrow`, `Intent`, `Subscription`, `Transfer`, `AllowanceInfo`,
 `Block`, `Blocks`, `Simulate`, `Receipt`, `WaitReceipt`, `Faucet`, and `RPC`.
 `Wallet` adds signing: `NewWallet`/`WalletFromMnemonic`, `Build`, `BuildNonce`,
-`Send`, `SendAndWait`, and `Simulate`. Payload builders cover transfers
+`Send`, `SendAndWait`, and `Simulate`. `SealMemo`, `Wallet.MemoKey`, and
+`Wallet.OpenMemo` handle encrypted memos. Payload builders cover transfers
 (`Payment`), escrow, allowances, assets (`AssetRegister`, `Mint`, `Burn`),
 invoices (`IntentCreate`), subscriptions, and batches. A node rejection is an
 `*arne.Error`; use `arne.IsCode(err, "ESCROW_NOT_FOUND")` or `arne.AsError` to

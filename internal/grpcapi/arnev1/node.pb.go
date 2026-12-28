@@ -3431,7 +3431,7 @@ func (x *GetTransactionStatusRequest) GetHash() string {
 // Request for GetTransfer.
 type GetTransferRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Transfer transaction hash.
+	// Transaction hash of the transfer, or `hash:index` for one item of a batch.
 	Hash          string `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -6760,12 +6760,16 @@ type Transfer struct {
 	Asset  *string                `protobuf:"bytes,2,opt,name=asset,proto3,oneof" json:"asset,omitempty"`
 	From   *string                `protobuf:"bytes,3,opt,name=from,proto3,oneof" json:"from,omitempty"`
 	Hash   *string                `protobuf:"bytes,4,opt,name=hash,proto3,oneof" json:"hash,omitempty"`
-	// Hash of the transfer this one refunds; empty otherwise.
+	// The transfer this one refunds (hash, or `hash:index` for a batch item); empty otherwise.
 	RefundOf   *string `protobuf:"bytes,5,opt,name=refund_of,json=refundOf,proto3,oneof" json:"refund_of,omitempty"`
 	Refundable *uint64 `protobuf:"varint,6,opt,name=refundable,proto3,oneof" json:"refundable,omitempty"`
 	// Total refunded so far.
-	Refunded      *uint64 `protobuf:"varint,7,opt,name=refunded,proto3,oneof" json:"refunded,omitempty"`
-	To            *string `protobuf:"bytes,8,opt,name=to,proto3,oneof" json:"to,omitempty"`
+	Refunded *uint64 `protobuf:"varint,7,opt,name=refunded,proto3,oneof" json:"refunded,omitempty"`
+	To       *string `protobuf:"bytes,8,opt,name=to,proto3,oneof" json:"to,omitempty"`
+	// Public memo; absent if there is none or the node no longer keeps the block.
+	Memo *string `protobuf:"bytes,9,opt,name=memo,proto3,oneof" json:"memo,omitempty"`
+	// Base64 memo sealed to the payee's memo key; absent if there is none or the node no longer keeps the block.
+	MemoEnc       *string `protobuf:"bytes,10,opt,name=memo_enc,json=memoEnc,proto3,oneof" json:"memo_enc,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6852,6 +6856,20 @@ func (x *Transfer) GetRefunded() uint64 {
 func (x *Transfer) GetTo() string {
 	if x != nil && x.To != nil {
 		return *x.To
+	}
+	return ""
+}
+
+func (x *Transfer) GetMemo() string {
+	if x != nil && x.Memo != nil {
+		return *x.Memo
+	}
+	return ""
+}
+
+func (x *Transfer) GetMemoEnc() string {
+	if x != nil && x.MemoEnc != nil {
+		return *x.MemoEnc
 	}
 	return ""
 }
@@ -7457,9 +7475,13 @@ func (x *WorkspaceSelf) GetRole() string {
 }
 
 type Error_Error struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Code          *string                `protobuf:"bytes,1,opt,name=code,proto3,oneof" json:"code,omitempty"`
-	Message       *string                `protobuf:"bytes,2,opt,name=message,proto3,oneof" json:"message,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Code    *string                `protobuf:"bytes,1,opt,name=code,proto3,oneof" json:"code,omitempty"`
+	Message *string                `protobuf:"bytes,2,opt,name=message,proto3,oneof" json:"message,omitempty"`
+	// With `TRANSFER_NOT_FOUND`: Unix time of the latest block when the answer was given. Once it is past a transaction's `expires_at`, the transfer was not made and never will be.
+	BlockTime *int64 `protobuf:"varint,3,opt,name=block_time,json=blockTime,proto3,oneof" json:"block_time,omitempty"`
+	// With `TRANSFER_NOT_FOUND`: the chain this answer is about.
+	Chain         *string `protobuf:"bytes,4,opt,name=chain,proto3,oneof" json:"chain,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7504,6 +7526,20 @@ func (x *Error_Error) GetCode() string {
 func (x *Error_Error) GetMessage() string {
 	if x != nil && x.Message != nil {
 		return *x.Message
+	}
+	return ""
+}
+
+func (x *Error_Error) GetBlockTime() int64 {
+	if x != nil && x.BlockTime != nil {
+		return *x.BlockTime
+	}
+	return 0
+}
+
+func (x *Error_Error) GetChain() string {
+	if x != nil && x.Chain != nil {
+		return *x.Chain
 	}
 	return ""
 }
@@ -8087,15 +8123,20 @@ const file_arne_v1_node_proto_rawDesc = "" +
 	"\x04body\x18\x01 \x01(\v2\x15.arne.v1.GrantRequestR\x04body\"`\n" +
 	"\x19CreateChannelGroupRequest\x12)\n" +
 	"\x04body\x18\x01 \x01(\v2\x15.arne.v1.ChannelGroupR\x04body\x12\x18\n" +
-	"\achannel\x18\x02 \x01(\tR\achannel\"\x89\x01\n" +
+	"\achannel\x18\x02 \x01(\tR\achannel\"\xe2\x01\n" +
 	"\x05Error\x12*\n" +
-	"\x05error\x18\x01 \x01(\v2\x14.arne.v1.Error.ErrorR\x05error\x1aT\n" +
+	"\x05error\x18\x01 \x01(\v2\x14.arne.v1.Error.ErrorR\x05error\x1a\xac\x01\n" +
 	"\x05Error\x12\x17\n" +
 	"\x04code\x18\x01 \x01(\tH\x00R\x04code\x88\x01\x01\x12\x1d\n" +
-	"\amessage\x18\x02 \x01(\tH\x01R\amessage\x88\x01\x01B\a\n" +
+	"\amessage\x18\x02 \x01(\tH\x01R\amessage\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"block_time\x18\x03 \x01(\x03H\x02R\tblockTime\x88\x01\x01\x12\x19\n" +
+	"\x05chain\x18\x04 \x01(\tH\x03R\x05chain\x88\x01\x01B\a\n" +
 	"\x05_codeB\n" +
 	"\n" +
-	"\b_message\"\xfe\x02\n" +
+	"\b_messageB\r\n" +
+	"\v_block_timeB\b\n" +
+	"\x06_chain\"\xfe\x02\n" +
 	"\x06Escrow\x12\x1b\n" +
 	"\x06amount\x18\x01 \x01(\x04H\x00R\x06amount\x88\x01\x01\x12\x1d\n" +
 	"\aarbiter\x18\x02 \x01(\tH\x01R\aarbiter\x88\x01\x01\x12\x19\n" +
@@ -8697,7 +8738,7 @@ const file_arne_v1_node_proto_rawDesc = "" +
 	"\n" +
 	"_directionB\t\n" +
 	"\a_reasonB\b\n" +
-	"\x06_valid\"\xc9\x02\n" +
+	"\x06_valid\"\x98\x03\n" +
 	"\bTransfer\x12\x1b\n" +
 	"\x06amount\x18\x01 \x01(\x04H\x00R\x06amount\x88\x01\x01\x12\x19\n" +
 	"\x05asset\x18\x02 \x01(\tH\x01R\x05asset\x88\x01\x01\x12\x17\n" +
@@ -8708,7 +8749,10 @@ const file_arne_v1_node_proto_rawDesc = "" +
 	"refundable\x18\x06 \x01(\x04H\x05R\n" +
 	"refundable\x88\x01\x01\x12\x1f\n" +
 	"\brefunded\x18\a \x01(\x04H\x06R\brefunded\x88\x01\x01\x12\x13\n" +
-	"\x02to\x18\b \x01(\tH\aR\x02to\x88\x01\x01B\t\n" +
+	"\x02to\x18\b \x01(\tH\aR\x02to\x88\x01\x01\x12\x17\n" +
+	"\x04memo\x18\t \x01(\tH\bR\x04memo\x88\x01\x01\x12\x1e\n" +
+	"\bmemo_enc\x18\n" +
+	" \x01(\tH\tR\amemoEnc\x88\x01\x01B\t\n" +
 	"\a_amountB\b\n" +
 	"\x06_assetB\a\n" +
 	"\x05_fromB\a\n" +
@@ -8717,7 +8761,9 @@ const file_arne_v1_node_proto_rawDesc = "" +
 	"_refund_ofB\r\n" +
 	"\v_refundableB\v\n" +
 	"\t_refundedB\x05\n" +
-	"\x03_to\"'\n" +
+	"\x03_toB\a\n" +
+	"\x05_memoB\v\n" +
+	"\t_memo_enc\"'\n" +
 	"\tTxWrapper\x12\x13\n" +
 	"\x02tx\x18\x01 \x01(\tH\x00R\x02tx\x88\x01\x01B\x05\n" +
 	"\x03_tx\"\x99\x02\n" +

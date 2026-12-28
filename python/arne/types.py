@@ -269,6 +269,11 @@ def valid_tx_hash(tx_hash: str) -> bool:
     return re.fullmatch(r"[0-9a-f]{64}", tx_hash) is not None
 
 
+def valid_transfer_ref(ref: str) -> bool:
+    """Whether ref names a transfer: a hash, or ``<hash>:<index>`` for a batch item."""
+    return re.fullmatch(r"[0-9a-f]{64}(:(0|[1-9][0-9]{0,8}))?", ref) is not None
+
+
 INTENT_OPEN = "open"
 INTENT_PAID = "paid"
 

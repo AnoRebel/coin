@@ -29,7 +29,7 @@ def test_escrow_cli_flow(monkeypatch) -> None:
         path = request.url.path
         if path == "/v1/transactions":
             submitted.append(cbor.decode(request.content))
-            return httpx.Response(202, json={"hash": "accepted"})
+            return httpx.Response(202, json={"hash": types.Tx.from_cbor(submitted[-1]).hash()})
         if path == "/v1/status":
             return httpx.Response(200, json={"network": NETWORK})
         if path == f"/v1/accounts/{key.address}":

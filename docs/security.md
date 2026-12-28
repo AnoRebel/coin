@@ -188,26 +188,28 @@ a component requires a threat-model update in the same change.
 - DoS at internet scale: rate limits, body caps, and stream limits exist, but
   there is no proof of work or scrubbing tier. Admitted transactions pay their
   fee even when they fail, so failing transactions are not free spam in a block.
-  Each shielded output costs 100 base fees, because it takes a Go node most of a
-  second to verify and a Python node several seconds. A transaction refused at
-  the mempool pays nothing even though its proofs were checked, so a validator
-  limits that work. It first checks expiry, nonce, funds, and unspent notes, which
-  is cheap. It then checks the proofs of at most two transactions from peers at a
-  time, refuses others as busy instead of queueing them, and makes a signer wait a
-  minute after a refusal. Pending shielded transactions get only the cheap checks
-  after each block. In tests on one machine, eight senders of invalid transactions
-  stretched the gap between blocks from about one second to between two and four,
-  and with 384 pending transactions that could never be included blocks kept
-  flowing, though in one run some took several times longer than usual.
-  Someone with many funded accounts can still keep the two checks busy, which
-  delays private transfers, and can fill the mempool, which delays everything.
-  Tests with separate machines and a full mempool are still missing, so do not open
-  a network with shielded transfers to untrusted peers or submitters yet. A Python
-  validator runs the proof check in its Go process, then verifies valid proofs again
-  itself while consensus waits. A block holds at most 16 shielded outputs and 128
+  Each shielded output costs 100 base fees, because verifying it is far more work than
+  an ordinary payment: between 0.1 and 0.3 seconds of processor time on our laptop, in Go
+  or in Python with the Rust core, and eight to nine in Python without it. A transaction refused at the mempool
+  pays nothing even though its proofs were checked, so a validator limits that work. It
+  first checks expiry, nonce, funds, and unspent notes, which is cheap. It then checks
+  the proofs of at most two transactions from peers at a time and refuses others as busy
+  instead of queueing them. After a refusal the signer waits a minute, and twice as
+  long after each further one, up to 64 minutes. An account can have one shielded
+  transaction pending, which must use its next nonce, and a node keeps at most 64
+  pending ones in all. They cannot crowd out ordinary payments, and they get only the
+  cheap checks after each block.
+  Someone with very many funded accounts can still keep the two checks busy, or hold the
+  64 places by paying their fees, which delays private transfers. The longer waits mean
+  they need far more accounts than before. Tests with separate machines under load are
+  still missing, so do not open a network with shielded transfers to untrusted peers or
+  submitters yet.
+  A Python validator runs the proof check in its Go process, then verifies valid proofs
+  again itself while consensus waits. A block holds at most 16 shielded outputs and 128
   shielded inputs, which bounds the checking but also the throughput of private
-  transfers. A Python validator can still need a minute or more for a full block it
-  has not seen, so prefer Go validators there.
+  transfers. A full block that a Python validator has not seen takes it a few seconds of
+  processor time with the Rust core, which the platform packages and the container
+  image include, and over two minutes without it. Prefer Go validators there.
 - Key compromise: no HSM or cloud KMS signer, and key rotation is a manual
   command. `arned signer` moves a consensus key to another process but still
   reads it from a file. Social recovery and passkeys are libraries, not account
