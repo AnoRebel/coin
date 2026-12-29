@@ -39,10 +39,9 @@ var (
 	wordIndex   map[string]int
 )
 
-func loadWords() {
-	if words != nil {
-		return
-	}
+func loadWords() { wordsOnce.Do(readWords) }
+
+func readWords() {
 	b, err := wordlistFS.ReadFile("bip39_english.txt")
 	if err != nil {
 		panic(err)

@@ -357,8 +357,12 @@ func (c *Client) Blocks(ctx context.Context, limit, cursor uint64) (BlockPage, e
 
 // PublishMessage appends one channel message and returns the stored form.
 func (c *Client) PublishMessage(ctx context.Context, channelName string, m ChannelMessage) (ChannelPublishResult, error) {
-	m.Channel = channelName
-	body, err := json.Marshal(m)
+	// The channel is in the path. The node refuses it in the body, so an empty
+	// field hides the message's own.
+	body, err := json.Marshal(struct {
+		ChannelMessage
+		Channel string `json:"channel,omitempty"`
+	}{ChannelMessage: m})
 	if err != nil {
 		return ChannelPublishResult{}, err
 	}

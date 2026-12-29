@@ -3,6 +3,7 @@ package arne_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -39,11 +40,13 @@ func server(t *testing.T) *httptest.Server {
 	mux.HandleFunc("/v1/channels/team/messages", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			var m arne.ChannelMessage
-			if err := json.NewDecoder(r.Body).Decode(&m); err != nil || m.Channel != "team" || m.Text != "hello" {
+			raw, err := io.ReadAll(r.Body)
+			// The node refuses fields it does not know, and "channel" is one.
+			if err != nil || strings.Contains(string(raw), `"channel"`) || json.Unmarshal(raw, &m) != nil || m.Text != "hello" {
 				http.Error(w, "{}", 400)
 				return
 			}
-			m.ID, m.Seq, m.Time = "m1", 1, 1700000000
+			m.ID, m.Channel, m.Seq, m.Time = "m1", "team", 1, 1700000000
 			json.NewEncoder(w).Encode(arne.ChannelPublishResult{Message: m})
 			return
 		}
