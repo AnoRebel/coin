@@ -1,0 +1,50 @@
+<section class="panel" aria-labelledby="bank-title">
+<h2 id="bank-title">Savanna Pay, the processor</h2>
+<dl class="money">
+<div><dt>Money to pay out from</dt><dd id="float"></dd></div>
+<div><dt>Files waiting</dt><dd id="waiting"></dd></div>
+<div><dt>Files done</dt><dd id="done"></dd></div>
+<div><dt>Files failed</dt><dd id="failed"></dd></div>
+</dl>
+<p>Line to the network: <span id="line"></span></p>
+<ul id="payments"></ul>
+</section>
+<script>
+"use strict";
+window.scene = (() => {
+const bank = "You are the bank", pay = "You are Savanna Pay, the processor";
+const busy = { who: "The connector", title: "The connector is working…", text: "It looks into its folder once a second, signs a transfer, and waits for the result." };
+
+function next({ payments, refused, broken, copied }) {
+  const [first, second, third] = payments.map((p) => p.status);
+  if (!first) return todo(bank, "Send a payment file", "Send the file", "A customer pays John $1,500.50. The file is the same kind that banks send each other.", "first");
+  if (first !== "paid") return busy;
+  if (!refused["same FILE"]) return todo(bank, "Send the same file again by mistake", "Send it again", "Somebody clicked twice.", "same");
+  if (!copied) return todo(bank, "Send the payment again in a new file", "Send the new file", "This is harder to notice: the file is new, but the payment in it is not.", "copy");
+  if (!refused["copy USED"]) return busy;
+  if (!second) return todo("You are the weather", "Break the line at the worst moment", "Send a payment and break the line", "The bank sends $820.00 for Neema. The network takes the payment, and then the line breaks before the connector hears the answer.", "break");
+  if (second === "stuck" && broken) return todo(pay, "Neema has the money, but your connector does not know", "Repair the line", "Compare Neema's line below. A careless system would pay again now.", "repair");
+  if (second !== "paid") return busy;
+  if (!third) return todo(bank, "Send a payment with a zero too many", "Send the file", "It says $60,000.00. The processor allows at most $50,000.00 for one payment.", "large");
+  if (third !== "failed") return busy;
+  return { who: "Everyone", title: "That is the whole story", text: "Five files arrived. Two people were paid, each of them once. The copy and the mistake are waiting for a person to look at them." };
+}
+
+const words = { "": ["Not sent", "muted"], queued: ["In the folder", "soon"], stuck: ["The connector does not know", "bad"], paid: ["Paid", "good"], failed: ["Not paid: over the limit", "bad"] };
+
+function draw(s) {
+  $("float").textContent = money(s.float);
+  ["waiting", "done", "failed"].forEach((id, i) => { $(id).textContent = s.files[i]; });
+  status($("line"), s.broken ? "Broken" : "Working", s.broken ? "bad" : "good");
+  $("payments").replaceChildren(...s.payments.map((p) => {
+    const row = el("li", null, { class: "row" }), who = el("div"), mark = el("span");
+    who.append(el("h3", p.payer + " pays " + p.payee), el("span", p.id + ", " + p.why.toLowerCase() + ". " + p.payee + " has " + money(p.arrived) + " on the network.", { class: "small muted" }));
+    status(mark, ...words[p.status]);
+    row.append(who, el("div", money(p.cents), { class: "amount" }), mark);
+    return row;
+  }));
+}
+
+return { next, draw };
+})();
+</script>

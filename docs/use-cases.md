@@ -52,8 +52,34 @@ arned devnet --ephemeral --mnemonic "$MNEMONIC"
 `--ephemeral` forgets all balances and history on restart, so run the faucet
 command again.
 
-To watch a whole business process instead, run the [payday
-simulation](#see-it-run-the-payday-simulation).
+## See it run
+
+Every use case has a simulation: you play each person in a story and see
+what each step does underneath. The people and the money are made up. The node, the
+signatures, and the webhooks are real: each story starts its own throwaway
+node and then uses only the public API, the Go SDK, and the `arned`
+command, as your own system would. From the repository root:
+
+```sh
+make install                         # once, installs arned
+go run ./examples/usecases           # then open http://127.0.0.1:8090
+go run ./examples/usecases --auto    # or play every story in the terminal
+```
+
+| Story | You play |
+| --- | --- |
+| [Payday at a small company](#see-it-run-the-payday-simulation) | The bank, the accountant, the director, and the staff |
+| [An online shop](#see-it-run-the-shop-simulation) | The shopper and the shop |
+| [A freelance marketplace](#see-it-run-the-marketplace-simulation) | The buyer, the seller, and the arbiter |
+| [A cooperative votes on its money](#see-it-run-the-cooperative-simulation) | The members, and a neighbour who is not one |
+| [A bank's payment files](#see-it-run-the-bank-simulation) | The bank and the payment processor |
+| [A loan without showing the books](#see-it-run-the-lender-simulation) | The treasurer and two lenders |
+| [A support team and its auditor](#see-it-run-the-team-simulation) | The team, the auditor, and an intruder |
+
+Beside each step the page shows the matching `arned` command and the data that went
+over the network. **Start again** throws the network away and makes a new one. The
+programs keep their records in memory; a real system would store orders, payments,
+sent transactions, and handled webhooks in a database before acting on them.
 
 The [Try it](demo.md) page has the full sandbox setup, the browser wallet, and
 the explorer. The Python node serves the same ledger and API with `uv run arne`.
@@ -82,14 +108,11 @@ paid, why, and who approved it, without exposing bank details in public memos.
 
 ### See it run: the payday simulation
 
-`examples/payday` is a small payroll system that runs this scenario from deposit
-to payslip. The company and its staff are made up. The node, the signatures, the
-encrypted payslips, and the webhooks are real: the program starts a throwaway
-`arned devnet` and then uses only the public API and SDK, as your own system
-would. From the repository root:
+This is a small payroll system that runs the scenario from deposit to payslip. Pick
+**Payday at a small company** in the [simulations](#see-it-run), or start only this
+one:
 
 ```sh
-make install                  # once, installs arned
 go run ./examples/payday      # then open http://127.0.0.1:8090
 ```
 
@@ -104,11 +127,8 @@ You play each person in turn:
 6. One person was paid overtime twice and sends the extra back. The refund finds
    its payslip by itself.
 
-Beside each step the page shows the matching `arned` command and the data that
-went over the network, and you can compare what an outsider sees. Add `--auto` to
-play the whole story in the terminal. The program keeps its records in memory; a
-real system would store payments, sent transactions, and handled webhooks in a
-database before acting on them.
+You can also compare what an outsider sees of each payment. The code is in
+`examples/internal/payday`.
 
 ### Do it from a terminal
 
@@ -205,6 +225,26 @@ Recurring plans need a bounded authorization the payer can cancel.
   and a total cap. The merchant charges each period; the payer can cancel at any
   time.
 
+### See it run: the shop simulation
+
+Pick **An online shop** in the [simulations](#see-it-run). A shopper buys coffee
+beans and a grinder from a small shop:
+
+1. The shop answers the order with a payment request, shown as a link and a QR code.
+2. The shopper pays it, and a webhook marks the order as paid.
+3. The shopper presses pay again. The network refuses: `INTENT_PAID`.
+4. The grinder is broken, so the shop refunds part of the payment. Try to refund
+   more than was paid and the network refuses: `REFUND_EXCEEDED`.
+5. The shopper allows a monthly charge with a limit. The shop charges the first
+   month, and a second charge in the same month is refused: `SUBSCRIPTION_LIMIT`.
+6. The shopper cancels after the second month, and the next charge is refused:
+   `SUBSCRIPTION_CLOSED`.
+
+A month lasts 20 seconds in the story. The refusals come from a dry run, so they
+cost no fee. The code is in `examples/internal/shop`.
+
+### Do it from a terminal
+
 ```sh
 # Merchant: create and share the request
 arned intent create --mnemonic "$PAYEE_MNEMONIC" --asset arce:devnet \
@@ -256,6 +296,20 @@ and they want a neutral arbiter for disputes.
 release to the seller, or refund only after the timeout. The seller can claim
 after the timeout. An optional arbiter can release or refund at any time.
 
+### See it run: the marketplace simulation
+
+Pick **A freelance marketplace** in the [simulations](#see-it-run). A buyer orders three jobs
+from a freelancer, and each one ends in its own way:
+
+1. The first job is good, so the buyer releases the money.
+2. The second is disputed, and the arbiter gives the money back.
+3. The buyer never answers about the third. The freelancer cannot take the money
+   early, and claims it after the deadline.
+
+The deadline is 15 seconds in the story. The code is in `examples/internal/market`.
+
+### Do it from a terminal
+
 ```sh
 arned escrow create --mnemonic "$MNEMONIC" \
   --beneficiary "$PAYEE" --arbiter <arbiter-address> \
@@ -284,8 +338,8 @@ arned escrow refund --mnemonic "$ARBITER_MNEMONIC" --id "$ESCROW" --wait
 
 After the timeout, the buyer can run the refund too, and the seller can run the
 release. The first close to reach a block wins; any later one fails with
-`ESCROW_CLOSED`. The seller can never refund, and a close before its allowed
-time fails with `UNAUTHORIZED`.
+`ESCROW_CLOSED`. The seller can also give the money back, but only after the
+timeout. A close before its allowed time fails with `UNAUTHORIZED`.
 
 Read the [escrow rules](user-guide.md#7-escrow) before wiring a business
 process around it: expiry does not move funds automatically, and the closer
@@ -308,6 +362,23 @@ trusting a single administrator.
   proposal and execute it, then spend inside it in another. If a spend crosses
   the limit, the execute transaction still succeeds, but the proposal is marked
   `failed` with `LIMIT_EXCEEDED` in `execution_error` and nothing moves.
+
+### See it run: the cooperative simulation
+
+Pick **A cooperative votes on its money** in the [simulations](#see-it-run). Four
+members share a treasury of $20,000. This story runs `arned testnet init` with a
+short genesis schedule, so a vote takes seconds instead of days:
+
+1. A member proposes a $5,000 budget for grants, $3,000 for a school library, and
+   $4,000 for a neighbour's well.
+2. The neighbour tries to vote and is refused: `PROPOSAL_POWER`.
+3. The members vote. All three proposals pass, and a pause begins.
+4. The budget takes effect and the school is paid.
+5. The well had the votes too, but it goes over the budget, so nothing is paid.
+
+The code, with the changes to the genesis, is in `examples/internal/coop`.
+
+### Do it from a terminal
 
 ```sh
 arned stake bond --mnemonic "$MNEMONIC" --amount 50 --wait
@@ -360,6 +431,25 @@ keeping currency mapping and exposure limits outside the node.
 - For EVM flows, the bridge guard refuses an asset with no configured limit;
   configure a ceiling per asset rather than relying on an unlimited default.
 
+### See it run: the bank simulation
+
+Pick **A bank's payment files** in the [simulations](#see-it-run). It starts a real
+`arned connector run` and puts pacs.008 files into its inbox:
+
+1. The first file is paid.
+2. The bank sends the same file again, and the inbox refuses it. Then it sends the
+   same payment in a new file. The connector has paid those message IDs before, so it
+   does not pay, and the file waits in `failed/` for a person.
+3. The line breaks after the network took a payment and before the connector heard
+   the answer. When the line works again, the connector finds the payment and does
+   not pay twice.
+4. A payment is over the limit. It is not paid, and its file waits in `failed/`.
+
+The code is in `examples/internal/bank`. The broken line is a small proxy between
+the connector and the node.
+
+### Do it from a terminal
+
 The repository has a matching sample message and config. They pay from account 1
 of the devnet mnemonic, the faucet account, which already holds funds; your own
 connector account must be funded first. From a checkout:
@@ -398,6 +488,22 @@ or every transaction.
 withdrawal. A threshold proof lets the owner prove a lower or upper bound over
 unspent notes for a fresh context supplied by the verifier. The verifier checks
 the proof against the chain and sees whether it is valid, not the balances.
+
+### See it run: the lender simulation
+
+Pick **A loan without showing the books** in the [simulations](#see-it-run). A lender
+wants to know that a company has at least $10,000:
+
+1. The treasurer moves $15,000 into the pool and pays a designer privately.
+2. The treasurer tries to prove $20,000, which is not true, and gets no proof.
+3. The treasurer proves $10,000, and the lender checks it without seeing the balance.
+4. Another lender gets the same file. It was made for other words, so it proves
+   nothing there.
+5. The company pays its rent, and the old proof stops counting.
+
+The code is in `examples/internal/lender`.
+
+### Do it from a terminal
 
 ```sh
 arned shielded keys --mnemonic "$MNEMONIC"
@@ -444,6 +550,24 @@ ledger, without giving everyone the ability to spend.
   read and post, and `--sender` is just a label.
 - Encrypted channel groups are available from the CLI for teams that need
   end-to-end encrypted chat.
+
+### See it run: the team simulation
+
+Pick **A support team and its auditor** in the [simulations](#see-it-run). The node
+runs with a workspace file that gives three people three roles:
+
+1. A support worker reports a customer who paid twice. The phone sends the message
+   again, and it is stored once.
+2. The owner pays the customer back.
+3. The auditor tries to send a payment that is signed correctly. The node refuses
+   the auditor's key: `FORBIDDEN`. A stranger with a guessed key gets `UNAUTHORIZED`.
+4. The auditor opens the payment and is refused too, `AUDIT_SCOPE`, until the owner
+   allows one asset for 90 days.
+5. The owner reads the node's log, which also has the refused attempts.
+
+The code is in `examples/internal/team`.
+
+### Do it from a terminal
 
 ```sh
 arned channel publish --channel ops --client-id invoice-42 \

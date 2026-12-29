@@ -1,0 +1,49 @@
+<section class="panel" aria-labelledby="market-title">
+<h2 id="market-title">Asha's jobs for Juma</h2>
+<dl class="money">
+<div><dt>Asha's money</dt><dd id="asha"></dd></div>
+<div><dt>Locked for the work</dt><dd id="locked"></dd></div>
+<div><dt>Juma's money</dt><dd id="juma"></dd></div>
+</dl>
+<ul id="jobs"></ul>
+</section>
+<script>
+"use strict";
+window.scene = (() => {
+const asha = "You are Asha, the buyer", juma = "You are Juma, the freelancer", rehema = "You are Rehema, who settles disputes";
+const close = (job, who, release) => ({ job, who, release });
+
+function next({ jobs, refused, now }) {
+  const [logo, site, photos] = jobs;
+  if (!logo.escrow) return todo(asha, "Lock $300.00 for a logo", "Lock the money", "Juma wants to be sure of the money before starting. You want to see the logo before paying. So you lock it.", "lock", { job: 0 });
+  if (logo.escrow.status === "open") {
+    if (!refused["asha refund 0 UNAUTHORIZED"]) return todo(asha, "Change your mind and take the money back", "Take it back", "Juma has started working. Can you still take the money away?", "close", close(0, "asha", false));
+    if (!refused["juma release 0 UNAUTHORIZED"]) return todo(juma, "Take the money before the work is accepted", "Take the money", "The logo is nearly done. Can you help yourself?", "close", close(0, "juma", true));
+    return todo(asha, "The logo is good. Accept it", "Pay Juma", "Your signature releases the money to Juma.", "close", close(0, "asha", true));
+  }
+  if (!site.escrow) return todo(asha, "Lock $500.00 for a website", "Lock the money", "The second job. This one goes wrong.", "lock", { job: 1 });
+  if (site.escrow.status === "open") return todo(rehema, "Decide the dispute about the website", "Send the money back to Asha", "Juma delivered one page of ten and stopped answering. Asha asked you to decide.", "close", close(1, "rehema", false));
+  if (!refused["juma release 1 ESCROW_CLOSED"]) return todo(juma, "Try to take the website money anyway", "Take the money", "Rehema has decided against you.", "close", close(1, "juma", true));
+  if (!photos.escrow) return todo(asha, "Lock $150.00 for photos", "Lock the money", "The deadline of this job is only 15 seconds away. After it, Juma may take the money.", "lock", { job: 2 });
+  if (photos.escrow.status === "open") {
+    const left = photos.escrow.timeout + 1 - now;
+    if (left > 0) return { who: "The calendar", title: "The photos are delivered, and Asha does not answer…", text: "The deadline is in " + left + (left === 1 ? " second." : " seconds.") };
+    return todo(juma, "The deadline has passed. Take your money", "Take the money", "Asha never answered. You do not need Asha, or the marketplace, to be paid.", "close", close(2, "juma", true));
+  }
+  return { who: "Everyone", title: "That is the whole story", text: "Juma was paid for two jobs, Asha got the money for the third back, and at no point could either of them take it alone." };
+}
+
+function draw(s) {
+  for (const id of ["asha", "juma", "locked"]) $(id).textContent = money(s[id]);
+  const words = { open: ["Locked", "soon"], released: ["Paid to Juma", "good"], refunded: ["Returned to Asha", "muted"] };
+  $("jobs").replaceChildren(...s.jobs.map((job) => {
+    const row = el("li", null, { class: "row" }), mark = el("span");
+    status(mark, ...(job.escrow ? words[job.escrow.status] : ["Not started", "muted"]));
+    row.append(el("h3", job.title), el("div", money(job.cents), { class: "amount" }), mark);
+    return row;
+  }));
+}
+
+return { next, draw };
+})();
+</script>

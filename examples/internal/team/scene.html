@@ -1,0 +1,63 @@
+<section class="panel" aria-labelledby="team-title">
+<h2 id="team-title">The support channel</h2>
+<ul id="messages"></ul>
+<dl class="money">
+<div><dt>The company's money</dt><dd id="funds"></dd></div>
+<div><dt>The customer's money</dt><dd id="customer"></dd></div>
+</dl>
+<h2>Who may do what</h2>
+<ul>
+<li class="row"><h3>Halima, owner</h3><span class="small">Everything</span></li>
+<li class="row"><h3>Juma, support</h3><span class="small">Write, read, and pay</span></li>
+<li class="row"><h3>Grace, auditor</h3><span class="small" id="scope"></span></li>
+</ul>
+<div id="audit" hidden>
+<h2>The node's log</h2>
+<ul id="audit-log"></ul>
+</div>
+</section>
+<script>
+"use strict";
+window.scene = (() => {
+const halima = "You are Halima, the owner", juma = "You are Juma, in support", grace = "You are Grace, the auditor";
+
+function next({ done, refused }) {
+  if (!done.reported) return todo(juma, "Tell the team about the customer", "Write the message", "Customer 88 paid twice and is owed $35.00. You may write in the team's channel.", "report");
+  if (!done.again) return todo(juma, "Your phone lost the connection. Send it again", "Send it again", "You cannot tell if the message arrived.", "again");
+  if (!done.payment) return todo(halima, "Pay the customer back", "Pay $35.00", "You have the company's signing key. A role in the channel is not enough to spend the company's money.", "pay");
+  if (!refused["forge FORBIDDEN"]) return todo(grace, "Try to send a payment yourself", "Send a signed payment", "You are here to read. Suppose you came across a payment that the company has signed, and sent it.", "forge");
+  if (!refused["intrude UNAUTHORIZED"]) return todo("You are an intruder", "Read the team's channel with a guessed key", "Try a key", "You found the address of the node.", "intrude");
+  if (!refused["look AUDIT_SCOPE"]) return todo(grace, "Open the payment", "Open it", "You want to see what was paid to customer 88.", "look");
+  if (!done.grant) return todo(halima, "Decide what the auditor may see", "Allow dollar payments for 90 days", "Grace asked for access. You choose the money and the time.", "grant");
+  if (!done.audited) return todo(grace, "Open the payment again", "Open it", "The same request as before.", "look");
+  if (!done.log) return todo(halima, "Look at who tried what", "Open the log", "Two of the attempts were not allowed for the person who made them.", "log");
+  return { who: "Everyone", title: "That is the whole story", text: "The customer has the money, the auditor saw what the audit is about, and the attempts to do more are on record." };
+}
+
+let shown = "";
+function draw(s) {
+  $("funds").textContent = money(s.funds);
+  $("customer").textContent = money(s.customer);
+  $("scope").textContent = s.done.grant ? "Read, and see dollar payments" : "Read, but no payments yet";
+  const names = { halima: "Halima", juma: "Juma" };
+  $("messages").replaceChildren(...(s.messages?.length ? s.messages.map((m) => {
+    const row = el("li", null, { class: "row" }), text = el("div");
+    text.append(el("h3", names[m.sender] ?? m.sender), el("span", m.text));
+    row.append(text);
+    return row;
+  }) : [el("li", "No messages yet", { class: "muted" })]));
+  $("audit").hidden = !s.done.log;
+  if (s.done.log && s.done.log !== shown) {
+    shown = s.done.log;
+    $("audit-log").replaceChildren(...JSON.parse(shown).items.filter((e) => e.actor !== "halima" || e.result !== "allowed").slice(-12).map((e) => {
+      const row = el("li", null, { class: "row" }), mark = el("span");
+      status(mark, e.result, e.result === "denied" ? "bad" : "good");
+      row.append(el("div", e.actor + ": " + e.action, { class: "small" }), mark);
+      return row;
+    }));
+  }
+}
+
+return { next, draw };
+})();
+</script>

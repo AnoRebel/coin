@@ -52,10 +52,15 @@ A runnable version is `examples/python/client.py` (pay, escrow, release):
 uv run python examples/python/client.py pay --to arce-devnet1... --amount 12.5
 ```
 
-For a complete integration, read `examples/payday`: a payroll system in Go that
-prepares and approves a run, pays it as a batch with encrypted memos, checks
-webhook signatures, tries only the failed rows again, and matches refunds. Run it
-with `go run ./examples/payday` ([walkthrough](use-cases.md#see-it-run-the-payday-simulation)).
+For complete integrations in Go, read the
+[simulations](use-cases.md#see-it-run). `examples/internal/payday` is a payroll
+system that prepares and approves a run, pays it as a batch with encrypted memos,
+tries only the failed rows again, and matches refunds. `examples/internal/shop` is
+a shop with payment requests, refunds, and a subscription.
+`examples/internal/bank` runs the ISO 20022 connector and loses its connection on
+purpose. `examples/internal/stage` holds what they share: checking webhook signatures,
+booking each result once, and never signing a payment twice when a reply is lost.
+Run them with `go run ./examples/usecases`.
 
 Go integrations can import `internal/protocol` inside this module, or reimplement
 the canonical CBOR and signing payload from `docs/developer-guide.md`.

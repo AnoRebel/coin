@@ -1,25 +1,16 @@
-package main
+package payday
 
 import (
 	"context"
 	"fmt"
 	"time"
+
+	"github.com/anorebel/coin/examples/internal/stage"
 )
 
-// story plays the whole month and checks the result at every step. The page lets
+// Story plays the whole month and checks the result at every step. The page lets
 // you do the same by hand.
-func (a *app) story(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
-	shown := 0
-	step := func(err error) error {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		for ; shown < len(a.log); shown++ {
-			fmt.Printf("\n%s: %s\n  %s\n", a.log[shown].Who, a.log[shown].Title, a.log[shown].Text)
-		}
-		return err
-	}
+func (a *app) Story(ctx context.Context) error {
 	settled := func() error {
 		return a.until(ctx, func(s state) bool {
 			for _, p := range s.Payments {
@@ -50,11 +41,10 @@ func (a *app) story(ctx context.Context) error {
 		},
 		func() error { return a.expect(ctx, 6, 970_00) },
 	} {
-		if err := step(do()); err != nil {
+		if err := do(); err != nil {
 			return err
 		}
 	}
-	fmt.Println("\nEveryone was paid once, and the books match the ledger.")
 	return nil
 }
 
@@ -87,11 +77,11 @@ func (a *app) expect(ctx context.Context, paid int, company uint64) error {
 		}
 		paid--
 		if s.Balances[p.ID] != p.Cents-p.Returned {
-			return fmt.Errorf("%s holds %s", p.Name, money(s.Balances[p.ID]))
+			return fmt.Errorf("%s holds %s", p.Name, stage.Money(s.Balances[p.ID]))
 		}
 	}
 	if paid != 0 || s.Balances["company"] != company || s.Expected != company {
-		return fmt.Errorf("the company holds %s and expected %s: %+v", money(s.Balances["company"]), money(company), s.Payments)
+		return fmt.Errorf("the company holds %s and expected %s: %+v", stage.Money(s.Balances["company"]), stage.Money(company), s.Payments)
 	}
 	return nil
 }

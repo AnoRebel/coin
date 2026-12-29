@@ -1,0 +1,169 @@
+<div class="bar">{{back}}<button id="again">Start again</button></div>
+<section class="panel step" aria-labelledby="step-title">
+<p class="small muted" id="step-who"></p>
+<h2 id="step-title" tabindex="-1">Connecting…</h2>
+<p id="step-text"></p>
+<form id="step-form" hidden>
+<label id="step-amount">Amount in dollars<input id="amount" inputmode="decimal" autocomplete="off"></label>
+<button class="main" id="step-go"></button>
+</form>
+<p id="error" role="alert" hidden></p>
+</section>
+<div class="columns">
+{{scene}}
+<section class="panel" aria-labelledby="log-title">
+<h2 id="log-title">What just happened</h2>
+<p class="small muted">Newest first. Open an entry to see the same step as a command, and the data that went over the network. <a id="explorer" target="_blank" rel="noopener">Block explorer (new tab)</a></p>
+<ul class="log" id="log"></ul>
+</section>
+</div>
+<p class="unseen" role="status" id="live"></p>
+<dialog id="dialog" aria-labelledby="dialog-title">
+<h2 id="dialog-title"></h2>
+<div id="dialog-body"></div>
+<button id="dialog-close">Close</button>
+</dialog>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const el = (tag, text, attrs = {}) => {
+  const node = document.createElement(tag);
+  if (text != null) node.textContent = text;
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  return node;
+};
+const money = (cents) => "$" + (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// The scene's script sets these: scene.next(play) is the current step, and
+// scene.draw(play) fills in the scene's own part of the page.
+const scene = window.scene;
+const waiting = { who: "The network", title: "Waiting for the next block…", text: "A new block is made about once a second. The node then calls back with the result." };
+let state = null, step = null, shownLog = 0, busy = false, lost = false;
+
+async function call(path, body) {
+  const response = await fetch(path, body === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const out = await response.json();
+  if (!response.ok) throw new Error(out.error);
+  return out;
+}
+
+function fail(error) {
+  $("error").textContent = error ? error.message : "";
+  $("error").hidden = !error;
+}
+
+async function act(path, body) {
+  if (busy) return;
+  busy = true;
+  for (const button of document.querySelectorAll("main button")) button.disabled = true;
+  fail();
+  try {
+    await call("api/" + path, body);
+    await refresh();
+    $("step-title").focus();
+    return true;
+  } catch (error) {
+    fail(error);
+  } finally {
+    busy = false;
+    for (const button of document.querySelectorAll("main button")) button.disabled = false;
+  }
+}
+
+
+// todo makes a step with one button that calls an endpoint.
+const todo = (who, title, go, text, path, body = {}) => ({ who, title, go, text, run: () => act(path, body) });
+
+// status writes a short state in words, with a colour that repeats it.
+function status(node, text, kind) {
+  node.textContent = text;
+  node.className = "status " + kind;
+}
+
+// button makes a small button that does something with one item on the page.
+function button(id, text, label, run) {
+  const node = el("button", text, { id, "aria-label": label });
+  node.addEventListener("click", run);
+  return node;
+}
+
+function drawLog(s) {
+  for (const entry of s.log.slice(shownLog)) {
+    const item = el("li");
+    item.append(el("span", entry.who, { class: "small muted" }), el("h3", entry.title), el("p", entry.text, { class: "small" }));
+    for (const [title, body] of [["The same step in a terminal", entry.cli], ["What went over the network", entry.wire && JSON.stringify(entry.wire, null, 2)]]) {
+      if (!body) continue;
+      const more = el("details");
+      more.append(el("summary", title), el("pre", body, { tabindex: "0" }));
+      item.append(more);
+    }
+    $("log").prepend(item);
+  }
+  if (shownLog && s.log.length > shownLog) $("live").textContent = s.log.at(-1).title;
+  shownLog = s.log.length;
+}
+
+
+function draw(s) {
+  state = s;
+  const play = { ...s.play, waiting: s.waiting, refused: s.refused };
+  const next = s.waiting ? waiting : scene.next(play);
+  if (!step || step.title !== next.title) {
+    $("step-who").textContent = next.who;
+    $("step-title").textContent = next.title;
+    $("step-form").hidden = !next.go;
+    $("step-go").textContent = next.go || "";
+    $("step-amount").hidden = !next.amount;
+    if (next.amount) $("amount").value = next.amount;
+  }
+  $("step-text").textContent = next.text;
+  step = next;
+  $("explorer").href = s.node + "/explorer" + (s.play.account ? "#/account/" + s.play.account : "");
+  const focused = document.activeElement?.id;
+  scene.draw(play);
+  if (focused && !$("dialog").open && document.activeElement?.id !== focused) $(focused)?.focus();
+  drawLog(s);
+}
+
+function openDialog(title, ...body) {
+  $("dialog-title").textContent = title;
+  $("dialog-body").replaceChildren(...body);
+  $("dialog").showModal();
+}
+
+async function showOutside(ref, text) {
+  fail();
+  try {
+    const seen = await call("api/public?ref=" + encodeURIComponent(ref));
+    openDialog("What anyone on the network sees",
+      el("p", text),
+      el("pre", JSON.stringify(seen, null, 2), { tabindex: "0" }));
+  } catch (error) {
+    fail(error);
+  }
+}
+
+async function refresh() { draw(await call("api/state")); }
+
+$("step-form").addEventListener("submit", (event) => { event.preventDefault(); step.run(); });
+$("dialog-close").addEventListener("click", () => $("dialog").close());
+$("again").addEventListener("click", async () => {
+  $("again").disabled = true;
+  try { await call("stop", {}); } catch { /* reloading shows what is wrong */ }
+  location.reload();
+});
+async function poll() {
+  try {
+    await refresh();
+    if (lost) fail();
+    lost = false;
+  } catch (error) {
+    fail(error instanceof TypeError ? new Error("The simulation is not answering. Is it still running in your terminal?") : error);
+    lost = true;
+  }
+  setTimeout(poll, 1200);
+}
+$("step-title").textContent = "Starting a new network…";
+call("start", {}).then(poll, fail);
+</script>

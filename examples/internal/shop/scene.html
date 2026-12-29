@@ -1,0 +1,73 @@
+<style>
+.request { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); align-items: start; }
+.request img { width: 100%; max-width: 13rem; border-radius: 8px; }
+</style>
+<section class="panel" aria-labelledby="shop-title">
+<h2 id="shop-title">Kahawa House</h2>
+<dl class="money">
+<div><dt>The shop's money on the network</dt><dd id="till"></dd></div>
+<div><dt>The same in the shop's books</dt><dd id="books"></dd></div>
+<div><dt>Baraka's money</dt><dd id="shopper"></dd></div>
+</dl>
+<ul>
+<li class="row"><div><h3>Coffee beans and a hand grinder</h3><span class="small muted">Order 1001: beans $24.50, grinder $18.00</span></div><div class="amount">$42.50</div><span class="status" id="order-status"></span><div class="actions" id="order-actions"></div></li>
+<li class="row"><div><h3>Monthly coffee box</h3><span class="small muted">Up to $15.00 a month and $45.00 in all</span></div><div class="amount" id="plan-taken"></div><span class="status" id="plan-status"></span></li>
+</ul>
+<div id="request" hidden>
+<h3>What the shop shows at checkout</h3>
+<p class="small muted">The code and the link hold the same request. A wallet reads it from the network and shows what will be paid.</p>
+<div class="request"><img id="qr" alt="QR code of the payment link"><pre id="link" tabindex="0"></pre></div>
+</div>
+</section>
+<script>
+"use strict";
+window.scene = (() => {
+function next(s) {
+  const { order, plan, refused } = s;
+  const shopper = "You are Baraka, the shopper", shop = "You are Kahawa House, the shop";
+  if (!order) return todo(shopper, "Order coffee beans and a grinder", "Place the order", "The total is $42.50. The shop answers with a payment request.", "order");
+  if (!order.payment) return todo(shopper, "Pay for the order", "Pay $42.50", "Your phone scanned the code below. The request fixes the shop, the amount, and the order, so there is nothing to type.", "pay");
+  if (!refused["pay INTENT_PAID"]) return todo(shopper, "Press the button again, as impatient shoppers do", "Pay $42.50 again", "The order is already paid. See what happens if you try to pay it twice.", "pay");
+  if (!order.returned) return {
+    who: shop, title: "The grinder arrived broken. Give the money back", amount: "18", go: "Send the refund",
+    text: "The grinder cost $18.00. Try a refund of more than $42.50 first, if you like.",
+    run: () => act("refund", { amount: $("amount").value }),
+  };
+  if (!plan) return todo(shopper, "Subscribe to a monthly coffee box", "Allow $15.00 a month", "You sign the limits once: $15.00 a month and $45.00 in all. A month lasts 20 seconds here.", "subscribe");
+  if (plan.status === "cancelled") return refused["charge SUBSCRIPTION_CLOSED"]
+    ? { who: "Everyone", title: "That is the whole story", text: "The order was paid once, the refund was matched, and the subscription took two months and not a cent more. The shop's books match the network." }
+    : todo(shop, "Try to charge the cancelled subscription", "Charge $15.00 anyway", "Suppose the shop's system missed the cancellation.", "charge");
+  if (!plan.charged_total) return todo(shop, "Charge for the first box", "Charge $15.00", "Baraka does not have to do anything.", "charge");
+  if (!refused["charge SUBSCRIPTION_LIMIT"] && plan.charged_total === 1500) return todo(shop, "Charge for the same month twice", "Charge $15.00 again", "A mistake in the shop's system, or worse. This month's money is already taken. If a new month has started, the charge is allowed.", "charge");
+  if (plan.charged_total < 3000) {
+    const left = plan.period_start + plan.period + 1 - s.now;
+    if (left > 0) return { who: "The calendar", title: "Waiting for next month…", text: "It starts in " + left + (left === 1 ? " second." : " seconds.") };
+    return todo(shop, "Charge for the second box", "Charge $15.00", "A new month has started, so the limit is full again.", "charge");
+  }
+  return todo(shopper, "Cancel the subscription", "Cancel it", "You do not need the shop's agreement.", "cancel");
+}
+
+function draw(s) {
+  const { order, plan } = s;
+  $("till").textContent = money(s.till);
+  $("books").textContent = money(s.books);
+  $("shopper").textContent = money(s.shopper);
+  if (!order) status($("order-status"), "Not ordered", "muted");
+  else if (!order.payment) status($("order-status"), "Waiting for payment", "soon");
+  else status($("order-status"), "Paid" + (order.returned ? ", " + money(order.returned) + " refunded" : ""), "good");
+  if (!plan) status($("plan-status"), "No subscription", "muted");
+  else if (plan.status === "cancelled") status($("plan-status"), "Cancelled", "muted");
+  else status($("plan-status"), "Active", "good");
+  $("plan-taken").textContent = plan ? money(plan.charged_total) + " taken" : "";
+  $("request").hidden = !order;
+  if (order && $("link").textContent !== order.link) {
+    $("link").textContent = order.link;
+    $("qr").src = order.qr;
+  }
+  if (order?.payment && !$("order-outside")) $("order-actions").append(button("order-outside", "What outsiders see", "What outsiders see of the payment",
+    () => showOutside(order.payment, "The addresses and the amount are public. So are the order number and the words in a payment request, so never put a customer's name there.")));
+}
+
+return { next, draw };
+})();
+</script>

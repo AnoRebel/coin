@@ -1,0 +1,56 @@
+<section class="panel" aria-labelledby="coop-title">
+<h2 id="coop-title">The farmers' cooperative</h2>
+<dl class="money">
+<div><dt>The shared treasury</dt><dd id="treasury"></dd></div>
+<div><dt>The school</dt><dd id="school"></dd></div>
+<div><dt>The neighbour</dt><dd id="neighbour"></dd></div>
+</dl>
+<ul id="motions"></ul>
+<p class="small muted">Here members talk for 3 seconds, vote for 25, and wait for 4. On a real network, the usual times are 3 days, 7 days, and 2 days.</p>
+</section>
+<script>
+"use strict";
+window.scene = (() => {
+const asha = "You are Asha, a member", members = "You are the four members", juma = "You are Juma, a member";
+const seconds = (n) => n + (n === 1 ? " second" : " seconds");
+
+function next({ motions, refused, now }) {
+  const all = motions.map((m) => m.ledger), status = all.map((p) => p?.status), last = all.at(-1);
+  const which = (test) => motions.map((_, i) => i).filter((i) => test(all[i], status[i]));
+  const again = which((p, s) => !p || s === "rejected");
+  if (again.length) return todo(asha, status.includes("rejected") ? "Too few voted in time. Propose it again" : "Propose a budget and two grants", status.includes("rejected") ? "Propose it again" : "Propose all three", "The treasury has $20,000. Asha wants to set aside $5,000 for grants, give $3,000 of it to the school library, and give $4,000 to a neighbour for a well.", "propose", { motions: again });
+  if (status.includes("deposit")) return { who: "The members", title: "Talking about it before the vote…", text: "Voting opens in " + seconds(Math.max(1, last.voting_start - now)) + "." };
+  if (status.includes("voting")) {
+    const open = which((p, s) => s === "voting" && !Object.keys(p.votes ?? {}).length), left = Math.max(0, last.voting_end - now);
+    if (!open.length) return { who: "The calendar", title: "Everyone has voted. Waiting for the end of the vote…", text: "The result counts when the time is up, in " + seconds(Math.max(1, left)) + ". No one can end it early." };
+    if (!refused["outsider PROPOSAL_POWER"]) return todo("You are the neighbour", "Vote for your own well, although you are not a member", "Vote yes", "You would like some of that money. The vote ends in " + seconds(left) + ".", "outsider", { motion: 2 });
+    return todo(members, "Vote on the budget and the grants", "Cast all the votes", "Everyone likes the library. Tobias is against the budget and the well. The vote ends in " + seconds(left) + ".", "vote", { motions: open });
+  }
+  const passed = which((p, s) => s === "passed");
+  if (passed.length) return todo(juma, "All three passed. Start the pause", "Start the pause", "Money does not move right after a vote. Everyone gets time to notice what was decided.", "queue", { motions: passed });
+  const left = last.timelock_end + 2 - now;
+  if (status.includes("timelock") && left >= 0) return { who: "The calendar", title: "Waiting for the end of the pause…", text: seconds(left + 1) + " left." };
+  if (status[0] === "timelock") return todo(juma, "Put the budget into force", "Carry it out", "Anyone may press this button now. Nobody can change what it does.", "execute", { motion: 0 });
+  if (status[1] === "timelock") return todo(juma, "Pay the school", "Carry it out", "The library gets $3,000 of the $5,000 for grants.", "execute", { motion: 1 });
+  if (status[2] === "timelock") return todo(juma, "Pay the neighbour", "Carry it out", "The members voted for this too. But $3,000 and $4,000 is more than the $5,000 they set aside.", "execute", { motion: 2 });
+  return { who: "Everyone", title: "That is the whole story", text: "The school has its money. The well was over the budget, so the network did not pay it, although it had the votes. The members can raise the budget with another vote." };
+}
+
+const words = { deposit: ["Being discussed", "soon"], voting: ["Voting is open", "soon"], passed: ["Passed", "good"], rejected: ["Not passed", "bad"], timelock: ["Passed, in the pause", "soon"], executed: ["Done", "good"], failed: ["Passed, but over the budget: not paid", "bad"], cancelled: ["Cancelled", "muted"] };
+
+function draw(s) {
+  for (const id of ["treasury", "school", "neighbour"]) $(id).textContent = money(s[id]);
+  $("motions").replaceChildren(...s.motions.map((m) => {
+    const row = el("li", null, { class: "row" }), text = el("div"), mark = el("span");
+    text.append(el("h3", m.title));
+    const votes = Object.values(m.ledger?.votes ?? {});
+    if (votes.length) text.append(el("span", votes.filter((v) => v.option === "yes").length + " for, " + votes.filter((v) => v.option === "no").length + " against", { class: "small muted" }));
+    status(mark, ...(m.ledger ? words[m.ledger.status] : ["Not proposed", "muted"]));
+    row.append(text, mark);
+    return row;
+  }));
+}
+
+return { next, draw };
+})();
+</script>

@@ -4,9 +4,9 @@ Everything on this page runs against a node you control, from a terminal. The
 panel below reads a running node directly in the browser, so you can watch
 blocks, assets, and governance parameters change as you work through the
 recipes. For end-to-end business scenarios built from these pieces, see
-[real-world use cases](use-cases.md), or run the [payday
-simulation](use-cases.md#see-it-run-the-payday-simulation), a small payroll system
-you can click through.
+[real-world use cases](use-cases.md), or run the
+[simulations](use-cases.md#see-it-run): seven stories you can click through, from a
+payroll to a cooperative's vote.
 
 <ClientOnly>
   <demo-network />

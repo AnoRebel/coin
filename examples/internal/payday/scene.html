@@ -1,0 +1,136 @@
+<style>
+.paid { color: var(--ok); } .failed { color: var(--bad); } .sent, .waiting { color: var(--warn); } .draft { color: var(--muted); }
+</style>
+<section class="panel" aria-labelledby="payroll-title">
+<h2 id="payroll-title">October payroll</h2>
+<dl class="money">
+<div><dt>Issued by the bank</dt><dd id="funded"></dd></div>
+<div><dt>Company money on the network</dt><dd id="company"></dd></div>
+<div><dt>Company money in its own books</dt><dd id="books"></dd></div>
+</dl>
+<ul id="payments"></ul>
+</section>
+<script>
+"use strict";
+window.scene = (() => {
+const drafts = {};
+let shownPayments = "";
+
+function nextStep(s) {
+  const having = (status) => s.payments.filter((p) => p.status === status);
+  const sum = (list) => list.reduce((total, p) => total + p.cents, 0);
+  const failed = having("failed"), draft = having("draft"), waiting = having("waiting");
+  if (!s.funded) return {
+    who: "You are the company's bank", title: "Put money in the company's account", amount: "11000", go: "Issue the money",
+    text: "Payroll comes to $12,180. Issue a little less and you will see what happens when the money runs short.",
+    run: () => act("fund", { amount: $("amount").value }),
+  };
+  if (having("sent").length) return {
+    who: "The network", title: "Making the payments…", text: "A new block is made about once a second. The node then calls the payroll system back with the result.",
+  };
+  if (waiting.length) return {
+    who: "You are Rehema, the director", title: "Approve " + money(sum(waiting)) + " for " + waiting.length + (waiting.length === 1 ? " payment" : " payments"), go: "Approve and pay",
+    text: "Your approval signs one transaction for the whole run. " + (sum(waiting) > s.balances.company ? "The company does not have enough for all of it, so not everyone will be paid." : "The company has enough for all of it."),
+    run: () => act("approve", {}),
+  };
+  if (draft.length) return {
+    who: "You are Neema, the accountant", title: "Check the amounts and send them for approval", go: "Send for approval",
+    text: "Change any amount below. You prepare the payroll, but you cannot pay it: you do not have the company's key.",
+    run: () => act("submit", { amounts: Object.fromEntries(draft.map((p) => [p.id, drafts[p.id] ?? String(p.cents / 100)])) }),
+  };
+  if (failed.length && sum(failed) > s.balances.company) return {
+    who: "You are the company's bank", title: "The company is short of money. Issue some more", amount: "2000", go: "Issue the money",
+    text: "Everyone else has been paid already. " + failed.map((p) => p.name).join(", ") + " will be paid once there is enough.",
+    run: () => act("fund", { amount: $("amount").value }),
+  };
+  if (failed.length) return {
+    who: "You are Neema, the accountant", title: "Try the failed payments again", go: "Put them back in draft",
+    text: "Only the payments the network reported as failed go into the new run.", run: () => act("retry", {}),
+  };
+  return {
+    who: "You are the staff", title: s.payments.some((p) => p.returned) ? "That is the whole month" : "Everyone is paid. Open a payslip",
+    text: s.payments.some((p) => p.returned)
+      ? "Everyone was paid once, the extra money came back, and the company's books match the network."
+      : "Open Neema's payslip below. Her overtime was entered twice, so she can send $150 back. Then look at what an outsider sees.",
+  };
+}
+
+const words = { draft: "Draft", waiting: "Waiting for approval", sent: "Sent to the network", paid: "Paid", failed: "Not paid" };
+const reasons = { INSUFFICIENT_FUNDS: "the company did not have enough money" };
+
+function drawPayments(s) {
+  const now = JSON.stringify(s.payments);
+  if (now === shownPayments) return;
+  shownPayments = now;
+  $("payments").replaceChildren(...s.payments.map((p) => {
+    const row = el("li", null, { class: "row" });
+    const who = el("div");
+    who.append(el("h3", p.name), el("span", p.role, { class: "small muted" }));
+    let amount = el("div", money(p.cents), { class: "amount" });
+    if (p.status === "draft") {
+      amount = el("input", null, { id: "amount-" + p.id, inputmode: "decimal", autocomplete: "off", "aria-label": "Dollars for " + p.name });
+      amount.value = drafts[p.id] ?? (p.cents / 100).toFixed(2);
+      amount.addEventListener("input", () => { drafts[p.id] = amount.value; });
+    }
+    let text = words[p.status];
+    if (p.code) text += ": " + (reasons[p.code] || p.code);
+    if (p.returned) text += ", " + money(p.returned) + " sent back";
+    row.append(who, amount, el("span", text, { class: "status " + p.status }));
+    if (p.status === "paid") {
+      const actions = el("div", null, { class: "actions" });
+      const slip = el("button", "Open payslip", { id: "slip-" + p.id, "aria-label": "Open payslip of " + p.name });
+      slip.addEventListener("click", () => openSlip(p.id));
+      const outside = el("button", "What outsiders see", { id: "outside-" + p.id, "aria-label": "What outsiders see of the payment to " + p.name });
+      outside.addEventListener("click", () => showOutside(p.ref,
+        "The addresses and the amount are public. The name is not there, and the note is unreadable. Someone who learns whose address it is can see what that person was paid."));
+      actions.append(slip, outside);
+      row.append(actions);
+    }
+    return row;
+  }));
+}
+
+async function openSlip(id) {
+  fail();
+  try {
+    const { text } = await call("api/open", { id });
+    await refresh();
+    const p = state.play.payments.find((item) => item.id === id);
+    const form = el("form");
+    const label = el("label", "Send back, in dollars");
+    const amount = el("input", null, { inputmode: "decimal", autocomplete: "off", required: "" });
+    if (id === "neema") amount.value = "150";
+    const problem = el("p", null, { role: "alert", class: "failed" });
+    const send = el("button", "Send it back");
+    label.append(amount);
+    form.append(label, send);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      send.disabled = true;
+      problem.textContent = "";
+      try {
+        await call("api/refund", { id, amount: amount.value });
+        $("dialog").close();
+        await refresh();
+      } catch (error) {
+        problem.textContent = error.message;
+      }
+      send.disabled = false;
+    });
+    openDialog(p.name + "'s phone", el("p", "You received " + money(p.cents) + ". Only this phone can read the note:"),
+      el("p", text, { class: "slip" }), el("p", "Paid too much? Money sent back is linked to this payment.", { class: "small muted" }), form, problem);
+  } catch (error) {
+    fail(error);
+  }
+}
+
+function draw(s) {
+  $("funded").textContent = money(s.funded);
+  $("company").textContent = money(s.balances.company);
+  $("books").textContent = money(s.expected);
+  drawPayments(s);
+}
+
+return { next: nextStep, draw };
+})();
+</script>

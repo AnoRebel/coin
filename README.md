@@ -123,15 +123,15 @@ arne faucet --address arce-devnet1... --wait
 # docker run --rm -p 8081:8081 ghcr.io/anorebel/coin-python:0.4.0, then ARNE_API=http://127.0.0.1:8081
 ```
 
-To see a whole business process, run the payday simulation: a small company's
-payroll on a real local node, from deposit to encrypted payslip. From a checkout,
-after `make install`:
+To see a whole business process, run the seven simulations, from a payroll to a
+cooperative's vote, each on its own real local node. From a checkout, after
+`make install`:
 
 ```sh
-go run ./examples/payday      # then open http://127.0.0.1:8090
+go run ./examples/usecases    # then open http://127.0.0.1:8090
 ```
 
-The [use-case guide](docs/use-cases.md) explains it and other scenarios.
+The [use-case guide](docs/use-cases.md) explains them and other scenarios.
 
 `devnet` produces blocks in-process. To run the same ledger under CometBFT
 consensus, with Go and Python validators side by side, use `arned start`; see

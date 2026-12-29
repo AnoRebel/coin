@@ -1,0 +1,43 @@
+<section class="panel" aria-labelledby="public-title">
+<h2 id="public-title">What everyone can see</h2>
+<dl class="money">
+<div><dt>The company's ordinary account</dt><dd id="public"></dd></div>
+<div><dt>In the private pool, from everybody</dt><dd id="pool"></dd></div>
+<div><dt>The landlord's account</dt><dd id="rent"></dd></div>
+</dl>
+<h2>What only Grace, the treasurer, can see</h2>
+<dl class="money">
+<div><dt>The company's money in the pool</dt><dd id="private"></dd></div>
+</dl>
+<h2>What the lender has</h2>
+<p><span id="proof"></span></p>
+<p class="small muted">In this story nobody else uses the pool, so it is easy to guess who the money belongs to. The pool hides amounts, not that a payment was made, and it hides more when more people use it.</p>
+</section>
+<script>
+"use strict";
+window.scene = (() => {
+const grace = "You are Grace, the treasurer", lender = "You are Savanna Bank, the lender";
+
+function next({ step, refused }) {
+  if (!step.deposit) return todo(grace, "Move the company's money into the private pool", "Move $15,000.00", "The company's balance is public now. Every supplier and competitor can read it.", "deposit");
+  if (!step.send) return todo(grace, "Pay the designer privately", "Pay $2,000.00", "The designer gave you two keys. Nobody else will see the amount. Making the proof takes a few seconds.", "send");
+  if (!refused["lie FALSE"]) return todo(grace, "Tell the lender you have $20,000", "Prove at least $20,000", "The lender wants proof of $10,000. Why not try a better number first? You have $13,000.", "lie");
+  if (!step.prove) return todo(grace, "Prove that you have at least $10,000", "Make the proof", "That is true, and it is all the lender asked for. The lender gave you a few words to put into the proof.", "prove");
+  if (!step.check) return todo(lender, "Check the proof", "Check it", "You have a file from Grace. You do not know the balance, and you do not have to believe Grace.", "check");
+  if (!refused["reuse INVALID"]) return todo("You are another lender", "Use the proof that Grace made for the bank", "Check the same file", "Somebody passed the file on to you. You asked for a proof with your own words in it.", "reuse");
+  if (!step.spend) return todo(grace, "Pay the rent", "Pay $4,000.00", "The company goes on working. After this it has $9,000.", "spend");
+  if (!refused["late INVALID"]) return todo(lender, "Check the old proof again", "Check it", "The loan was delayed, and you take the same file out of the drawer.", "late");
+  return { who: "Everyone", title: "That is the whole story", text: "The lender learned one thing: at that moment, the company had at least $10,000. The balance never left Grace's computer." };
+}
+
+function draw(s) {
+  for (const id of ["public", "pool", "rent", "private"]) $(id).textContent = money(s[id]);
+  if (s.refused["late INVALID"]) status($("proof"), "A proof that no longer counts", "bad");
+  else if (s.step.check) status($("proof"), "Knows it is at least $10,000", "good");
+  else if (s.step.prove) status($("proof"), "A proof of " + (s.bytes / 1024).toFixed(0) + " KB, not checked yet", "soon");
+  else status($("proof"), "Nothing yet", "muted");
+}
+
+return { next, draw };
+})();
+</script>
