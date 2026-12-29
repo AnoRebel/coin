@@ -466,6 +466,9 @@ The Python CLI has the same four commands
 (`uv run arne escrow ...`). Add `--wait` to print the receipt; without it the
 command prints only the transaction hash.
 
+If you are the beneficiary, check the amount, asset, arbiter, and timeout with
+`arned escrow show` before you start work.
+
 Rules:
 
 - The amount leaves the payer's spendable balance immediately.

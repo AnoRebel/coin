@@ -58,7 +58,11 @@ func command(ctx context.Context, l *stage.Launch) error {
 		return errors.New("testnet init did not print a start command")
 	}
 	start, _, _ = strings.Cut(start, "\n")
-	args := append([]string{"start"}, strings.Fields(start)...)
+	// The path may contain spaces, so it is put back after the split.
+	args := append([]string{"start"}, strings.Fields(strings.ReplaceAll(start, root, "\x00"))...)
+	for i := range args {
+		args[i] = strings.ReplaceAll(args[i], "\x00", root)
+	}
 	// The rest is as for the devnet: address, log level, and webhook. The last
 	// value of a flag counts.
 	for i := 0; i+1 < len(l.Args); i++ {

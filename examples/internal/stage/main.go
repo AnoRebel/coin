@@ -40,7 +40,7 @@ func Main(name string, scenes ...Scene) {
 		flag.PrintDefaults()
 	}
 	flag.Parse()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	chosen, err := choose(scenes, flag.Args())
 	if err == nil {

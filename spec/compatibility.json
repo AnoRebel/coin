@@ -60,6 +60,18 @@
       "grpc_api": "arne.v1",
       "interoperates_with": [],
       "notes": "Breaking consensus rules: upgrade all validators together. Batch items can carry a memo and are recorded and refunded one by one, and an account can have one shielded transaction pending, with its next nonce. The full list is under \"Changes in 0.4.0\" above. It also closes ways in which the bank connector could pay a message twice, so upgrade connectors of 0.3.0 and earlier. No storage migration is needed. Before upgrading: take a backup and empty the connector inbox. Connect the connector to an upgraded node. If you used both `connector run` and `connector settle`, choose one payment journal or join the two as docs/connectors.md describes."
+    },
+    {
+      "version": "0.4.1",
+      "protocol": "arne/1",
+      "tx_version": 1,
+      "schema_version": 2,
+      "rest_api": "v1",
+      "grpc_api": "arne.v1",
+      "interoperates_with": [
+        "0.4.0"
+      ],
+      "notes": "Bug fixes and examples, with no change to consensus rules, storage, or formats, so validators can upgrade one at a time from 0.4.0. Publishing a channel message with the Go or Python SDK now works against Go nodes; before, it always failed. Programs whose first wallet operations run at the same moment no longer risk having a valid recovery phrase refused, or in Go a crash. New: `go run ./examples/usecases` plays every documented use case on a local node."
     }
   ]
 }

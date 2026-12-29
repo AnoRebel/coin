@@ -147,6 +147,8 @@ func startNode(ctx context.Context, scene Scene, l *Launch, bank, hook, hookSeed
 	}
 	l.Address = probe.Addr().String()
 	probe.Close()
+	// Other users of this computer can read a command line. These keys are thrown
+	// away with the network; never pass real ones like this.
 	l.Args = []string{"devnet", "--ephemeral", "--log-level", "error", "--listen", l.Address,
 		"--mnemonic", l.Mnemonic, "--webhook", hook, "--webhook-key", hookSeed}
 	if scene.Command != nil {

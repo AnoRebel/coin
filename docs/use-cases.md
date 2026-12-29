@@ -326,6 +326,10 @@ ESCROW=$(curl -s "$ARNE_API/v1/transactions/<create-tx-hash>" | python3 -c \
 arned escrow show --id "$ESCROW"
 ```
 
+The seller should run `arned escrow show` too, before starting work, and check the
+amount, the asset, the arbiter, and the timeout. The arbiter can send the money back
+at any time, so it must be somebody the seller trusts as well.
+
 Then close it **one** way:
 
 ```sh

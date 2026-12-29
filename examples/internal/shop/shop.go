@@ -231,10 +231,13 @@ func (a *app) Book(receipt arne.Receipt, how string) {
 		case e.Type == "refund" && a.order != nil && e.Attrs["refund_of"] == a.order.Payment:
 			a.order.Returned += cents
 			title, text = stage.Money(cents)+" went back to Baraka", "The shop's books and the network agree on what was kept."
-		case e.Type == "subscription_created" && e.Attrs["payee"] == a.shop.Address:
+		// Anyone can name the shop as payee, in any asset: check who pays, and the terms.
+		case e.Type == "subscription_created" && e.Attrs["payee"] == a.shop.Address &&
+			e.Attrs["payer"] == a.shopper.Address && e.Attrs["asset"] == stage.Dollars &&
+			e.Attrs["amount_per_period"] == fmt.Sprint(box) && e.Attrs["period"] == fmt.Sprint(month):
 			a.plan = e.Attrs["id"]
 			title, text = "The subscription is active", "The limits are part of the network's record, so the shop cannot change them."
-		case e.Type == "subscription_charged" && e.Attrs["id"] == a.plan:
+		case e.Type == "subscription_charged" && e.Attrs["id"] == a.plan && e.Attrs["asset"] == stage.Dollars:
 			a.charged += cents
 			title, text = stage.Money(cents)+" was taken for the coffee box", "The result shows what is left of the total limit."
 		case e.Type == "subscription_cancelled" && e.Attrs["id"] == a.plan:

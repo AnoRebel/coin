@@ -57,6 +57,8 @@ For complete integrations in Go, read the
 system that prepares and approves a run, pays it as a batch with encrypted memos,
 tries only the failed rows again, and matches refunds. `examples/internal/shop` is
 a shop with payment requests, refunds, and a subscription.
+Anyone can create a subscription that names you as payee, in any asset, so check the
+payer, the asset, and the terms before you book one, as the shop does.
 `examples/internal/bank` runs the ISO 20022 connector and loses its connection on
 purpose. `examples/internal/stage` holds what they share: checking webhook signatures,
 booking each result once, and never signing a payment twice when a reply is lost.
@@ -169,7 +171,9 @@ submits each charge.
 1. The payer signs `create_subscription` with `payee`, `asset`,
    `amount_per_period`, `period` seconds, and `total_cap`, plus optional
    `expires_at`. Obtain the ID from `subscription_created`; do not derive it
-   from your own nonce unless you just signed the transaction.
+   from your own nonce unless you just signed the transaction. Check its
+   `payer`, `asset`, `amount_per_period`, and `period` against your order:
+   anyone can create a subscription that names you as payee.
 2. At each billing point the payee signs `charge_subscription` with that `id`
    and the amount due. The ledger enforces both caps and the expiry.
 3. Reconcile `subscription_charged`: it reports `charged_period`,

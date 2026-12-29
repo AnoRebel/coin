@@ -30,16 +30,16 @@ class MnemonicError(ValueError):
 
 
 def _load_words() -> None:
-    global _WORDS
+    global _WORDS, _INDEX
     if _WORDS is not None:
         return
     path = Path(__file__).with_name("bip39_english.txt")
     words = path.read_text(encoding="utf-8").split()
     if len(words) != 2048:
         raise MnemonicError("wordlist must contain 2048 words")
+    # _WORDS last: another thread takes it as the sign that both are complete.
+    _INDEX = {word: i for i, word in enumerate(words)}
     _WORDS = words
-    for i, word in enumerate(words):
-        _INDEX[word] = i
 
 
 def mnemonic_from_entropy(entropy: bytes) -> str:
