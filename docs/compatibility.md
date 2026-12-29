@@ -6,7 +6,7 @@ informational; these three identifiers decide whether components interoperate.
 
 | Component | Current |
 | --- | --- |
-| Release | `0.4.0` |
+| Release | `0.4.1` |
 | Protocol | `arne/1` |
 | Transaction envelope | `1` |
 | Storage schema | `2` |
@@ -130,6 +130,7 @@ networks are supported.
 <!-- matrix:begin -->
 | Release | Protocol | Transaction | Storage schema | REST | gRPC | Interoperates with |
 | --- | --- | --- | --- | --- | --- | --- |
+| `0.4.1` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | `0.4.0` |
 | `0.4.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.3.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.2.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
@@ -137,6 +138,7 @@ networks are supported.
 | `0.1.1` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.1.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 
+- **0.4.1**: Bug fixes and examples, with no change to consensus rules, storage, or formats, so validators can upgrade one at a time from 0.4.0. Publishing a channel message with the Go or Python SDK now works against Go nodes; before, it always failed. Programs whose first wallet operations run at the same moment no longer risk having a valid recovery phrase refused, or in Go a crash. New: `go run ./examples/usecases` plays every documented use case on a local node.
 - **0.4.0**: Breaking consensus rules: upgrade all validators together. Batch items can carry a memo and are recorded and refunded one by one, and an account can have one shielded transaction pending, with its next nonce. The full list is under "Changes in 0.4.0" above. It also closes ways in which the bank connector could pay a message twice, so upgrade connectors of 0.3.0 and earlier. No storage migration is needed. Before upgrading: take a backup and empty the connector inbox. Connect the connector to an upgraded node. If you used both `connector run` and `connector settle`, choose one payment journal or join the two as docs/connectors.md describes.
 - **0.3.0**: Security release with breaking consensus rules: upgrade all validators together, and upgrade Python nodes that hold shielded funds first, because Python nodes up to 0.2.0 can accept a second spend of a shielded note. Afterwards compare state roots between nodes. The full list of changed rules is under "Changes in 0.3.0" above. No storage migration is needed, and existing accounts, memos, notes, and 32-byte keys keep working. New: hybrid post-quantum memo encryption, opt-in hybrid accounts (off until governance or the genesis enables them), a fee per shielded output, and a connector payment journal. Before upgrading: run `arned genesis review`, take a backup, empty the connector inbox, list every member's node ID in `--p2p-allowlist` on consortium networks, and give callers of the simulate endpoint a `write` key.
 - **0.2.0**: Breaking consensus arithmetic: governance tallies, voter caps, upgrade adoption, staking, rewards, slashing, fee splits, genesis supply checks, and mint caps are exact for all 64-bit amounts; Go nodes that wrapped previously can disagree on proposals above 9.2e15 total power, so validators must upgrade together. No storage schema, transaction format, or protocol identifier changed. Pre-upgrade checks: run `arned genesis review`; list past decided proposals whose total power exceeded 9.2e15 and coordinate an export and restart if any outcome changes; give `/rpc` submitters a `write` key (and workspace `payment.write` where configured); configure an EVM bridge limit for every asset; finish keyed retries before upgrading (idempotency scopes now use the full credential identity); and take a backup. Also breaking: `/rpc` `arne_sendRawTransaction` now requires the same authorization and is audited; over-cap genesis files are refused; Python rejects unaccepted origins and keyless admin routes outside devnet; a Python node with a mismatched store halts and must be restored from backup; the EVM bridge refuses assets with no configured limit. Upgrade all validators together and confirm state roots match afterwards.
