@@ -392,7 +392,10 @@ def serve_api(app: App, listen: str, rpc: str, grpc_listen: str = "") -> None:
     keys = parse_api_keys(os.environ.get("ARNE_API_KEYS", "").splitlines())
     api = create_app(
         app.node,
-        ApiConfig(devnet=app.node.cfg.devnet, peer_secret=peer_secret, api_keys=keys),
+        ApiConfig(
+            devnet=app.node.cfg.devnet, peer_secret=peer_secret, api_keys=keys,
+            allowed_origins=os.environ.get("ARNE_ALLOWED_ORIGINS", "").split(),
+        ),
     )
     # Logs go to stderr: stdout carries the bridge protocol.
     logging.basicConfig(stream=sys.stderr, level=logging.WARNING)

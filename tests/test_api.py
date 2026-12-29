@@ -732,6 +732,34 @@ def test_rpc_batch_rate_limit(monkeypatch) -> None:
     assert node.status()["mempool"] == 3
 
 
+def test_host_check() -> None:
+    """Mirrors TestHostCheck in Go."""
+    node, _ = make_node()
+
+    def refused(host: str, server: str = "http://127.0.0.1", **cfg) -> bool:
+        client = TestClient(create_app(node, ApiConfig(**cfg)), base_url=server)
+        response = client.get("/v1/status", headers={"Host": host})
+        return response.status_code == 403 and response.json()["error"]["code"] == "HOST_REJECTED"
+
+    allowed = {"devnet": True, "allowed_origins": ["https://node.example"]}
+    for host in (
+        "127.0.0.1:8080", "[::1]:8080", "[::1]", "localhost:8080", "node:8080",
+        "arne.default.svc.cluster.local:8080", "host.docker.internal:8080",
+        "Node.Example", "node.example:8443", "",
+    ):
+        assert not refused(host, **allowed), host
+    for host in (
+        "evil.example:8080", "127.0.0.1.evil.example", "localhost.evil.example",
+        "evil.example.", "node.example.evil.test",
+    ):
+        assert refused(host, **allowed), host
+    evil, public = "evil.example", "http://10.0.0.5"
+    assert refused(evil, public, devnet=True)
+    assert refused(evil)
+    assert not refused(evil, public)
+    assert not refused(evil, devnet=True, api_keys={"operator-key": ["admin"]})
+
+
 def test_origin_check() -> None:
     def new_client():
         node, keys = make_node()
