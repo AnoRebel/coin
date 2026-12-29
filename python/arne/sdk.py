@@ -154,8 +154,8 @@ class Client:
         return self._request("GET", "/v1/blocks", params=params or None)
 
     def publish_message(self, channel: str, message: dict[str, Any]) -> dict[str, Any]:
-        body = dict(message)
-        body["channel"] = channel
+        # The channel is in the path. A Go node refuses it in the body.
+        body = {k: v for k, v in message.items() if k != "channel"}
         return self._request(
             "POST", f"/v1/channels/{quote(channel, safe='')}/messages",
             content=json.dumps(body).encode(), content_type="application/json",
