@@ -13,6 +13,18 @@ informational; these three identifiers decide whether components interoperate.
 | REST API | `v1` |
 | gRPC API | `arne.v1` (`spec/proto/arne/v1/node.proto`) |
 
+## Changes since 0.4.1
+
+These are on `main` and not in a release yet. They do not change the network rules.
+
+- A node without credentials that is a devnet, or is reached over loopback, refuses
+  requests that name a public host it does not know, with `403 HOST_REJECTED`. If a
+  proxy serves such a node under a public name, start it with
+  `--allow-origin https://<that name>`. Nodes with an API key, OIDC or a client CA are
+  unaffected.
+- `arned start --app-cmd` passes `--allow-origin` on to the Python API instead of
+  refusing it.
+
 ## Changes in 0.4.0
 
 The first two are rules that every validator must share, so `0.4.0` nodes cannot run on

@@ -116,7 +116,7 @@ func TestAdminRoutesRequireAuthOutsideDevnet(t *testing.T) {
 	n, _ = newTestNode(t, 0)
 	produce = httptest.NewRequest(http.MethodPost, "/v1/blocks/produce", nil)
 	recorder = httptest.NewRecorder()
-	New(n, Config{Devnet: true}).ServeHTTP(recorder, produce)
+	New(n, testDevnet).ServeHTTP(recorder, produce)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("devnet produce: %d %s", recorder.Code, recorder.Body)
 	}

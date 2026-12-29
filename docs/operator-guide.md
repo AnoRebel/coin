@@ -56,7 +56,7 @@ Flags:
 | `--tls-cert` | none | TLS certificate chain for the API; requires `--tls-key` |
 | `--tls-key` | none | TLS private key for the API |
 | `--tls-client-ca` | none | Client CA bundle; a verified certificate grants admin |
-| `--allow-origin` | none | Repeatable CORS allowlist entry |
+| `--allow-origin` | none | Repeatable CORS allowlist entry; also names the node's own public address, see `HOST_REJECTED` below |
 | `--rate-limit` | 200 | Requests/second per credential, or per IP when anonymous; 0 disables |
 | `--keep-blocks` | 0 | Keep only the newest N ledger blocks; 0 archives all |
 | `--webhook` | none | Repeatable webhook endpoint URL |
@@ -435,6 +435,14 @@ The Python node does the same on open and exposes `arne migrate --data-dir DIR
   `Origin` header, such as the CLI or a server integration, is unaffected. An
   origin in `--allow-origin` may therefore write as well as read: add only
   origins you control.
+- A website can point its own name at your computer, and a browser then treats a
+  node there as part of that site. So a node without credentials that is a devnet,
+  or is reached over loopback, answers only to an IP address, `localhost`, a name
+  without dots, and names ending in `.localhost`, `.local` or `.internal`. Any other
+  name gets `403 HOST_REJECTED`. If you serve such a node under a public name, for
+  example through a proxy on the same machine, add
+  `--allow-origin https://node.example.com`. The Helm chart does this for
+  `ingress.host`.
 - The workspace page keeps its API key in `sessionStorage`, not a cookie, so a
   new tab starts signed out and closing the tab forgets the key.
 - `--workspace <file>` enables workspace roles. Every request then needs an API

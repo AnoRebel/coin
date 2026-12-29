@@ -190,11 +190,14 @@ func startCmd() *cobra.Command {
 				if _, err := parseAPIKeys(apiKeySpecs); err != nil {
 					return err
 				}
+				if err := (api.Config{AllowedOrigins: allowedOrigins}).Validate(); err != nil {
+					return err
+				}
 				return runExternalApp(externalApp{
 					cfg: cfg, command: appCmd, network: appGenesis.Network, chain: appGenesis.Chain,
 					home: home, apiAddr: apiAddr, rpcAddr: rpcAddr, mnemonic: mnemonic,
 					otlpEndpoint: otlpEndpoint, created: created, signerAddr: signerAddr, grpcAddr: grpcAddr,
-					apiKeys: apiKeySpecs, policy: policy,
+					apiKeys: apiKeySpecs, allowedOrigins: allowedOrigins, policy: policy,
 				})
 			}
 
@@ -472,7 +475,7 @@ func startCmd() *cobra.Command {
 // configures the in-process node.
 var appFlags = map[string]bool{
 	"app-cmd": true, "home": true, "network": true, "profile": true, "mnemonic": true,
-	"listen": true, "rpc": true, "p2p": true, "grpc-listen": true, "api-key": true,
+	"listen": true, "rpc": true, "p2p": true, "grpc-listen": true, "api-key": true, "allow-origin": true,
 	"p2p-allowlist": true, "p2p-advertise": true, "p2p-outbound-only": true,
 	"p2p-relay": true, "p2p-anchor": true, "block-interval": true, "ephemeral": true,
 	"otlp-endpoint": true, "priv-validator-laddr": true,

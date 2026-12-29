@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -108,6 +110,7 @@ func newServer(n *node.Node, cfg Config) (*Server, *echo.Echo) {
 	if cfg.Metrics != nil {
 		e.Use(s.metricsMiddleware)
 	}
+	e.Use(s.hostCheck)
 	e.Use(s.authenticate)
 	e.Use(s.limitMiddleware)
 	e.Use(s.corsMiddleware)
@@ -242,6 +245,47 @@ func (s *Server) page(c *echo.Context, html []byte) error {
 	c.Response().Header().Set("Cache-Control", "no-store")
 	return c.Blob(http.StatusOK, "text/html; charset=utf-8",
 		[]byte(strings.ReplaceAll(string(html), "{{nonce}}", nonce)))
+}
+
+// hostCheck stops a website from pointing its own name at a node on this
+// computer: the browser would treat the node as part of that site, so neither
+// CORS nor originCheck would apply. Only a node without credentials is at risk,
+// because the site cannot know a key.
+func (s *Server) hostCheck(next echo.HandlerFunc) echo.HandlerFunc {
+	return func(c *echo.Context) error {
+		request := c.Request()
+		if !s.auth.enabled() && (s.cfg.Devnet || overLoopback(request)) && !s.localHost(request.Host) {
+			return &apiError{status: http.StatusForbidden, code: "HOST_REJECTED",
+				msg: "open this node by its IP address or localhost, or list its public address in --allow-origin"}
+		}
+		return next(c)
+	}
+}
+
+func overLoopback(request *http.Request) bool {
+	addr, ok := request.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	return ok && addr.IP.IsLoopback()
+}
+
+// localHost reports whether a Host header is one that no website can own: an IP
+// address, a name without dots such as a container's, or a reserved suffix. The
+// hosts in AllowedOrigins count as well.
+func (s *Server) localHost(host string) bool {
+	name := strings.ToLower((&url.URL{Host: host}).Hostname())
+	if !strings.Contains(name, ".") || net.ParseIP(name) != nil {
+		return true
+	}
+	for _, suffix := range []string{".localhost", ".local", ".internal"} {
+		if strings.HasSuffix(name, suffix) {
+			return true
+		}
+	}
+	for _, allowed := range s.cfg.AllowedOrigins {
+		if origin, err := url.Parse(allowed); err == nil && strings.EqualFold(origin.Hostname(), name) {
+			return true
+		}
+	}
+	return false
 }
 
 // originCheck refuses a state-changing request that a browser sent from another

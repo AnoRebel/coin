@@ -20,7 +20,7 @@ func (r *failReader) Read([]byte) (int, error) {
 
 func TestBodyLimitEarlyRefusal(t *testing.T) {
 	n, _ := newTestNode(t, 0)
-	e := New(n, Config{Devnet: true})
+	e := New(n, testDevnet)
 
 	for _, path := range []string{"/v1/transactions", "/v1/faucet", "/rpc"} {
 		reader := &failReader{}

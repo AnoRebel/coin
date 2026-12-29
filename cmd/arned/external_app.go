@@ -27,7 +27,7 @@ type externalApp struct {
 	apiAddr, rpcAddr, mnemonic, otlpEndpoint string
 	signerAddr, grpcAddr                     string
 	created                                  bool
-	apiKeys                                  []string
+	apiKeys, allowedOrigins                  []string
 	policy                                   p2p.Config
 }
 
@@ -51,6 +51,11 @@ func runExternalApp(x externalApp) error {
 	}
 	if len(x.apiKeys) > 0 {
 		if err := os.Setenv("ARNE_API_KEYS", strings.Join(x.apiKeys, "\n")); err != nil {
+			return err
+		}
+	}
+	if len(x.allowedOrigins) > 0 {
+		if err := os.Setenv("ARNE_ALLOWED_ORIGINS", strings.Join(x.allowedOrigins, " ")); err != nil {
 			return err
 		}
 	}

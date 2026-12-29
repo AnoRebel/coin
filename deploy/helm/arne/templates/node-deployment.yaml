@@ -39,6 +39,10 @@ spec:
           args:
             {{- toYaml .Values.node.command | nindent 12 }}
             {{- toYaml .Values.node.args | nindent 12 }}
+            {{- if .Values.ingress.enabled }}
+            - --allow-origin
+            - {{ printf "https://%s" .Values.ingress.host | quote }}
+            {{- end }}
             {{- with .Values.node.tls.secretName }}
             - --tls-cert
             - /tls/tls.crt

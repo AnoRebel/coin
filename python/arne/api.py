@@ -11,6 +11,7 @@ import base64
 import binascii
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
@@ -21,6 +22,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from queue import Empty
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Header, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -151,6 +153,30 @@ def _allowed_origin(request: Request, origin: str, allowed: list[str]) -> bool:
     if proto in ("http", "https"):
         scheme = proto
     return origin == f"{scheme}://{request.headers.get('host', '')}"
+
+
+def _local_host(host: str, allowed: list[str]) -> bool:
+    """Whether a Host header is one that no website can own: an IP address, a name
+    without dots such as a container's, or a reserved suffix. The hosts in
+    allowed count as well (mirrors localHost in Go)."""
+    try:
+        name = urlsplit(f"//{host}").hostname or ""
+    except ValueError:
+        return False
+    if "." not in name or name.endswith((".localhost", ".local", ".internal")):
+        return True
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        return any(urlsplit(origin).hostname == name for origin in allowed)
+
+
+def _over_loopback(request: Request) -> bool:
+    try:
+        return ipaddress.ip_address((request.scope.get("server") or ("",))[0]).is_loopback
+    except ValueError:
+        return False
 
 
 class BodyLimitMiddleware:
@@ -435,6 +461,19 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
             raise
 
     async def guard_inner(request: Request, call_next):
+        # A website can point its own name at a node on this computer, and the
+        # browser would then treat the node as part of that site. Only a node
+        # without keys is at risk, because the site cannot know a key.
+        if (
+            not config.api_keys
+            and (config.devnet or _over_loopback(request))
+            and not _local_host(request.headers.get("host", ""), config.allowed_origins)
+        ):
+            return error_response(
+                403, "HOST_REJECTED",
+                "open this node by its IP address or localhost, or list its public "
+                "address in --allow-origin",
+            )
         origin = request.headers.get("origin", "")
         if (
             request.method not in ("GET", "HEAD", "OPTIONS")
