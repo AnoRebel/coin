@@ -160,8 +160,11 @@ def _host_allowed(request: Request, origins: list[str]) -> bool:
     the origins. Away from loopback it may also be a name that no website on the
     internet can own, because containers and clusters use them (mirrors
     hostcheck.Allowed in Go)."""
+    host = request.headers.get("host", "")
+    if any(c in host for c in "/?#@%"):
+        return False
     try:
-        name = urlsplit(f"//{request.headers.get('host', '')}").hostname or ""
+        name = urlsplit(f"//{host}").hostname or ""
     except ValueError:
         return False
     name = name.removesuffix(".")

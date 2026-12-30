@@ -756,6 +756,7 @@ def test_host_check() -> None:
         (False, False, [
             "evil.example:8080", "127.0.0.1.evil.example", "localhost.evil.example",
             "evil.example.", "evil.svc.example", "node.example.evil.test", "arne.default",
+            "evil@localhost", "localhost/evil.example", "localhost#.evil.example",
         ]),
     ]
     for loopback, network, hosts in cases:
