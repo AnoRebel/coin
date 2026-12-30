@@ -114,7 +114,7 @@ func TestHostCheck(t *testing.T) {
 	}
 	allowed := Config{Devnet: true, AllowedOrigins: []string{"https://node.example"}}
 	for _, host := range []string{"127.0.0.1:8080", "[::1]:8080", "[::1]", "localhost:8080", "node:8080",
-		"arne.default.svc.cluster.local:8080", "host.docker.internal:8080", "Node.Example", "node.example:8443", ""} {
+		"arne.default.svc.cluster.local:8080", "arne.default.svc", "arne.default.svc.cluster.local.", "host.docker.internal:8080", "Node.Example", "node.example:8443", ""} {
 		if refused(allowed, true, host) {
 			t.Errorf("host %q was refused", host)
 		}

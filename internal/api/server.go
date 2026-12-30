@@ -267,15 +267,15 @@ func overLoopback(request *http.Request) bool {
 	return ok && addr.IP.IsLoopback()
 }
 
-// localHost reports whether a Host header is one that no website can own: an IP
-// address, a name without dots such as a container's, or a reserved suffix. The
-// hosts in AllowedOrigins count as well.
+// localHost reports whether a Host header is one that no website on the internet
+// can own: an IP address, a name without dots such as a container's, or a suffix
+// that is not public. The hosts in AllowedOrigins count as well.
 func (s *Server) localHost(host string) bool {
-	name := strings.ToLower((&url.URL{Host: host}).Hostname())
+	name := strings.TrimSuffix(strings.ToLower((&url.URL{Host: host}).Hostname()), ".")
 	if !strings.Contains(name, ".") || net.ParseIP(name) != nil {
 		return true
 	}
-	for _, suffix := range []string{".localhost", ".local", ".internal"} {
+	for _, suffix := range []string{".localhost", ".local", ".internal", ".svc"} {
 		if strings.HasSuffix(name, suffix) {
 			return true
 		}

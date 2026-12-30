@@ -39,7 +39,7 @@ spec:
           args:
             {{- toYaml .Values.node.command | nindent 12 }}
             {{- toYaml .Values.node.args | nindent 12 }}
-            {{- if .Values.ingress.enabled }}
+            {{- if and .Values.ingress.enabled (not (hasPrefix "*" .Values.ingress.host)) }}
             - --allow-origin
             - {{ printf "https://%s" .Values.ingress.host | quote }}
             {{- end }}

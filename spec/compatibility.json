@@ -72,6 +72,19 @@
         "0.4.0"
       ],
       "notes": "Bug fixes and examples, with no change to consensus rules, storage, or formats, so validators can upgrade one at a time from 0.4.0. Publishing a channel message with the Go or Python SDK now works against Go nodes; before, it always failed. Programs whose first wallet operations run at the same moment no longer risk having a valid recovery phrase refused, or in Go a crash. New: `go run ./examples/usecases` plays every documented use case on a local node."
+    },
+    {
+      "version": "0.4.2",
+      "protocol": "arne/1",
+      "tx_version": 1,
+      "schema_version": 2,
+      "rest_api": "v1",
+      "grpc_api": "arne.v1",
+      "interoperates_with": [
+        "0.4.0",
+        "0.4.1"
+      ],
+      "notes": "A security fix for nodes without credentials, with no change to consensus rules, storage, or formats, so validators can upgrade one at a time from 0.4.0 or 0.4.1. A website could point its own name at such a node on a visitor's computer and use it. A devnet, or a node reached over loopback, now refuses host names it does not know with 403 HOST_REJECTED. If a proxy serves such a node under a public name, start it with `--allow-origin https://<that name>`; the Helm chart does this for its ingress host, unless that is a wildcard. Python validators started with `--app-cmd` accept `--allow-origin` as well."
     }
   ]
 }

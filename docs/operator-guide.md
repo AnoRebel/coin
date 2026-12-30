@@ -438,11 +438,20 @@ The Python node does the same on open and exposes `arne migrate --data-dir DIR
 - A website can point its own name at your computer, and a browser then treats a
   node there as part of that site. So a node without credentials that is a devnet,
   or is reached over loopback, answers only to an IP address, `localhost`, a name
-  without dots, and names ending in `.localhost`, `.local` or `.internal`. Any other
-  name gets `403 HOST_REJECTED`. If you serve such a node under a public name, for
+  without dots, and names ending in `.localhost`, `.local`, `.internal` or `.svc`. Any
+  other name gets `403 HOST_REJECTED`. If you serve such a node under a public name, for
   example through a proxy on the same machine, add
   `--allow-origin https://node.example.com`. The Helm chart does this for
-  `ingress.host`.
+  `ingress.host`, unless that is a wildcard: then list each name in `node.args`. In a
+  cluster, `<service>.<namespace>` also needs listing; `<service>.<namespace>.svc`
+  does not.
+- That rule does not cover everything. The local names above can be answered by
+  anyone who runs or shares the network you are on, and an open node on a real network, in a
+  container with a published port, is not checked at all: set `--api-key` in both
+  cases. The CometBFT RPC (`--rpc`) and the connector's metrics port do not check the
+  name either. A website could read chain and peer data, or settlement counts and
+  totals, from them and submit transactions that are already signed, but it cannot
+  sign one.
 - The workspace page keeps its API key in `sessionStorage`, not a cookie, so a
   new tab starts signed out and closing the tab forgets the key.
 - `--workspace <file>` enables workspace roles. Every request then needs an API
