@@ -156,14 +156,14 @@ def _allowed_origin(request: Request, origin: str, allowed: list[str]) -> bool:
 
 
 def _local_host(host: str, allowed: list[str]) -> bool:
-    """Whether a Host header is one that no website can own: an IP address, a name
-    without dots such as a container's, or a reserved suffix. The hosts in
-    allowed count as well (mirrors localHost in Go)."""
+    """Whether a Host header is one that no website on the internet can own: an IP
+    address, a name without dots such as a container's, or a suffix that is not
+    public. The hosts in allowed count as well (mirrors localHost in Go)."""
     try:
-        name = urlsplit(f"//{host}").hostname or ""
+        name = (urlsplit(f"//{host}").hostname or "").removesuffix(".")
     except ValueError:
         return False
-    if "." not in name or name.endswith((".localhost", ".local", ".internal")):
+    if "." not in name or name.endswith((".localhost", ".local", ".internal", ".svc")):
         return True
     try:
         ipaddress.ip_address(name)

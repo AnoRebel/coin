@@ -744,7 +744,8 @@ def test_host_check() -> None:
     allowed = {"devnet": True, "allowed_origins": ["https://node.example"]}
     for host in (
         "127.0.0.1:8080", "[::1]:8080", "[::1]", "localhost:8080", "node:8080",
-        "arne.default.svc.cluster.local:8080", "host.docker.internal:8080",
+        "arne.default.svc.cluster.local:8080", "arne.default.svc",
+        "arne.default.svc.cluster.local.", "host.docker.internal:8080",
         "Node.Example", "node.example:8443", "",
     ):
         assert not refused(host, **allowed), host

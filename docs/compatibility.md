@@ -6,19 +6,20 @@ informational; these three identifiers decide whether components interoperate.
 
 | Component | Current |
 | --- | --- |
-| Release | `0.4.1` |
+| Release | `0.4.2` |
 | Protocol | `arne/1` |
 | Transaction envelope | `1` |
 | Storage schema | `2` |
 | REST API | `v1` |
 | gRPC API | `arne.v1` (`spec/proto/arne/v1/node.proto`) |
 
-## Changes since 0.4.1
+## Changes in 0.4.2
 
-These are on `main` and not in a release yet. They do not change the network rules.
+These do not change the network rules, so validators can upgrade one at a time.
 
 - A node without credentials that is a devnet, or is reached over loopback, refuses
-  requests that name a public host it does not know, with `403 HOST_REJECTED`. If a
+  requests that name a host it does not know, with `403 HOST_REJECTED`. IP addresses,
+  `localhost`, names without dots and `<service>.<namespace>.svc` still work. If a
   proxy serves such a node under a public name, start it with
   `--allow-origin https://<that name>`. Nodes with an API key, OIDC or a client CA are
   unaffected.
@@ -142,6 +143,7 @@ networks are supported.
 <!-- matrix:begin -->
 | Release | Protocol | Transaction | Storage schema | REST | gRPC | Interoperates with |
 | --- | --- | --- | --- | --- | --- | --- |
+| `0.4.2` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | `0.4.0`, `0.4.1` |
 | `0.4.1` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | `0.4.0` |
 | `0.4.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.3.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
@@ -150,6 +152,7 @@ networks are supported.
 | `0.1.1` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.1.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 
+- **0.4.2**: A security fix for nodes without credentials, with no change to consensus rules, storage, or formats, so validators can upgrade one at a time from 0.4.0 or 0.4.1. A website could point its own name at such a node on a visitor's computer and use it. A devnet, or a node reached over loopback, now refuses host names it does not know with 403 HOST_REJECTED. If a proxy serves such a node under a public name, start it with `--allow-origin https://<that name>`; the Helm chart does this for its ingress host, unless that is a wildcard. Python validators started with `--app-cmd` accept `--allow-origin` as well.
 - **0.4.1**: Bug fixes and examples, with no change to consensus rules, storage, or formats, so validators can upgrade one at a time from 0.4.0. Publishing a channel message with the Go or Python SDK now works against Go nodes; before, it always failed. Programs whose first wallet operations run at the same moment no longer risk having a valid recovery phrase refused, or in Go a crash. New: `go run ./examples/usecases` plays every documented use case on a local node.
 - **0.4.0**: Breaking consensus rules: upgrade all validators together. Batch items can carry a memo and are recorded and refunded one by one, and an account can have one shielded transaction pending, with its next nonce. The full list is under "Changes in 0.4.0" above. It also closes ways in which the bank connector could pay a message twice, so upgrade connectors of 0.3.0 and earlier. No storage migration is needed. Before upgrading: take a backup and empty the connector inbox. Connect the connector to an upgraded node. If you used both `connector run` and `connector settle`, choose one payment journal or join the two as docs/connectors.md describes.
 - **0.3.0**: Security release with breaking consensus rules: upgrade all validators together, and upgrade Python nodes that hold shielded funds first, because Python nodes up to 0.2.0 can accept a second spend of a shielded note. Afterwards compare state roots between nodes. The full list of changed rules is under "Changes in 0.3.0" above. No storage migration is needed, and existing accounts, memos, notes, and 32-byte keys keep working. New: hybrid post-quantum memo encryption, opt-in hybrid accounts (off until governance or the genesis enables them), a fee per shielded output, and a connector payment journal. Before upgrading: run `arned genesis review`, take a backup, empty the connector inbox, list every member's node ID in `--p2p-allowlist` on consortium networks, and give callers of the simulate endpoint a `write` key.
