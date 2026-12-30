@@ -733,32 +733,37 @@ def test_rpc_batch_rate_limit(monkeypatch) -> None:
 
 
 def test_host_check() -> None:
-    """Mirrors TestHostCheck in Go."""
+    """Mirrors TestAllowed and TestHostCheck in Go."""
     node, _ = make_node()
 
-    def refused(host: str, server: str = "http://127.0.0.1", **cfg) -> bool:
-        client = TestClient(create_app(node, ApiConfig(**cfg)), base_url=server)
+    def allowed(host: str, server: str, **cfg) -> bool:
+        client = TestClient(create_app(node, ApiConfig(**cfg)), base_url=f"http://{server}")
         response = client.get("/v1/status", headers={"Host": host})
-        return response.status_code == 403 and response.json()["error"]["code"] == "HOST_REJECTED"
+        if response.status_code == 403:
+            assert response.json()["error"]["code"] == "HOST_REJECTED"
+        return response.status_code == 200
 
-    allowed = {"devnet": True, "allowed_origins": ["https://node.example"]}
-    for host in (
-        "127.0.0.1:8080", "[::1]:8080", "[::1]", "localhost:8080", "node:8080",
-        "arne.default.svc.cluster.local:8080", "arne.default.svc",
-        "arne.default.svc.cluster.local.", "host.docker.internal:8080",
-        "Node.Example", "node.example:8443", "",
-    ):
-        assert not refused(host, **allowed), host
-    for host in (
-        "evil.example:8080", "127.0.0.1.evil.example", "localhost.evil.example",
-        "evil.example.", "node.example.evil.test",
-    ):
-        assert refused(host, **allowed), host
-    evil, public = "evil.example", "http://10.0.0.5"
-    assert refused(evil, public, devnet=True)
-    assert refused(evil)
-    assert not refused(evil, public)
-    assert not refused(evil, devnet=True, api_keys={"operator-key": ["admin"]})
+    origins = ["https://node.example"]
+    cases = [
+        (True, True, [
+            "127.0.0.1:8080", "[::1]:8080", "[::1]", "localhost:8080", "localhost.",
+            "app.localhost", "Node.Example", "node.example:8443", "",
+        ]),
+        (False, True, [
+            "node:8080", "evil.local", "arne.default.svc",
+            "arne.default.svc.cluster.local.:8080", "host.docker.internal:8080",
+        ]),
+        (False, False, [
+            "evil.example:8080", "127.0.0.1.evil.example", "localhost.evil.example",
+            "evil.example.", "evil.svc.example", "node.example.evil.test", "arne.default",
+        ]),
+    ]
+    for loopback, network, hosts in cases:
+        for host in hosts:
+            assert allowed(host, "127.0.0.1", allowed_origins=origins) == loopback, host
+            assert allowed(host, "10.0.0.5", allowed_origins=origins) == network, host
+    assert not allowed("evil.example", "10.0.0.5", devnet=True)
+    assert allowed("evil.example", "10.0.0.5", api_keys={"operator-key": ["admin"]})
 
 
 def test_origin_check() -> None:

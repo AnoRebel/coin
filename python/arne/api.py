@@ -155,26 +155,29 @@ def _allowed_origin(request: Request, origin: str, allowed: list[str]) -> bool:
     return origin == f"{scheme}://{request.headers.get('host', '')}"
 
 
-def _local_host(host: str, allowed: list[str]) -> bool:
-    """Whether a Host header is one that no website on the internet can own: an IP
-    address, a name without dots such as a container's, or a suffix that is not
-    public. The hosts in allowed count as well (mirrors localHost in Go)."""
+def _host_allowed(request: Request, origins: list[str]) -> bool:
+    """Whether the Host header is an IP address, localhost, or the host of one of
+    the origins. Away from loopback it may also be a name that no website on the
+    internet can own, because containers and clusters use them (mirrors
+    hostcheck.Allowed in Go)."""
     try:
-        name = (urlsplit(f"//{host}").hostname or "").removesuffix(".")
+        name = urlsplit(f"//{request.headers.get('host', '')}").hostname or ""
     except ValueError:
         return False
-    if "." not in name or name.endswith((".localhost", ".local", ".internal", ".svc")):
+    name = name.removesuffix(".")
+    if name in ("", "localhost") or name.endswith(".localhost") or _is_ip(name):
         return True
-    try:
-        ipaddress.ip_address(name)
+    server = (request.scope.get("server") or ("",))[0]
+    loopback = _is_ip(server) and ipaddress.ip_address(server).is_loopback
+    if not loopback and ("." not in name or name.endswith((".local", ".internal", ".svc"))):
         return True
-    except ValueError:
-        return any(urlsplit(origin).hostname == name for origin in allowed)
+    return any(urlsplit(origin).hostname == name for origin in origins)
 
 
-def _over_loopback(request: Request) -> bool:
+def _is_ip(value: str) -> bool:
     try:
-        return ipaddress.ip_address((request.scope.get("server") or ("",))[0]).is_loopback
+        ipaddress.ip_address(value)
+        return True
     except ValueError:
         return False
 
@@ -464,11 +467,7 @@ def create_app(node: Node, config: ApiConfig | None = None) -> FastAPI:
         # A website can point its own name at a node on this computer, and the
         # browser would then treat the node as part of that site. Only a node
         # without keys is at risk, because the site cannot know a key.
-        if (
-            not config.api_keys
-            and (config.devnet or _over_loopback(request))
-            and not _local_host(request.headers.get("host", ""), config.allowed_origins)
-        ):
+        if not config.api_keys and not _host_allowed(request, config.allowed_origins):
             return error_response(
                 403, "HOST_REJECTED",
                 "open this node by its IP address or localhost, or list its public "
