@@ -15,6 +15,8 @@ var mdLink = regexp.MustCompile(`\]\(([^)\s]+)\)`)
 
 // TestDocumentationLinksResolve fails on a broken relative link or anchor so a
 // moved section cannot rot silently.
+var swallowsPage = regexp.MustCompile(`(?m)^\s*<([A-Z][A-Za-z]*\s*/?>|[a-z]+-[a-z-]+\s*/>)`)
+
 func TestDocumentationLinksResolve(t *testing.T) {
 	files, err := filepath.Glob("../docs/*.md")
 	if err != nil {
@@ -28,10 +30,18 @@ func TestDocumentationLinksResolve(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := string(raw)
+		// The site's parser takes everything after such a tag as its content.
+		if tag := swallowsPage.FindString(text); tag != "" {
+			t.Errorf("%s: %q hides the rest of the page on the docs site; use a lowercase tag and close it", file, strings.TrimSpace(tag))
+		}
 		for _, match := range mdLink.FindAllStringSubmatch(text, -1) {
 			target := match[1]
 			if isExternal(target) {
 				continue
+			}
+			// The site publishes only docs/, so a link out of it breaks there.
+			if strings.HasPrefix(target, "../") {
+				t.Errorf("%s: %q is not on the docs site; link to it on GitHub", file, target)
 			}
 			checkLink(t, file, target)
 		}

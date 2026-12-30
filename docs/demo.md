@@ -8,9 +8,9 @@ recipes. For end-to-end business scenarios built from these pieces, see
 [simulations](use-cases.md#see-it-run): seven stories you can click through, from a
 payroll to a cooperative's vote.
 
-<ClientOnly>
-  <demo-network />
-</ClientOnly>
+<client-only>
+  <demo-network></demo-network>
+</client-only>
 
 Nothing here is audited or suitable for real money.
 
