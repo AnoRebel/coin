@@ -92,51 +92,26 @@ func TestOriginCheckRejectsForeignWrites(t *testing.T) {
 	}
 }
 
-// testDevnet is an open devnet that accepts example.com, the host that httptest
-// puts on every request.
-var testDevnet = Config{Devnet: true, AllowedOrigins: []string{"https://example.com"}}
-
-// TestHostCheck checks that a website cannot reach a node on this computer by
-// pointing its own name at it, and that ordinary addresses keep working.
+// TestHostCheck checks when a node applies hostcheck, whose own test covers the
+// names.
 func TestHostCheck(t *testing.T) {
 	n, _ := newTestNode(t, 0)
-	refused := func(cfg Config, loopback bool, host string) bool {
-		request := httptest.NewRequest(http.MethodGet, "/v1/status", nil)
-		request.Host = host
-		ip := net.IPv4(10, 0, 0, 5)
-		if loopback {
-			ip = net.IPv4(127, 0, 0, 1)
-		}
-		request = request.WithContext(context.WithValue(request.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: ip, Port: 8080}))
-		w := httptest.NewRecorder()
-		New(n, cfg).ServeHTTP(w, request)
-		return errorCode(w.Body.Bytes()) == "HOST_REJECTED"
-	}
-	allowed := Config{Devnet: true, AllowedOrigins: []string{"https://node.example"}}
-	for _, host := range []string{"127.0.0.1:8080", "[::1]:8080", "[::1]", "localhost:8080", "node:8080",
-		"arne.default.svc.cluster.local:8080", "arne.default.svc", "arne.default.svc.cluster.local.", "host.docker.internal:8080", "Node.Example", "node.example:8443", ""} {
-		if refused(allowed, true, host) {
-			t.Errorf("host %q was refused", host)
-		}
-	}
-	for _, host := range []string{"evil.example:8080", "127.0.0.1.evil.example", "localhost.evil.example", "evil.example.", "node.example.evil.test"} {
-		if !refused(allowed, true, host) {
-			t.Errorf("host %q was accepted", host)
-		}
-	}
-	keys := map[string][]string{"operator-key": {"admin"}}
 	for _, c := range []struct {
-		name     string
-		cfg      Config
-		loopback bool
-		want     bool
+		name string
+		cfg  Config
+		want bool
 	}{
-		{"devnet in a container", Config{Devnet: true}, false, true},
-		{"open node on loopback", Config{}, true, true},
-		{"open public node", Config{}, false, false},
-		{"node with a key", Config{Devnet: true, APIKeys: keys}, true, false},
+		{"devnet", Config{Devnet: true}, true},
+		{"open node", Config{}, true},
+		{"open node with this public name", Config{AllowedOrigins: []string{"https://evil.example"}}, false},
+		{"node with a key", Config{Devnet: true, APIKeys: map[string][]string{"operator-key": {"admin"}}}, false},
 	} {
-		if got := refused(c.cfg, c.loopback, "evil.example"); got != c.want {
+		request := httptest.NewRequest(http.MethodGet, "/v1/status", nil)
+		request.Host = "evil.example"
+		request = request.WithContext(context.WithValue(request.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.IPv4(10, 0, 0, 5)}))
+		w := httptest.NewRecorder()
+		New(n, c.cfg).ServeHTTP(w, request)
+		if got := errorCode(w.Body.Bytes()) == "HOST_REJECTED"; got != c.want {
 			t.Errorf("%s: refused = %v, want %v", c.name, got, c.want)
 		}
 	}

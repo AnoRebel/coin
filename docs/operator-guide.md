@@ -91,7 +91,7 @@ Flags beyond the `devnet` set:
 | --- | --- | --- |
 | `--home` | `.arne` | CometBFT home: `config/`, `data/`, keys |
 | `--profile` | none | Network profile JSON: identity, genesis pin, seeds, release channel |
-| `--rpc` | `tcp://127.0.0.1:26657` | CometBFT RPC listen address |
+| `--rpc` | `tcp://127.0.0.1:26657` | CometBFT RPC listen address; refuses host names it does not know, see `HOST_REJECTED` below |
 | `--p2p` | `tcp://0.0.0.0:26656` | CometBFT P2P listen address |
 | `--block-interval` | `1s` | Consensus `timeout_commit` |
 | `--data-dir` | `<home>/app` | Pebble directory for ledger blocks/state |
@@ -436,22 +436,25 @@ The Python node does the same on open and exposes `arne migrate --data-dir DIR
   origin in `--allow-origin` may therefore write as well as read: add only
   origins you control.
 - A website can point its own name at your computer, and a browser then treats a
-  node there as part of that site. So a node without credentials that is a devnet,
-  or is reached over loopback, answers only to an IP address, `localhost`, a name
-  without dots, and names ending in `.localhost`, `.local`, `.internal` or `.svc`. Any
-  other name gets `403 HOST_REJECTED`. If you serve such a node under a public name, for
-  example through a proxy on the same machine, add
+  node there as part of that site. So an API without credentials, the CometBFT RPC
+  and the connector's metrics port refuse names they do not know, with
+  `403 HOST_REJECTED`:
+
+  | Reached over | Accepted names |
+  | --- | --- |
+  | Loopback (`127.0.0.1`, `::1`) | IP addresses, `localhost`, `*.localhost` |
+  | Any other address, such as a container's | The same, names without dots, and names ending in `.local`, `.internal` or `.svc` |
+
+  The hosts in `--allow-origin` are accepted as well, by the API and the RPC. If you
+  serve a node without credentials under a public name, start it with
   `--allow-origin https://node.example.com`. The Helm chart does this for
   `ingress.host`, unless that is a wildcard: then list each name in `node.args`. In a
   cluster, `<service>.<namespace>` also needs listing; `<service>.<namespace>.svc`
-  does not.
-- That rule does not cover everything. The local names above can be answered by
-  anyone who runs or shares the network you are on, and an open node on a real network, in a
-  container with a published port, is not checked at all: set `--api-key` in both
-  cases. The CometBFT RPC (`--rpc`) and the connector's metrics port do not check the
-  name either. A website could read chain and peer data, or settlement counts and
-  totals, from them and submit transactions that are already signed, but it cannot
-  sign one.
+  does not. The metrics port has no such list: scrape it by IP address, or by a name
+  from the table.
+- Containers need the extra names in the second row, but anyone who shares your
+  network can answer to them. Set `--api-key` on a node that runs in a container with
+  a published port if you use networks you do not trust.
 - The workspace page keeps its API key in `sessionStorage`, not a cookie, so a
   new tab starts signed out and closing the tab forgets the key.
 - `--workspace <file>` enables workspace roles. Every request then needs an API
@@ -685,7 +688,7 @@ change rather than finding it later.
 `web/a11y/check.mjs` runs axe-core over every view in all three themes at a
 desktop and a phone width, and fails on a violation or on horizontal page
 overflow. Run it against a devnet before changing a page; see
-[`web/README.md`](../web/README.md).
+[`web/README.md`](https://github.com/AnoRebel/coin/blob/main/web/README.md).
 
 Three themes (dark, light, high contrast), six materials, and three densities
 are switchable in the appearance menu and remembered per browser. The default

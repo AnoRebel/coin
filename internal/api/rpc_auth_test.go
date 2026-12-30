@@ -237,7 +237,7 @@ func TestRPCSubmitAuthorization(t *testing.T) {
 
 	t.Run("open devnet", func(t *testing.T) {
 		n, signer := newTestNode(t, 0)
-		e := New(n, testDevnet)
+		e := New(n, Config{Devnet: true})
 		_, raw := signedTransfer(t, signer, 0)
 		w := postRPC(t, e, rpcBody(t, "arne_sendRawTransaction", map[string]any{"tx": raw}), "")
 		var response rpcTestResponse
@@ -255,7 +255,7 @@ func TestRPCSubmitAuthorization(t *testing.T) {
 
 func TestRPCBatchRateLimit(t *testing.T) {
 	n, signer := newTestNode(t, 0)
-	s, e := newServer(n, testDevnet)
+	s, e := newServer(n, Config{Devnet: true})
 	frozen := time.Now()
 	s.lim = newLimiter(1, 3)
 	s.lim.now = func() time.Time { return frozen }

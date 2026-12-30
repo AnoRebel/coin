@@ -74,6 +74,7 @@ Point the SDKs and CLI at that address for local work.
 | `crypto/core` | Rust crypto core and its C ABI |
 | `internal/snapshot` | Full/incremental app-store snapshots with digests and restore |
 | `internal/indexer` | Optional Postgres read model with reorg-safe, idempotent writes |
+| `internal/hostcheck` | Refuses unknown host names on the API, CometBFT RPC, and connector metrics |
 | `internal/idem` | Optional Valkey/Redis idempotency store shared by API instances |
 | `internal/staking` | Validator lifecycle, stake, delegation, and epoch-boundary set changes |
 | `internal/slashing` | Equivocation verification, downtime penalties, reporter/burn/treasury splits |

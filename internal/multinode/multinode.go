@@ -23,6 +23,7 @@ import (
 	cmtproxy "github.com/cometbft/cometbft/proxy"
 	cmttypes "github.com/cometbft/cometbft/types"
 
+	"github.com/anorebel/coin/internal/consensus"
 	"github.com/anorebel/coin/internal/ledger"
 	"github.com/anorebel/coin/internal/node"
 	"github.com/anorebel/coin/internal/protocol"
@@ -92,6 +93,7 @@ func InitWithKeys(root, network string, count int, interval time.Duration, p2pBa
 		}
 		cfg.P2P.ListenAddress = fmt.Sprintf("tcp://127.0.0.1:%d", p2pPort)
 		cfg.RPC.ListenAddress = fmt.Sprintf("tcp://127.0.0.1:%d", rpcPort)
+		cfg.Consensus.PeerQueryMaj23SleepDuration = queryInterval
 		cfg.Consensus.TimeoutCommit = interval
 		cfg.P2P.AllowDuplicateIP = true
 		cfg.P2P.AddrBookStrict = false
@@ -182,7 +184,7 @@ func (c *Cluster) Start(makeApp func(index int) (abci.Application, func() error,
 			stopAll(started)
 			return nil, err
 		}
-		if err := cmtNode.Start(); err != nil {
+		if err := consensus.StartNode(cmtNode, nil); err != nil {
 			stopAll(started)
 			return nil, err
 		}
@@ -191,7 +193,18 @@ func (c *Cluster) Start(makeApp func(index int) (abci.Application, func() error,
 	return started, nil
 }
 
+// queryInterval is how long CometBFT's queryMaj23Routine sleeps, up to three
+// times, between checking that the node runs and reading its block store.
+const queryInterval = 100 * time.Millisecond
+
+// stopAll disconnects the peers first and gives that routine time to end. It
+// would otherwise read a closed store and crash this process, which outlives its
+// nodes.
 func stopAll(nodes []*cmtnode.Node) {
+	for _, n := range nodes {
+		_ = n.Switch().Stop()
+	}
+	time.Sleep(10 * queryInterval)
 	for _, n := range nodes {
 		n.Stop()
 	}

@@ -39,7 +39,7 @@ func TestPProfIsOptInAndAdminOnly(t *testing.T) {
 		t.Fatalf("code = %q (%v)", body.Error.Code, err)
 	}
 
-	if recorder := get(New(n, Config{PProf: true, Devnet: true, AllowedOrigins: testDevnet.AllowedOrigins}), ""); recorder.Code != http.StatusOK ||
+	if recorder := get(New(n, Config{PProf: true, Devnet: true}), ""); recorder.Code != http.StatusOK ||
 		!strings.Contains(recorder.Body.String(), "goroutine") {
 		t.Fatalf("devnet profile route: %d", recorder.Code)
 	}

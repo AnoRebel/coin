@@ -1,14 +1,18 @@
 package multinode_test
 
 import (
+	"context"
 	"encoding/hex"
+	"net/http"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	abci "github.com/cometbft/cometbft/abci/types"
 	cmtnode "github.com/cometbft/cometbft/node"
+	cmtrpc "github.com/cometbft/cometbft/rpc/client/http"
 
 	"github.com/anorebel/coin/internal/consensus"
 	"github.com/anorebel/coin/internal/multinode"
@@ -81,6 +85,51 @@ func TestTwoNodeDevnetFinalizesSameChain(t *testing.T) {
 
 	waitHeight(t, nodes, 3)
 	assertSameChain(t, nodes, 3)
+	assertRPC(t, cluster.Nodes[0].Config.RPC.ListenAddress)
+}
+
+// assertRPC checks that the RPC serves requests and event subscriptions, and
+// refuses a website that points its own name at it.
+func assertRPC(t *testing.T, address string) {
+	t.Helper()
+	for host, want := range map[string]int{"localhost": http.StatusOK, "evil.example": http.StatusForbidden} {
+		for _, path := range []string{"/status", "/websocket"} {
+			request, err := http.NewRequest(http.MethodGet, "http"+strings.TrimPrefix(address, "tcp")+path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			request.Host = host
+			response, err := http.DefaultClient.Do(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = response.Body.Close()
+			if refused := response.StatusCode == http.StatusForbidden; refused != (want == http.StatusForbidden) {
+				t.Errorf("%s as %s: status = %d", path, host, response.StatusCode)
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for range 2 { // two clients with the same query must not share a subscription
+		client, err := cmtrpc.New(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := client.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = client.Stop() }()
+		events, err := client.Subscribe(ctx, "test", "tm.event = 'NewBlock'")
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-events:
+		case <-ctx.Done():
+			t.Fatal("no block event")
+		}
+	}
 }
 
 func TestMixedGoPythonDevnetFinalizesSameChain(t *testing.T) {

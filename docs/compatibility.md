@@ -13,6 +13,19 @@ informational; these three identifiers decide whether components interoperate.
 | REST API | `v1` |
 | gRPC API | `arne.v1` (`spec/proto/arne/v1/node.proto`) |
 
+## Changes since 0.4.2
+
+These are on `main` and not in a release yet. They do not change the network rules.
+
+- Every API without credentials now refuses names it does not know. `0.4.2` checked
+  only devnets and nodes reached over loopback. If you serve such a node under a
+  public name, start it with `--allow-origin https://<that name>`.
+- The CometBFT RPC and the connector's metrics port check the name too. The RPC
+  accepts the hosts in `--allow-origin`; scrape metrics by IP address or local name.
+- Over loopback, only IP addresses, `localhost` and `*.localhost` are accepted. If
+  you reach a node by another name there, such as `host.docker.internal` or your
+  computer's own name, use one of those or list the name in `--allow-origin`.
+
 ## Changes in 0.4.2
 
 These do not change the network rules, so validators can upgrade one at a time.

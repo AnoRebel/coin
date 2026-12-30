@@ -26,6 +26,7 @@ import (
 	"github.com/anorebel/coin/internal/connector/iso20022"
 	"github.com/anorebel/coin/internal/connector/limits"
 	"github.com/anorebel/coin/internal/connector/settle"
+	"github.com/anorebel/coin/internal/hostcheck"
 	"github.com/anorebel/coin/internal/telemetry"
 	"github.com/anorebel/coin/sdk/go/arne"
 )
@@ -489,7 +490,7 @@ func runCmd() *cobra.Command {
 			if metricsAddr != "" {
 				mux := http.NewServeMux()
 				mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-				server := &http.Server{Addr: metricsAddr, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+				server := &http.Server{Addr: metricsAddr, Handler: hostcheck.Handler(mux, nil), ReadHeaderTimeout: 5 * time.Second}
 				go func() {
 					if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 						fmt.Fprintln(os.Stderr, "metrics:", err)

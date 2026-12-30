@@ -313,7 +313,7 @@ func startCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := cmtNode.Start(); err != nil {
+			if err := consensus.StartNode(cmtNode, allowedOrigins); err != nil {
 				return err
 			}
 			defer func() {

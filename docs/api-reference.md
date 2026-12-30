@@ -1001,7 +1001,7 @@ Branch on `code`.
 Non-ledger API errors: `INVALID_ARGUMENT` (400), `BODY_TOO_LARGE` (413),
 `FORBIDDEN` (403, missing scope or workspace permission), `ORIGIN_REJECTED`
 (403, a browser sent a write from an origin the node does not accept),
-`HOST_REJECTED` (403, a node without keys was opened by a public name it does not
+`HOST_REJECTED` (403, a node without credentials was opened by a name it does not
 know),
 `AUDIT_SCOPE` (403), `RATE_LIMITED` (429),
 `NOT_FOUND` (404, disabled faucet or unconfigured workspace),

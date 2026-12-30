@@ -94,7 +94,7 @@ func runExternalApp(x externalApp) error {
 	if err != nil {
 		return err
 	}
-	if err := cmtNode.Start(); err != nil {
+	if err := consensus.StartNode(cmtNode, x.allowedOrigins); err != nil {
 		return err
 	}
 	defer func() {

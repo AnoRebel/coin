@@ -12,7 +12,7 @@ import (
 func TestConsensusNodeRefusesToProduceBlocks(t *testing.T) {
 	n, _ := newTestNode(t, 0)
 	n.UseConsensus()
-	e := New(n, testDevnet)
+	e := New(n, Config{Devnet: true})
 	w := httptest.NewRecorder()
 	e.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/v1/blocks/produce", nil))
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "CONSENSUS") {
@@ -41,7 +41,7 @@ func TestSimulateNeedsAWriteKey(t *testing.T) {
 
 func TestRPCBatchesAreBoundedAndCharged(t *testing.T) {
 	n, _ := newTestNode(t, 0)
-	s, e := newServer(n, testDevnet)
+	s, e := newServer(n, Config{Devnet: true})
 	frozen := time.Now()
 	s.lim = newLimiter(1, 5)
 	s.lim.now = func() time.Time { return frozen }
