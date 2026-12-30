@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,10 +19,23 @@ import (
 // StartNode starts a CometBFT node and serves its RPC. CometBFT would serve the
 // RPC itself, but it has no place for a Host check, so this does what its
 // startRPC does with hostcheck in front. allowedOrigins names the public
-// addresses the RPC may be reached by.
+// addresses the RPC may be reached by and the websites that may call it.
 func StartNode(n *cmtnode.Node, allowedOrigins []string) error {
 	cfg := n.Config().RPC
 	addresses := cfg.ListenAddress
+	// An empty address keeps CometBFT from opening its own listener.
+	cfg.ListenAddress = ""
+	err := n.Start()
+	cfg.ListenAddress = addresses
+	if err != nil {
+		return err
+	}
+	env, err := n.ConfigureRPC()
+	if err != nil {
+		return errors.Join(err, n.Stop())
+	}
+	// Opened only now, so that clients are refused rather than left waiting while
+	// the node waits for its genesis time.
 	var listeners []net.Listener
 	closeAll := func() {
 		for _, l := range listeners {
@@ -32,23 +46,11 @@ func StartNode(n *cmtnode.Node, allowedOrigins []string) error {
 		l, err := rpcserver.Listen(address, cfg.MaxOpenConnections)
 		if err != nil {
 			closeAll()
-			return err
+			return errors.Join(err, n.Stop())
 		}
 		listeners = append(listeners, l)
-	}
-
-	// An empty address keeps CometBFT from opening its own listener.
-	cfg.ListenAddress = ""
-	err := n.Start()
-	cfg.ListenAddress = addresses
-	if err != nil {
-		closeAll()
-		return err
-	}
-	env, err := n.ConfigureRPC()
-	if err != nil {
-		closeAll()
-		return errors.Join(err, n.Stop())
+		// The node calls its own RPC by the name it was given.
+		allowedOrigins = append(slices.Clone(allowedOrigins), address)
 	}
 
 	server := rpcserver.DefaultConfig()

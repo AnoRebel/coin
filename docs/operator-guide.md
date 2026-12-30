@@ -445,13 +445,19 @@ The Python node does the same on open and exposes `arne migrate --data-dir DIR
   | Loopback (`127.0.0.1`, `::1`) | IP addresses, `localhost`, `*.localhost` |
   | Any other address, such as a container's | The same, names without dots, and names ending in `.local`, `.internal` or `.svc` |
 
-  The hosts in `--allow-origin` are accepted as well, by the API and the RPC. If you
+  The hosts in `--allow-origin` are accepted as well, by the API and the RPC, and the
+  RPC accepts the host in `--rpc`. If you
   serve a node without credentials under a public name, start it with
   `--allow-origin https://node.example.com`. The Helm chart does this for
   `ingress.host`, unless that is a wildcard: then list each name in `node.args`. In a
   cluster, `<service>.<namespace>` also needs listing; `<service>.<namespace>.svc`
   does not. The metrics port has no such list: scrape it by IP address, or by a name
   from the table.
+- The RPC and the metrics port also refuse browser requests from other websites, with
+  `403 ORIGIN_REJECTED`, unless the RPC has their origin in `--allow-origin`. This
+  covers WebSockets, which browsers do not restrict themselves. A website can still
+  make a browser send a plain `GET` without seeing the answer; on the RPC, that can at
+  most submit a transaction that is already signed.
 - Containers need the extra names in the second row, but anyone who shares your
   network can answer to them. Set `--api-key` on a node that runs in a container with
   a published port if you use networks you do not trust.

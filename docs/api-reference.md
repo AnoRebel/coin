@@ -1000,7 +1000,8 @@ Branch on `code`.
 
 Non-ledger API errors: `INVALID_ARGUMENT` (400), `BODY_TOO_LARGE` (413),
 `FORBIDDEN` (403, missing scope or workspace permission), `ORIGIN_REJECTED`
-(403, a browser sent a write from an origin the node does not accept),
+(403, a browser sent a write from an origin the node does not accept; the CometBFT
+RPC and the connector's metrics port refuse reads from such origins too),
 `HOST_REJECTED` (403, a node without credentials was opened by a name it does not
 know),
 `AUDIT_SCOPE` (403), `RATE_LIMITED` (429),

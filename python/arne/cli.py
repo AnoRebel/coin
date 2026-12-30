@@ -1325,7 +1325,9 @@ def build_parser() -> argparse.ArgumentParser:
     serve.add_argument("--store", choices=["file", "rocksdb"], default="file")
     serve.add_argument("--log-level", default="info")
     serve.add_argument("--api-key", action="append", default=[], help="key=read,write[,admin]")
-    serve.add_argument("--allow-origin", action="append", default=[], help="CORS origin")
+    serve.add_argument("--allow-origin", action="append", default=[],
+        help="origin that may call the node from a browser; "
+        "its host is also accepted as the node's own name")
     serve.add_argument("--rate-limit", type=int, default=200, help="requests per second per IP")
     serve.add_argument("--webhook", action="append", default=[], help="webhook endpoint URL")
     serve.add_argument("--webhook-key", default="", help="hex Ed25519 seed for webhooks")
@@ -1346,7 +1348,9 @@ def build_parser() -> argparse.ArgumentParser:
     devnet.add_argument("--store", choices=["file", "rocksdb"], default="file")
     devnet.add_argument("--log-level", default="info")
     devnet.add_argument("--api-key", action="append", default=[], help="key=read,write[,admin]")
-    devnet.add_argument("--allow-origin", action="append", default=[], help="CORS origin")
+    devnet.add_argument("--allow-origin", action="append", default=[],
+        help="origin that may call the node from a browser; "
+        "its host is also accepted as the node's own name")
     devnet.add_argument("--rate-limit", type=int, default=200, help="requests per second per IP")
     devnet.add_argument("--webhook", action="append", default=[], help="webhook endpoint URL")
     devnet.add_argument("--webhook-key", default="", help="hex Ed25519 seed for webhooks")

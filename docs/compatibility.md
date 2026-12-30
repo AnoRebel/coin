@@ -6,22 +6,29 @@ informational; these three identifiers decide whether components interoperate.
 
 | Component | Current |
 | --- | --- |
-| Release | `0.4.2` |
+| Release | `0.4.3` |
 | Protocol | `arne/1` |
 | Transaction envelope | `1` |
 | Storage schema | `2` |
 | REST API | `v1` |
 | gRPC API | `arne.v1` (`spec/proto/arne/v1/node.proto`) |
 
-## Changes since 0.4.2
+## Changes in 0.4.3
 
-These are on `main` and not in a release yet. They do not change the network rules.
+These do not change the network rules, so validators can upgrade one at a time.
 
 - Every API without credentials now refuses names it does not know. `0.4.2` checked
   only devnets and nodes reached over loopback. If you serve such a node under a
   public name, start it with `--allow-origin https://<that name>`.
 - The CometBFT RPC and the connector's metrics port check the name too. The RPC
-  accepts the hosts in `--allow-origin`; scrape metrics by IP address or local name.
+  accepts the hosts in `--allow-origin` and the host in `--rpc`; scrape metrics by
+  IP address or local name. If light clients, state sync or monitoring use a node's
+  RPC by a public DNS name, list that name in `--allow-origin` on that node.
+- The CometBFT RPC and the metrics port refuse browser requests from other websites,
+  with `403 ORIGIN_REJECTED`. Before, any website could open the RPC's WebSocket,
+  read chain data and submit transactions that were already signed. A web app that
+  uses the RPC needs its origin in `--allow-origin`, which takes `https` origins and
+  loopback `http` ones, so browser extensions cannot use the RPC directly.
 - Over loopback, only IP addresses, `localhost` and `*.localhost` are accepted. If
   you reach a node by another name there, such as `host.docker.internal` or your
   computer's own name, use one of those or list the name in `--allow-origin`.
@@ -156,6 +163,7 @@ networks are supported.
 <!-- matrix:begin -->
 | Release | Protocol | Transaction | Storage schema | REST | gRPC | Interoperates with |
 | --- | --- | --- | --- | --- | --- | --- |
+| `0.4.3` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | `0.4.0`, `0.4.1`, `0.4.2` |
 | `0.4.2` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | `0.4.0`, `0.4.1` |
 | `0.4.1` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | `0.4.0` |
 | `0.4.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
@@ -165,6 +173,7 @@ networks are supported.
 | `0.1.1` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.1.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 
+- **0.4.3**: Completes the host name check of 0.4.2, with no change to consensus rules, storage, or formats, so validators can upgrade one at a time from 0.4.0 or later. Every API without credentials, the CometBFT RPC, and the connector's metrics port now refuse host names they do not know, and the RPC refuses browser requests, WebSockets included, from other websites. Before upgrading: if you serve such an API or the RPC under a public name, start the node with `--allow-origin https://<that name>`. This includes an RPC that light clients, state sync, or monitoring use by a public name. Over loopback only IP addresses, `localhost`, `*.localhost`, and the hosts in `--allow-origin` are accepted, so `host.docker.internal` has to be listed there. Scrape connector metrics by IP address or a local name.
 - **0.4.2**: A security fix for nodes without credentials, with no change to consensus rules, storage, or formats, so validators can upgrade one at a time from 0.4.0 or 0.4.1. A website could point its own name at such a node on a visitor's computer and use it. A devnet, or a node reached over loopback, now refuses host names it does not know with 403 HOST_REJECTED. If a proxy serves such a node under a public name, start it with `--allow-origin https://<that name>`; the Helm chart does this for its ingress host, unless that is a wildcard. Python validators started with `--app-cmd` accept `--allow-origin` as well.
 - **0.4.1**: Bug fixes and examples, with no change to consensus rules, storage, or formats, so validators can upgrade one at a time from 0.4.0. Publishing a channel message with the Go or Python SDK now works against Go nodes; before, it always failed. Programs whose first wallet operations run at the same moment no longer risk having a valid recovery phrase refused, or in Go a crash. New: `go run ./examples/usecases` plays every documented use case on a local node.
 - **0.4.0**: Breaking consensus rules: upgrade all validators together. Batch items can carry a memo and are recorded and refunded one by one, and an account can have one shielded transaction pending, with its next nonce. The full list is under "Changes in 0.4.0" above. It also closes ways in which the bank connector could pay a message twice, so upgrade connectors of 0.3.0 and earlier. No storage migration is needed. Before upgrading: take a backup and empty the connector inbox. Connect the connector to an upgraded node. If you used both `connector run` and `connector settle`, choose one payment journal or join the two as docs/connectors.md describes.

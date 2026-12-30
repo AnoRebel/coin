@@ -446,7 +446,7 @@ func startCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&interval, "block-interval", time.Second, "consensus commit timeout")
 	cmd.Flags().BoolVar(&ephemeral, "ephemeral", false, "temporary home and in-memory app state")
 	cmd.Flags().StringArrayVar(&apiKeySpecs, "api-key", nil, "API key as key=read,write[,admin] (repeatable)")
-	cmd.Flags().StringArrayVar(&allowedOrigins, "allow-origin", nil, "CORS origin to allow (repeatable)")
+	cmd.Flags().StringArrayVar(&allowedOrigins, "allow-origin", nil, "origin that may call the node from a browser; its host is also accepted as the node's own name (repeatable)")
 	cmd.Flags().IntVar(&rateLimit, "rate-limit", 200, "requests per second per IP (0 disables)")
 	cmd.Flags().Uint64Var(&keepBlocks, "keep-blocks", 0, "keep only the newest N ledger blocks (0 archives all)")
 	cmd.Flags().StringArrayVar(&webhookURLs, "webhook", nil, "webhook endpoint URL (repeatable)")

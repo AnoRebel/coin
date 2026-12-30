@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -42,12 +43,20 @@ func Allowed(r *http.Request, origins []string) bool {
 	return false
 }
 
-// Handler refuses requests that Allowed does not accept.
+// Handler refuses requests that Allowed does not accept, and requests that a
+// browser sends for a website that is neither this address nor one of the
+// origins. Browsers do not apply CORS to WebSockets, so the server has to.
 func Handler(next http.Handler, origins []string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !Allowed(r, origins) {
 			http.Error(w, "HOST_REJECTED: this address does not answer to that host name; use its IP address or localhost", http.StatusForbidden)
 			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" && !slices.Contains(origins, origin) {
+			if site, err := url.Parse(origin); err != nil || !strings.EqualFold(site.Host, r.Host) {
+				http.Error(w, "ORIGIN_REJECTED: this address does not accept requests from that website", http.StatusForbidden)
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
