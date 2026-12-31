@@ -6,14 +6,14 @@ informational; these three identifiers decide whether components interoperate.
 
 | Component | Current |
 | --- | --- |
-| Release | `0.4.3` |
+| Release | `0.4.4` |
 | Protocol | `arne/1` |
 | Transaction envelope | `1` |
 | Storage schema | `2` |
 | REST API | `v1` |
 | gRPC API | `arne.v1` (`spec/proto/arne/v1/node.proto`) |
 
-## Unreleased
+## Changes in 0.4.4
 
 These do not change the network rules, so validators can upgrade one at a time.
 
@@ -23,11 +23,14 @@ These do not change the network rules, so validators can upgrade one at a time.
   to those. If other containers or Prometheus reach one by such a name, list it, as in
   `--allow-origin https://node`; `connector run` has this option now too. IP addresses,
   `localhost` and `*.localhost` still work.
-- The Helm chart lists the node's Service names, and the Compose file gives the node the
-  name `node.localhost`, which needs no listing. If you
-  set your own `ARNE_API` in Compose, use `http://node.localhost:8080`.
-- A validator that is stopping no longer crashes when CometBFT closes its block store
-  while a peer's routine still reads it.
+- The Helm chart lists only `<release>-arne.<namespace>.svc`, with or without
+  `.cluster.local`, and its connector now uses that name. If you call the node by a
+  shorter Service name, switch to this one; with node TLS, the certificate has to cover
+  it. The connector's metrics names go in `connector.allowOrigins`.
+- The Compose file gives the node the name `node.localhost`, which needs no listing. If
+  you set your own `ARNE_API` there, use `http://node.localhost:8080`.
+- A validator that is stopping no longer crashes when CometBFT closes its stores while a
+  peer's routine still uses them.
 
 ## Changes in 0.4.3
 
@@ -179,6 +182,7 @@ networks are supported.
 <!-- matrix:begin -->
 | Release | Protocol | Transaction | Storage schema | REST | gRPC | Interoperates with |
 | --- | --- | --- | --- | --- | --- | --- |
+| `0.4.4` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | `0.4.0`, `0.4.1`, `0.4.2`, `0.4.3` |
 | `0.4.3` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | `0.4.0`, `0.4.1`, `0.4.2` |
 | `0.4.2` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | `0.4.0`, `0.4.1` |
 | `0.4.1` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | `0.4.0` |
@@ -189,6 +193,7 @@ networks are supported.
 | `0.1.1` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 | `0.1.0` | `arne/1` | `1` | `2` | `v1` | `arne.v1` | — |
 
+- **0.4.4**: Two fixes, with no change to consensus rules, storage, or formats, so validators can upgrade one at a time from 0.4.0 or later. Nodes without credentials, the CometBFT RPC, and the connector's metrics port no longer accept container and cluster names on their own (names without dots, and names ending in `.local`, `.internal`, or `.svc`), because anyone on the same network can answer to those. A validator that is stopping no longer crashes when CometBFT closes a store that a peer's routine still reads. Before upgrading: if other containers, a cluster, or Prometheus reach one of these by such a name, list it, as in `--allow-origin https://node`; `connector run` has this option now too. The Helm chart lists only `<release>-arne.<namespace>.svc`, and the chart's connector now calls the node by this name. Use it instead of a shorter Service name, and with node TLS make sure the certificate covers it before you upgrade. IP addresses, `localhost`, and `*.localhost` still work.
 - **0.4.3**: Completes the host name check of 0.4.2, with no change to consensus rules, storage, or formats, so validators can upgrade one at a time from 0.4.0 or later. Every API without credentials, the CometBFT RPC, and the connector's metrics port now refuse host names they do not know, and the RPC refuses browser requests, WebSockets included, from other websites. Before upgrading: if you serve such an API or the RPC under a public name, start the node with `--allow-origin https://<that name>`. This includes an RPC that light clients, state sync, or monitoring use by a public name. Over loopback only IP addresses, `localhost`, `*.localhost`, and the hosts in `--allow-origin` are accepted, so `host.docker.internal` has to be listed there. Scrape connector metrics by IP address or a local name.
 - **0.4.2**: A security fix for nodes without credentials, with no change to consensus rules, storage, or formats, so validators can upgrade one at a time from 0.4.0 or 0.4.1. A website could point its own name at such a node on a visitor's computer and use it. A devnet, or a node reached over loopback, now refuses host names it does not know with 403 HOST_REJECTED. If a proxy serves such a node under a public name, start it with `--allow-origin https://<that name>`; the Helm chart does this for its ingress host, unless that is a wildcard. Python validators started with `--app-cmd` accept `--allow-origin` as well.
 - **0.4.1**: Bug fixes and examples, with no change to consensus rules, storage, or formats, so validators can upgrade one at a time from 0.4.0. Publishing a channel message with the Go or Python SDK now works against Go nodes; before, it always failed. Programs whose first wallet operations run at the same moment no longer risk having a valid recovery phrase refused, or in Go a crash. New: `go run ./examples/usecases` plays every documented use case on a local node.

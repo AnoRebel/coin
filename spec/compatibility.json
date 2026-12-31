@@ -99,6 +99,21 @@
         "0.4.2"
       ],
       "notes": "Completes the host name check of 0.4.2, with no change to consensus rules, storage, or formats, so validators can upgrade one at a time from 0.4.0 or later. Every API without credentials, the CometBFT RPC, and the connector's metrics port now refuse host names they do not know, and the RPC refuses browser requests, WebSockets included, from other websites. Before upgrading: if you serve such an API or the RPC under a public name, start the node with `--allow-origin https://<that name>`. This includes an RPC that light clients, state sync, or monitoring use by a public name. Over loopback only IP addresses, `localhost`, `*.localhost`, and the hosts in `--allow-origin` are accepted, so `host.docker.internal` has to be listed there. Scrape connector metrics by IP address or a local name."
+    },
+    {
+      "version": "0.4.4",
+      "protocol": "arne/1",
+      "tx_version": 1,
+      "schema_version": 2,
+      "rest_api": "v1",
+      "grpc_api": "arne.v1",
+      "interoperates_with": [
+        "0.4.0",
+        "0.4.1",
+        "0.4.2",
+        "0.4.3"
+      ],
+      "notes": "Two fixes, with no change to consensus rules, storage, or formats, so validators can upgrade one at a time from 0.4.0 or later. Nodes without credentials, the CometBFT RPC, and the connector's metrics port no longer accept container and cluster names on their own (names without dots, and names ending in `.local`, `.internal`, or `.svc`), because anyone on the same network can answer to those. A validator that is stopping no longer crashes when CometBFT closes a store that a peer's routine still reads. Before upgrading: if other containers, a cluster, or Prometheus reach one of these by such a name, list it, as in `--allow-origin https://node`; `connector run` has this option now too. The Helm chart lists only `<release>-arne.<namespace>.svc`, and the chart's connector now calls the node by this name. Use it instead of a shorter Service name, and with node TLS make sure the certificate covers it before you upgrade. IP addresses, `localhost`, and `*.localhost` still work."
     }
   ]
 }
