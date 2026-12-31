@@ -58,8 +58,8 @@ helm upgrade --install arne deploy/helm/arne \
   --set connector.caSecret=arne-node-ca
 ```
 
-Cover the Service name (`<release>-arne`, and `<release>-arne.<namespace>.svc`)
-in the certificate. With node TLS on, run `arned` commands from the connector
+Cover `<release>-arne.<namespace>.svc` in the certificate: the connector calls the
+node by that name, and a node without credentials refuses shorter Service names. With node TLS on, run `arned` commands from the connector
 pod, not the node pod, whose own CLI speaks plain HTTP. `node.tls.clientCASecret`
 adds a client CA: verified client certificates get admin.
 

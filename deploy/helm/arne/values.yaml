@@ -1,7 +1,7 @@
 # AnoRebelNetwork node and ISO 20022 settlement connector.
 image:
   repository: ghcr.io/anorebel/coin
-  tag: "0.4.3"
+  tag: "0.4.4"
   pullPolicy: IfNotPresent
 
 node:
@@ -114,6 +114,9 @@ connector:
     type: ClusterIP
     port: 9464
     annotations: {}
+  # Names Prometheus may use for the metrics port besides its IP address, such as
+  # https://arne-arne-connector.default.svc. Their web pages may read it too.
+  allowOrigins: []
   # One file at a time; most of its time is waiting on the node.
   resources:
     requests:

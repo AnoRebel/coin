@@ -3,6 +3,11 @@
 {{- printf "%s-%s" .Release.Name .Chart.Name | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
+{{/* The node Service's name in the cluster, under a suffix no website can have. */}}
+{{- define "arne.host" -}}
+{{- printf "%s.%s.svc" (include "arne.fullname" .) .Release.Namespace -}}
+{{- end -}}
+
 {{- define "arne.labels" -}}
 app.kubernetes.io/name: {{ .Chart.Name }}
 app.kubernetes.io/instance: {{ .Release.Name }}

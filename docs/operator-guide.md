@@ -442,14 +442,18 @@ The Python node does the same on open and exposes `arne migrate --data-dir DIR
   hosts in `--allow-origin`; the RPC also accepts the host in `--rpc`. If you reach a
   node without credentials by any other name, public or not, start it with
   `--allow-origin https://node.example.com`. Write `https` even if the node speaks
-  plain HTTP: only the host counts here.
-- The Helm chart lists the node's Service names and `ingress.host`, unless that is a
-  wildcard: then list each name in `node.args`. Between containers, either list the
+  plain HTTP: the name check looks only at the host. As above, a page served from a
+  listed origin may also read and write, so never list a name that someone else could
+  own or answer to.
+- The Helm chart lists `<release>-arne.<namespace>.svc`, the same name with
+  `.cluster.local`, and `ingress.host`, unless that is a wildcard: then list each name
+  in `node.args`. Shorter Service names are refused. Between containers, either list the
   service name (`--allow-origin https://node`), or give the container a network alias
   that ends in `.localhost`, as `deploy/docker-compose.yml` does. The alias is safer:
-  Chrome and Firefox never look such a name up on the network. Safari may.
+  Chrome and Firefox never look such a name up on the network. Safari may, and curl
+  always sends such a name to its own container, so give curl the IP address.
 - `connector run` takes `--allow-origin` for its metrics port, if Prometheus scrapes it
-  by name and not by IP address.
+  by name and not by IP address. In the chart, set `connector.allowOrigins`.
 - The RPC and the metrics port also refuse browser requests from other websites, with
   `403 ORIGIN_REJECTED`, unless the RPC has their origin in `--allow-origin`. This
   covers WebSockets, which browsers do not restrict themselves. A website can still

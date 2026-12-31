@@ -39,13 +39,13 @@ spec:
           args:
             {{- toYaml .Values.node.command | nindent 12 }}
             {{- toYaml .Values.node.args | nindent 12 }}
-            # The names the Service has in the cluster; a node without credentials
-            # refuses any other.
-            {{- $name := include "arne.fullname" . }}
-            {{- range list $name (printf "%s.%s" $name .Release.Namespace) (printf "%s.%s.svc" $name .Release.Namespace) (printf "%s.%s.svc.cluster.local" $name .Release.Namespace) }}
+            # A node without credentials refuses names it was not given. The shorter
+            # Service names stay out: <name>.dev could be a website's, and anyone on
+            # a network can answer to a name without dots.
             - --allow-origin
-            - {{ printf "https://%s" . | quote }}
-            {{- end }}
+            - {{ printf "https://%s" (include "arne.host" .) | quote }}
+            - --allow-origin
+            - {{ printf "https://%s.cluster.local" (include "arne.host" .) | quote }}
             {{- if and .Values.ingress.enabled (not (hasPrefix "*" .Values.ingress.host)) }}
             - --allow-origin
             - {{ printf "https://%s" .Values.ingress.host | quote }}

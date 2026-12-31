@@ -34,4 +34,11 @@ if helm template arne "$chart" --set ingress.enabled=true --set 'ingress.host=*.
   echo "a wildcard ingress host reached --allow-origin, which the node refuses" >&2
   exit 1
 fi
+helm template arne "$chart" -n dev --set connector.enabled=true --set connector.mnemonic=test >"$out/dev.yaml"
+grep -qF '"https://arne-arne.dev.svc"' "$out/dev.yaml"      # what the node accepts
+grep -qF 'http://arne-arne.dev.svc:8080' "$out/dev.yaml"     # what the connector calls
+if grep -E 'https?://' "$out/dev.yaml" | grep -vE '//(127\.0\.0\.1|[a-z.-]+\.svc(\.cluster\.local)?)[:"]'; then
+  echo "the chart trusts a name outside the cluster" >&2
+  exit 1
+fi
 echo "helm: ${#cases[@]} configurations lint and validate"
