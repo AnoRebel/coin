@@ -13,6 +13,22 @@ informational; these three identifiers decide whether components interoperate.
 | REST API | `v1` |
 | gRPC API | `arne.v1` (`spec/proto/arne/v1/node.proto`) |
 
+## Unreleased
+
+These do not change the network rules, so validators can upgrade one at a time.
+
+- Nodes without credentials, the CometBFT RPC and the connector's metrics port no
+  longer accept container and cluster names on their own: names without dots, and
+  names ending in `.local`, `.internal` or `.svc`. Anyone on your network could answer
+  to those. If other containers or Prometheus reach one by such a name, list it, as in
+  `--allow-origin https://node`; `connector run` has this option now too. IP addresses,
+  `localhost` and `*.localhost` still work.
+- The Helm chart lists the node's Service names, and the Compose file gives the node the
+  name `node.localhost`, which needs no listing. If you
+  set your own `ARNE_API` in Compose, use `http://node.localhost:8080`.
+- A validator that is stopping no longer crashes when CometBFT closes its block store
+  while a peer's routine still reads it.
+
 ## Changes in 0.4.3
 
 These do not change the network rules, so validators can upgrade one at a time.
