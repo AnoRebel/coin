@@ -157,9 +157,10 @@ def _allowed_origin(request: Request, origin: str, allowed: list[str]) -> bool:
 
 def _host_allowed(request: Request, origins: list[str]) -> bool:
     """Whether the Host header is an IP address, localhost, or the host of one of
-    the origins. Away from loopback it may also be a name that no website on the
-    internet can own, because containers and clusters use them (mirrors
-    hostcheck.Allowed in Go)."""
+    the origins. A request that did not arrive over TCP has no such name to check
+    (mirrors hostcheck.Allowed in Go)."""
+    if not _is_ip((request.scope.get("server") or ("",))[0]):
+        return True
     host = request.headers.get("host", "")
     if any(c in host for c in "/?#@%"):
         return False
@@ -169,10 +170,6 @@ def _host_allowed(request: Request, origins: list[str]) -> bool:
         return False
     name = name.removesuffix(".")
     if name in ("", "localhost") or name.endswith(".localhost") or _is_ip(name):
-        return True
-    server = (request.scope.get("server") or ("",))[0]
-    loopback = _is_ip(server) and ipaddress.ip_address(server).is_loopback
-    if not loopback and ("." not in name or name.endswith((".local", ".internal", ".svc"))):
         return True
     return any(urlsplit(origin).hostname == name for origin in origins)
 

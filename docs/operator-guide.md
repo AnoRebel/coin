@@ -438,29 +438,26 @@ The Python node does the same on open and exposes `arne migrate --data-dir DIR
 - A website can point its own name at your computer, and a browser then treats a
   node there as part of that site. So an API without credentials, the CometBFT RPC
   and the connector's metrics port refuse names they do not know, with
-  `403 HOST_REJECTED`:
-
-  | Reached over | Accepted names |
-  | --- | --- |
-  | Loopback (`127.0.0.1`, `::1`) | IP addresses, `localhost`, `*.localhost` |
-  | Any other address, such as a container's | The same, names without dots, and names ending in `.local`, `.internal` or `.svc` |
-
-  The hosts in `--allow-origin` are accepted as well, by the API and the RPC, and the
-  RPC accepts the host in `--rpc`. If you
-  serve a node without credentials under a public name, start it with
-  `--allow-origin https://node.example.com`. The Helm chart does this for
-  `ingress.host`, unless that is a wildcard: then list each name in `node.args`. In a
-  cluster, `<service>.<namespace>` also needs listing; `<service>.<namespace>.svc`
-  does not. The metrics port has no such list: scrape it by IP address, or by a name
-  from the table.
+  `403 HOST_REJECTED`. They accept IP addresses, `localhost`, `*.localhost` and the
+  hosts in `--allow-origin`; the RPC also accepts the host in `--rpc`. If you reach a
+  node without credentials by any other name, public or not, start it with
+  `--allow-origin https://node.example.com`. Write `https` even if the node speaks
+  plain HTTP: only the host counts here.
+- The Helm chart lists the node's Service names and `ingress.host`, unless that is a
+  wildcard: then list each name in `node.args`. Between containers, either list the
+  service name (`--allow-origin https://node`), or give the container a network alias
+  that ends in `.localhost`, as `deploy/docker-compose.yml` does. The alias is safer:
+  Chrome and Firefox never look such a name up on the network. Safari may.
+- `connector run` takes `--allow-origin` for its metrics port, if Prometheus scrapes it
+  by name and not by IP address.
 - The RPC and the metrics port also refuse browser requests from other websites, with
   `403 ORIGIN_REJECTED`, unless the RPC has their origin in `--allow-origin`. This
   covers WebSockets, which browsers do not restrict themselves. A website can still
   make a browser send a plain `GET` without seeing the answer; on the RPC, that can at
   most submit a transaction that is already signed.
-- Containers need the extra names in the second row, but anyone who shares your
-  network can answer to them. Set `--api-key` on a node that runs in a container with
-  a published port if you use networks you do not trust.
+- `docker run -p 8080:8080` publishes the port to your whole network, and no host name
+  check helps there. Publish a node without credentials as `-p 127.0.0.1:8080:8080`,
+  or set `--api-key`.
 - The workspace page keeps its API key in `sessionStorage`, not a cookie, so a
   new tab starts signed out and closing the tab forgets the key.
 - `--workspace <file>` enables workspace roles. Every request then needs an API
@@ -1288,7 +1285,7 @@ provenance and are signed keylessly. The Python image includes the Rust crypto
 core, so BLS and ML-DSA work inside it.
 
 ```sh
-docker run --rm -p 8080:8080 -p 9090:9090 ghcr.io/anorebel/coin:<version> \
+docker run --rm -p 127.0.0.1:8080:8080 -p 127.0.0.1:9090:9090 ghcr.io/anorebel/coin:<version> \
   devnet --listen 0.0.0.0:8080 --grpc-listen 0.0.0.0:9090 --data-dir /data
 helm install arne oci://ghcr.io/anorebel/charts/arne --version <version>
 cosign verify ghcr.io/anorebel/coin:<version> \

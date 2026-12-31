@@ -100,7 +100,7 @@ Start a single-node devnet with the Go node:
 
 ```sh
 arned devnet --ephemeral
-# or: docker run --rm -p 8080:8080 ghcr.io/anorebel/coin:0.4.3
+# or: docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/anorebel/coin:0.4.3
 ```
 
 In another shell, make a wallet, fund it, and pay:
@@ -120,7 +120,7 @@ The Python node takes the same commands as `arne`, on the same port:
 arne devnet --ephemeral
 arne faucet --address arce-devnet1... --wait
 # in Docker its image listens on 8081:
-# docker run --rm -p 8081:8081 ghcr.io/anorebel/coin-python:0.4.3, then ARNE_API=http://127.0.0.1:8081
+# docker run --rm -p 127.0.0.1:8081:8081 ghcr.io/anorebel/coin-python:0.4.3, then ARNE_API=http://127.0.0.1:8081
 ```
 
 To see a whole business process, run the seven simulations, from a payroll to a

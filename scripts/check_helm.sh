@@ -30,7 +30,7 @@ if helm template arne "$chart" --set ingress.enabled=true >/dev/null 2>&1; then
   echo "an Ingress without a host rendered" >&2
   exit 1
 fi
-if helm template arne "$chart" --set ingress.enabled=true --set 'ingress.host=*.example.net' | grep -q -- --allow-origin; then
+if helm template arne "$chart" --set ingress.enabled=true --set 'ingress.host=*.example.net' | grep -qF 'https://*'; then
   echo "a wildcard ingress host reached --allow-origin, which the node refuses" >&2
   exit 1
 fi

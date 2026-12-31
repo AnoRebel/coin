@@ -743,26 +743,25 @@ def test_host_check() -> None:
             assert response.json()["error"]["code"] == "HOST_REJECTED"
         return response.status_code == 200
 
-    origins = ["https://node.example"]
-    cases = [
-        (True, True, [
+    origins = ["https://node.example", "https://arne.default.svc"]
+    cases = {
+        True: [
             "127.0.0.1:8080", "[::1]:8080", "[::1]", "localhost:8080", "localhost.",
-            "app.localhost", "Node.Example", "node.example:8443", "",
-        ]),
-        (False, True, [
-            "node:8080", "evil.local", "arne.default.svc",
+            "app.localhost", "node.localhost:8080", "Node.Example", "node.example:8443",
+            "arne.default.svc:8080", "",
+        ],
+        False: [
+            "node:8080", "evil.local", "other.default.svc",
             "arne.default.svc.cluster.local.:8080", "host.docker.internal:8080",
-        ]),
-        (False, False, [
             "evil.example:8080", "127.0.0.1.evil.example", "localhost.evil.example",
             "evil.example.", "evil.svc.example", "node.example.evil.test", "arne.default",
             "evil@localhost", "localhost/evil.example", "localhost#.evil.example",
-        ]),
-    ]
-    for loopback, network, hosts in cases:
+        ],
+    }
+    for want, hosts in cases.items():
         for host in hosts:
-            assert allowed(host, "127.0.0.1", allowed_origins=origins) == loopback, host
-            assert allowed(host, "10.0.0.5", allowed_origins=origins) == network, host
+            for server in ("127.0.0.1", "10.0.0.5"):
+                assert allowed(host, server, allowed_origins=origins) == want, (host, server)
     assert not allowed("evil.example", "10.0.0.5", devnet=True)
     assert allowed("evil.example", "10.0.0.5", api_keys={"operator-key": ["admin"]})
 

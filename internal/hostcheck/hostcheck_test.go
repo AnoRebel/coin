@@ -10,19 +10,16 @@ import (
 
 // The same hosts are checked against the Python node in tests/test_api.py.
 func TestAllowed(t *testing.T) {
-	origins := []string{"https://node.example", "tcp://validator.example:26657"}
-	for _, c := range []struct {
-		loopback, network bool // expected over loopback, and over any other address
-		hosts             []string
-	}{
-		{true, true, []string{"127.0.0.1:8080", "[::1]:8080", "[::1]", "localhost:8080", "localhost.", "app.localhost",
-			"Node.Example", "node.example:8443", "validator.example:26657", ""}},
-		{false, true, []string{"node:8080", "evil.local", "arne.default.svc", "arne.default.svc.cluster.local.:8080", "host.docker.internal:8080"}},
-		{false, false, []string{"evil.example:8080", "127.0.0.1.evil.example", "localhost.evil.example", "evil.example.",
-			"evil.svc.example", "node.example.evil.test", "arne.default"}},
+	origins := []string{"https://node.example", "tcp://validator.example:26657", "https://arne.default.svc"}
+	for want, hosts := range map[bool][]string{
+		true: {"127.0.0.1:8080", "[::1]:8080", "[::1]", "localhost:8080", "localhost.", "app.localhost", "node.localhost:8080",
+			"Node.Example", "node.example:8443", "validator.example:26657", "arne.default.svc:8080", ""},
+		false: {"node:8080", "evil.local", "other.default.svc", "arne.default.svc.cluster.local.:8080", "host.docker.internal:8080",
+			"evil.example:8080", "127.0.0.1.evil.example", "localhost.evil.example", "evil.example.",
+			"evil.svc.example", "node.example.evil.test", "arne.default"},
 	} {
-		for _, host := range c.hosts {
-			for ip, want := range map[string]bool{"127.0.0.1": c.loopback, "::1": c.loopback, "10.0.0.5": c.network} {
+		for _, host := range hosts {
+			for _, ip := range []string{"127.0.0.1", "::1", "10.0.0.5"} {
 				r := httptest.NewRequest(http.MethodGet, "/", nil)
 				r.Host = host
 				r = r.WithContext(context.WithValue(r.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP(ip)}))

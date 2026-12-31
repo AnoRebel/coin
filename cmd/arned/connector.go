@@ -22,6 +22,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/spf13/cobra"
 
+	"github.com/anorebel/coin/internal/api"
 	"github.com/anorebel/coin/internal/connector"
 	"github.com/anorebel/coin/internal/connector/iso20022"
 	"github.com/anorebel/coin/internal/connector/limits"
@@ -397,6 +398,7 @@ func releaseCmd() *cobra.Command {
 // long-running process is what makes the connector's metrics scrapeable.
 func runCmd() *cobra.Command {
 	var inbox, configPath, network, mnemonic, metricsAddr, statePath, otlpEndpoint, journal string
+	var allowedOrigins []string
 	var index uint32
 	var maxFee uint64
 	var interval time.Duration
@@ -404,6 +406,9 @@ func runCmd() *cobra.Command {
 		Use:   "run",
 		Short: "Settle pacs.008 files dropped into an inbox and serve metrics",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := (api.Config{AllowedOrigins: allowedOrigins}).Validate(); err != nil {
+				return err
+			}
 			cfgRaw, err := os.ReadFile(configPath)
 			if err != nil {
 				return err
@@ -490,7 +495,7 @@ func runCmd() *cobra.Command {
 			if metricsAddr != "" {
 				mux := http.NewServeMux()
 				mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
-				server := &http.Server{Addr: metricsAddr, Handler: hostcheck.Handler(mux, nil), ReadHeaderTimeout: 5 * time.Second}
+				server := &http.Server{Addr: metricsAddr, Handler: hostcheck.Handler(mux, allowedOrigins), ReadHeaderTimeout: 5 * time.Second}
 				go func() {
 					if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 						fmt.Fprintln(os.Stderr, "metrics:", err)
@@ -543,6 +548,7 @@ func runCmd() *cobra.Command {
 	cmd.Flags().Uint32Var(&index, "index", 0, "connector account index")
 	cmd.Flags().Uint64Var(&maxFee, "max-fee", 0, "maximum fee in ARCE base units")
 	cmd.Flags().StringVar(&metricsAddr, "metrics-listen", "127.0.0.1:9464", "Prometheus listen address (empty disables)")
+	cmd.Flags().StringArrayVar(&allowedOrigins, "allow-origin", nil, "origin whose host is accepted as the metrics port's own name, such as https://connector.example.com (repeatable)")
 	cmd.Flags().DurationVar(&interval, "interval", 2*time.Second, "how often to look for new files")
 	cmd.Flags().StringVar(&statePath, "state", "", "exposure reservations file (default <inbox>/limits.json)")
 	cmd.Flags().StringVar(&journal, "journal", "", "directory that records payments so none is made twice (default <config>.payments, or <inbox>/limits.payments if an earlier version made it)")

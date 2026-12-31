@@ -21,6 +21,11 @@ services:
     ports:
       - "127.0.0.1:8080:8080"
       - "127.0.0.1:9090:9090"   # gRPC: arne.v1.NodeService
+    # A node without a key answers only to IP addresses and localhost names.
+    # Chrome and Firefox never look *.localhost up on the network.
+    networks:
+      default:
+        aliases: [node.localhost]
     volumes:
       - arne-data:/data
     depends_on:
@@ -81,7 +86,7 @@ services:
       - --metrics-listen
       - 0.0.0.0:9464
     environment:
-      ARNE_API: http://node:8080
+      ARNE_API: http://node.localhost:8080
       # Read by `connector run`; empty fails with a clear message, so the
       # default stack still starts without the connector profile.
       ARNE_MNEMONIC: ${CONNECTOR_MNEMONIC:-}

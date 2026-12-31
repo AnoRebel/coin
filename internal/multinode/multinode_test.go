@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -86,6 +87,19 @@ func TestTwoNodeDevnetFinalizesSameChain(t *testing.T) {
 	waitHeight(t, nodes, 3)
 	assertSameChain(t, nodes, 3)
 	assertRPC(t, cluster.Nodes[0].Config.RPC.ListenAddress)
+
+	// CometBFT closes the block store while its peer routines may still read it.
+	// Commits this high are never cached, so each of these reads the database.
+	var readers sync.WaitGroup
+	for _, n := range nodes {
+		readers.Go(func() {
+			for {
+				n.BlockStore().LoadSeenCommit(1 << 40)
+			}
+		})
+	}
+	multinode.Stop(nodes)
+	readers.Wait()
 }
 
 // assertRPC checks that the RPC serves requests and event subscriptions, and
